@@ -20,7 +20,7 @@ use crate::{info, paths};
 const MAX_MESSAGE: usize = 4 << 20;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Request {
     /// "send", "show", "ping", "quit" o "clipboard".

@@ -124,6 +124,18 @@ impl PeerDirectory {
         }
     }
 
+    /// Se perdió la conexión con ese equipo y no contesta. Si se anunció después, sigue ahí.
+    pub fn on_lost(&self, device_id: &str, since: DateTime<Utc>) {
+        let gone = {
+            let mut state = self.state.lock();
+            let silent = state.live.get(device_id).is_some_and(|p| p.last_seen <= since);
+            silent && state.live.remove(device_id).is_some()
+        };
+        if gone {
+            self.bus.emit(Event::Peers);
+        }
+    }
+
     /// La clave se comprobó por TLS en una conexión real. `reachable_at` es el punto de escucha del compañero (solo se
     /// conoce en conexiones salientes).
     pub fn mark_verified(

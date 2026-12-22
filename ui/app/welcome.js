@@ -1,0 +1,52 @@
+// La primera vez: cómo te llamas y las tres cosas que hay que saber.
+
+import { html, t, useState } from '/comun/core.js';
+import { Avatar } from '/comun/avatars.js';
+import { Chasqui } from '/comun/chasqui.js';
+import { Icon } from '/comun/icons.js';
+import { Button, Field } from '/comun/widgets.js';
+import { dragWindow, tell } from './bridge.js';
+import { Hide } from './header.js';
+import { AvatarSheet } from './settings.js';
+
+const save = change => tell('change_settings', { change });
+
+export const Tips = () => {
+  const windows = navigator.userAgent.includes('Windows');
+  const tip = (icon, title, text) => html`<li><span class="tip-icon"><${Icon} name=${icon} size="22" /></span><div><h3>${title}</h3><p class="soft">${text}</p></div></li>`;
+  return html`<ul class="tips">
+    ${tip('plus', t('Conéctate una vez con cada persona', 'Connect once with each person'), t('Los dos ven el mismo número, lo confirman y listo.', 'You both see the same number, confirm it, and that is it.'))}
+    ${tip('send', t('Suelta archivos sobre alguien', 'Drop files on someone'), windows
+      ? t('O haz clic derecho en cualquier archivo y elige «Enviar con Al Toque».', 'Or right-click any file and choose “Send with Al Toque”.')
+      : t('O toca «Enviar archivos» y elige a quién.', 'Or tap “Send files” and choose who.'))}
+    ${tip('message', t('Toca a alguien para escribirle', 'Tap someone to write to them'), t('Lo que se manden, archivos y mensajes, queda junto en su conversación.', 'Everything you send, files and messages, stays together in your conversation.'))}
+  </ul>`;
+};
+
+export function Welcome({ mine }) {
+  const [name, setName] = useState(mine.name), [step, setStep] = useState(0), [picking, setPicking] = useState(false);
+  const next = async event => {
+    event.preventDefault();
+    await save({ name });
+    setStep(1);
+  };
+  return html`<header class="top page-top slim" onMouseDown=${dragWindow}><span class="grow" /><${Hide} /></header>
+    <main class="scroll welcome">
+      ${step === 0
+        ? html`<${Chasqui} state="attentive" size="148" />
+            <h1>${t('Hola, soy Chasqui', "Hi, I'm Chasqui")}</h1>
+            <p class="soft">${t('Llevo tus archivos y mensajes a los equipos de tu red. Directo, cifrado y sin pasar por internet.', 'I carry your files and messages to the devices on your network. Straight there, encrypted, without going through the internet.')}</p>
+            <form onSubmit=${next}>
+              <div class="who-am-i">
+                <button type="button" class="avatar-button" aria-label=${t('Cambiar tu avatar', 'Change your avatar')} onClick=${() => setPicking(true)}>
+                  <${Avatar} id=${mine.avatar} color=${mine.color} name=${name} size="72" /><i><${Icon} name="pencil" size="14" /></i></button>
+                <${Field} label=${t('¿Cómo te llamas?', "What's your name?")} hint=${t('Así te verán los demás en la red.', "It's how others on the network will see you.")}>
+                  <input value=${name} maxlength="32" data-focus onInput=${e => setName(e.currentTarget.value)} /><//>
+              </div>
+              <${Button} kind="primary" type="submit" disabled=${!name.trim()}>${t('Seguir', 'Continue')}<//>
+            </form>`
+        : html`<h1>${t('Así se usa', 'How it works')}</h1><${Tips} />
+            <${Button} kind="primary" onClick=${() => save({ welcomeDone: true, tutorialDone: true })}>${t('Empezar', 'Get started')}<//>`}
+    </main>
+    ${picking && html`<${AvatarSheet} onClose=${() => setPicking(false)} />`}`;
+}

@@ -7,11 +7,9 @@ use std::path::Path;
 
 use altoque_core::hub::api::{SelectedFile, SortBy, StoreItem, StorePage, StoreQuery};
 use altoque_core::info::PART_EXTENSION;
-use altoque_core::text;
 use altoque_core::transfer::kinds;
+use altoque_core::{text, thumbs};
 use chrono::{DateTime, Utc};
-
-use super::thumbs;
 
 const MAX_ENTRIES: usize = 200_000;
 const MAX_DEPTH: usize = 64;

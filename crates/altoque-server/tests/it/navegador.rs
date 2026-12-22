@@ -2,7 +2,6 @@
 
 use std::io::Read;
 
-use altoque_core::discovery::network;
 use altoque_core::hub::Rules;
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -60,12 +59,13 @@ async fn cualquiera_ve_lo_abierto_y_nada_mas() {
     assert_eq!(hub.get("/api/hub").json()["error"], "browserOff");
 }
 
+// macOS solo trae 127.0.0.1: ahí no hay cómo hacerse pasar por otro equipo.
+#[cfg(not(target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread")]
 async fn la_primera_vez_desde_otro_equipo_hace_falta_el_codigo() {
     let hub = TestHub::new();
-    // Entrar por la dirección de red del propio equipo cuenta como venir de afuera.
-    let Some(ip) = network::primary_address(true) else { return };
-    let (plain, secure) = (format!("http://{ip}:{}", hub.hub.port()), format!("https://{ip}:{}", hub.hub.port()));
+    let door = hub.from_outside().await;
+    let (plain, secure) = (format!("http://{door}"), format!("https://{door}"));
     let marked = [("x-altoque", "1"), ("content-type", "application/json")];
     let setup = |base: &str, code: &str| {
         let body = json!({ "name": "Casa", "password": "una clave larga", "code": code });

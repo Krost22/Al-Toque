@@ -5,13 +5,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use altoque_core::secure_file;
-use altoque_core::security::sha256;
-use altoque_core::transfer::kinds;
 use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Limits};
 use tokio::sync::Semaphore;
 
-const SIDE: u32 = 360;
+use crate::secure_file;
+use crate::security::sha256;
+use crate::transfer::kinds;
+
 const MAX_BYTES: i64 = 80 << 20;
 const KEEP: Duration = Duration::from_secs(60 * 24 * 3600);
 
@@ -21,13 +21,15 @@ pub fn is_supported(name: &str, size: i64) -> bool {
 
 pub struct Thumbs {
     dir: PathBuf,
+    /// El lado mayor, en píxeles.
+    side: u32,
     /// Abrir fotos grandes gasta memoria y procesador: de a dos.
     turns: Semaphore,
 }
 
 impl Thumbs {
-    pub fn new(dir: PathBuf) -> Self {
-        Self { dir, turns: Semaphore::new(2) }
+    pub fn new(dir: PathBuf, side: u32) -> Self {
+        Self { dir, side, turns: Semaphore::new(2) }
     }
 
     /// El archivo con la miniatura; se crea la primera vez.
@@ -39,8 +41,8 @@ impl Thumbs {
             return Ok(thumb);
         }
         let _turn = self.turns.acquire().await.map_err(io::Error::other)?;
-        let (source, target) = (source.to_owned(), thumb.clone());
-        tokio::task::spawn_blocking(move || create(&source, &target)).await.map_err(io::Error::other)??;
+        let (source, target, side) = (source.to_owned(), thumb.clone(), self.side);
+        tokio::task::spawn_blocking(move || create(&source, &target, side)).await.map_err(io::Error::other)??;
         Ok(thumb)
     }
 
@@ -55,7 +57,7 @@ impl Thumbs {
     }
 }
 
-fn create(source: &Path, target: &Path) -> io::Result<()> {
+fn create(source: &Path, target: &Path, side: u32) -> io::Result<()> {
     let mut limits = Limits::default();
     // Una imagen chica en disco puede ocupar gigas al abrirla.
     limits.max_alloc = Some(400 << 20);
@@ -65,7 +67,7 @@ fn create(source: &Path, target: &Path) -> io::Result<()> {
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(io::Error::other)?;
     let orientation = decoder.orientation().map_err(io::Error::other)?;
-    let mut picture = DynamicImage::from_decoder(decoder).map_err(io::Error::other)?.thumbnail(SIDE, SIDE);
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(io::Error::other)?.thumbnail(side, side);
     picture.apply_orientation(orientation);
 
     // JPEG no tiene transparencia: lo transparente queda sobre blanco.

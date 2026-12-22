@@ -8,5 +8,6 @@ mod http;
 mod rules;
 
 pub use client::{HubClient, HubView, join_code};
-pub use http::HubHttp;
+pub use download::encode_path;
+pub use http::{HubAddr, HubHttp, next_chunk};
 pub use rules::{Broken, Rules};

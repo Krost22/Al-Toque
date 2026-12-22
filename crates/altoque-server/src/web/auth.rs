@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use altoque_core::discovery::network;
 use altoque_core::security::{base32, random_bytes, same_bytes, sha256};
 use axum::extract::FromRequestParts;
 use http::request::Parts;
@@ -174,7 +175,9 @@ impl Visitor {
         let (member, admin) = match &caller {
             Caller::Device { id, .. } => (hub.devices.is_member(id), hub.devices.is_admin(id)),
             // La contraseña no viaja sin cifrar: desde otro equipo, el panel solo funciona por HTTPS.
-            Caller::Browser { ip, secure } => (false, (*secure || ip.is_loopback()) && hub.auth.is_open(&parts.headers)),
+            Caller::Browser { ip, secure } => {
+                (false, (*secure || network::is_this_computer(*ip)) && hub.auth.is_open(&parts.headers))
+            }
         };
         Ok(Self { caller, member, admin })
     }

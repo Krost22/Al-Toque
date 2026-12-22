@@ -1,8 +1,9 @@
 //! Un agente de verdad con una carpeta temporal, sin descubrimiento ni canal local.
 
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use altoque_core::discovery::{Hint, network};
@@ -12,7 +13,6 @@ use altoque_core::security::FilePermissions;
 use altoque_core::storage::{AppSettings, ReceiveMode};
 use altoque_core::transfer::{IncomingOffer, Target, TransferInfo, TransferState};
 use altoque_core::{Agent, AgentOptions, Event};
-use rand::RngExt;
 use tempfile::TempDir;
 
 pub const LIMIT: Duration = Duration::from_secs(40);
@@ -39,6 +39,18 @@ pub struct TestAgent {
     pair_requests: bool,
 }
 
+/// Un puerto que no usa ninguna otra prueba, tampoco las de otro proceso que corra a la vez: cada proceso reserva un tramo
+/// ocupando su primer puerto.
+pub fn own_port() -> u16 {
+    const LENGTH: u16 = 500;
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    static BLOCK: LazyLock<(TcpListener, u16)> = LazyLock::new(|| {
+        let reserve = |start| Some((TcpListener::bind((Ipv4Addr::LOCALHOST, start)).ok()?, start));
+        (20_000..45_000).step_by(LENGTH.into()).find_map(reserve).expect("un tramo de puertos libre")
+    });
+    BLOCK.1 + 1 + NEXT.fetch_add(1, Ordering::Relaxed) % (LENGTH - 1)
+}
+
 impl TestAgent {
     pub fn new(alias: &str) -> Self {
         Self::with(alias, false, false)
@@ -46,7 +58,7 @@ impl TestAgent {
 
     /// `pair_requests`: muestra solicitudes de conexión sin abrir «Emparejar», como la app de escritorio.
     pub fn with(alias: &str, public_network: bool, pair_requests: bool) -> Self {
-        network::include_loopback(true);
+        network::stay_here();
         if std::env::var_os("ALTOQUE_REGISTRO").is_some() {
             altoque_core::log::set_echo(|line| eprintln!("{line}"));
         }
@@ -57,7 +69,7 @@ impl TestAgent {
         let agent = open(dir.path(), public_network, pair_requests, &seen, |s| {
             s.alias = alias.into();
             s.welcome_done = true;
-            s.tcp_port = rand::rng().random_range(46_000..60_000);
+            s.tcp_port = own_port().into();
             s.receive_folder = dir.path().join("inbox");
         });
         Self { dir, agent, seen, public_network, pair_requests }

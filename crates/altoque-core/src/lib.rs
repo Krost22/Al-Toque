@@ -22,10 +22,12 @@ pub mod security;
 mod shared;
 pub mod storage;
 pub mod text;
+#[cfg(feature = "thumbs")]
+pub mod thumbs;
 pub mod transfer;
 
 pub use activity::Activity;
-pub use agent::{Agent, AgentOptions, PublicNetworkCheck};
+pub use agent::{Agent, AgentOptions, Destination, PublicNetworkCheck};
 pub use bus::{Bus, Event};
 pub use error::{Error, Result, codes};
 pub use shared::Shared;

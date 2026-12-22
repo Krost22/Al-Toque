@@ -14,7 +14,7 @@ use altoque_core::protocol::{FrameType, PeerConnection};
 use altoque_core::security::{DeviceIdentity, FilePermissions, base32};
 use altoque_core::storage::{ReceiveMode, TrustedPeer};
 use altoque_core::transfer::{Target, TransferState};
-use altoque_core::{Agent, AgentOptions, codes};
+use altoque_core::{Agent, AgentOptions, Destination, codes};
 
 use crate::comun::*;
 
@@ -222,6 +222,27 @@ async fn se_nota_a_quien_suplanta_a_un_companero() {
     };
     assert_eq!(error(stale).await.as_deref(), Some(codes::UNREACHABLE));
     assert!(b.inbox_names().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_un_companero_se_le_manda_por_su_identidad() {
+    let (a, b) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&a, &b).await;
+    let send = |file: &str| a.agent.begin_send(Destination::Peer(b.id().into()), vec![a.write(file, 10)], None);
+    introduce(&a, &b);
+    let info = send("plano.pdf");
+    // Aparece al instante, con su nombre, antes de saber dónde está.
+    assert_eq!((info.details().peer_name.as_str(), info.details().peer_trusted), ("Andrés", true));
+    until("llega", || info.is_finished()).await;
+    assert_eq!(info.state(), TransferState::Completed);
+
+    a.agent.shared.peers.on_bye(b.id());
+    a.agent.shared.peer_cache.forget(b.id());
+    let info = send("otro.pdf");
+    until("no aparece", || info.is_finished()).await;
+    assert_eq!(info.details().error.as_deref(), Some(codes::UNREACHABLE));
+    // Queda en el historial con sus rutas, para reintentar.
+    until("se anota", || a.agent.shared.history.recent(1).iter().any(|h| h.result == "failed" && h.paths.is_some())).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

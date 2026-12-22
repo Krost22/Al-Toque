@@ -33,6 +33,8 @@ const BATCH_WINDOW: Duration = Duration::from_millis(300);
 const BATCH_MAX: Duration = Duration::from_secs(3);
 const NETWORK_POLL: Duration = Duration::from_secs(3);
 const HOUSEKEEPING: Duration = Duration::from_secs(15);
+/// Cuánto se busca en la red a un compañero que no se ve antes de dar el envío por fallido.
+const LOCATE: Duration = Duration::from_millis(1500);
 
 pub type PublicNetworkCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -58,6 +60,20 @@ impl AgentOptions {
             discovery_port: Some(info::DISCOVERY_PORT),
             allow_pair_requests: true,
         }
+    }
+}
+
+/// A quién se le manda.
+pub enum Destination {
+    /// Una dirección concreta: encontrada por código o por IP.
+    Target(Target),
+    /// Un equipo por su deviceId. Si no se sabe dónde está ahora, se pregunta en la red.
+    Peer(String),
+}
+
+impl From<Target> for Destination {
+    fn from(target: Target) -> Self {
+        Self::Target(target)
     }
 }
 
@@ -215,6 +231,10 @@ impl Agent {
     pub async fn shutdown(&self) {
         self.stop.cancel();
         self.ipc.lock().take();
+        // Antes que nada, despedirse: quien ya no escucha tampoco se anuncia.
+        if let Some(discovery) = self.discovery.get() {
+            discovery.stop();
+        }
         self.server.stop_listening();
         self.activity.active().iter().for_each(|t| t.cancel.cancel());
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -222,9 +242,6 @@ impl Agent {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         self.server.shutdown();
-        if let Some(discovery) = self.discovery.get() {
-            discovery.stop();
-        }
         self.hub.shutdown();
         self.links.shutdown().await;
         self.shared.peer_cache.save();
@@ -355,7 +372,7 @@ impl Agent {
 
     pub fn my_addresses(&self) -> Vec<Ipv4Addr> {
         let exclude_virtual = self.shared.settings.read(|s| s.exclude_virtual_adapters);
-        network::interfaces(exclude_virtual).into_iter().map(|i| i.address).filter(|a| !a.is_loopback()).collect()
+        network::addresses(exclude_virtual)
     }
 
     /// Pregunta quién está, para no esperar al siguiente anuncio.
@@ -441,13 +458,30 @@ impl Agent {
     // ── Envíos ──────────────────────────────────────────────────────────────────
 
     /// Empieza un envío y devuelve su estado al instante: la interfaz no espera a la red.
-    pub fn begin_send(self: &Arc<Self>, target: Target, paths: Vec<PathBuf>, message: Option<String>) -> Arc<TransferInfo> {
+    pub fn begin_send(
+        self: &Arc<Self>,
+        to: impl Into<Destination>,
+        paths: Vec<PathBuf>,
+        message: Option<String>,
+    ) -> Arc<TransferInfo> {
+        let to = to.into();
         let message = message.and_then(|m| text::clean_short(&m, text::MAX_MESSAGE));
-        let info = TransferInfo::new(Direction::Send, target.name.clone(), self.shared.bus.clone());
+        let id = match &to {
+            Destination::Target(target) => target.expected_id.clone(),
+            Destination::Peer(id) => Some(id.clone()),
+        };
+        let peer = id.as_ref().and_then(|id| self.shared.peers.find(id));
+        let (name, trusted) = match &to {
+            Destination::Target(target) => (target.name.clone(), target.pinned_key.is_some()),
+            Destination::Peer(id) => {
+                (peer.as_ref().map_or_else(|| visuals::short_code(id), |p| p.name.clone()), self.shared.trust.contains(id))
+            }
+        };
+        let info = TransferInfo::new(Direction::Send, name, self.shared.bus.clone());
         info.edit(|d| {
-            d.peer_id.clone_from(&target.expected_id);
-            d.peer_trusted = target.pinned_key.is_some();
-            d.peer_avatar = target.expected_id.as_ref().and_then(|id| self.shared.peers.find(id)?.avatar);
+            d.peer_id = id;
+            d.peer_trusted = trusted;
+            d.peer_avatar = peer.and_then(|p| p.avatar);
             d.first_name = paths.first().and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy().into_owned();
             d.file_count = paths.len();
             d.sources.clone_from(&paths);
@@ -457,9 +491,14 @@ impl Agent {
         let (this, progress) = (self.clone(), info.clone());
         self.shared.runtime.spawn(async move {
             let cancel = progress.cancel.clone();
-            let built = tokio::task::spawn_blocking(move || Manifest::build(&paths, message.as_deref(), &cancel)).await;
-            match built.unwrap_or_else(|e| Err(Error::with(codes::IO, e.to_string()))) {
-                Ok(manifest) => {
+            let building = tokio::task::spawn_blocking(move || Manifest::build(&paths, message.as_deref(), &cancel));
+            let target = match to {
+                Destination::Target(target) => Some(target),
+                Destination::Peer(id) => this.locate(&id, LOCATE).await,
+            };
+            let built = building.await.unwrap_or_else(|e| Err(Error::with(codes::IO, e.to_string())));
+            match built.and_then(|m| Ok((m, target.ok_or_else(|| Error::code(codes::UNREACHABLE))?))) {
+                Ok((manifest, target)) => {
                     progress.edit(|d| {
                         d.session.clone_from(&manifest.offer.session_id);
                         d.names = manifest.sample_names();

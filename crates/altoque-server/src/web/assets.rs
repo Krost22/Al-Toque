@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
+use altoque_core::discovery::network;
 use altoque_core::security::sha256;
 use altoque_core::transfer::kinds;
 use axum::Extension;
@@ -30,7 +31,7 @@ pub async fn serve(State(hub): State<Arc<Hub>>, Extension(caller): Extension<Cal
         "admin" => {
             // Desde otro equipo la contraseña no puede viajar sin cifrar.
             if let Caller::Browser { ip, secure: false } = caller
-                && !ip.is_loopback()
+                && !network::is_this_computer(ip)
             {
                 let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).filter(|h| hub.is_own_host(h));
                 return host.map_or(StatusCode::MISDIRECTED_REQUEST.into_response(), |h| {

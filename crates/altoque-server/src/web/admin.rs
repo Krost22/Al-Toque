@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use altoque_core::discovery::network;
 use altoque_core::hub::Rules;
 use altoque_core::hub::api::StoreInfo;
 use altoque_core::security::{base32, visuals};
@@ -70,7 +71,7 @@ async fn state(State(hub): Shared, Extension(caller): Extension<Caller>, request
     let (parts, _) = request.into_parts();
     let configured = hub.config.read(|c| c.password.is_some());
     let (local, secure) = match caller {
-        Caller::Browser { ip, secure } => (ip.is_loopback(), secure),
+        Caller::Browser { ip, secure } => (network::is_this_computer(ip), secure),
         Caller::Device { .. } => (false, true),
     };
     Ok(Json(json!({
@@ -84,7 +85,7 @@ async fn state(State(hub): Shared, Extension(caller): Extension<Caller>, request
 
 fn browser(caller: &Caller) -> Result<(std::net::IpAddr, bool)> {
     match caller {
-        Caller::Browser { ip, secure } if *secure || ip.is_loopback() => Ok((*ip, *secure)),
+        Caller::Browser { ip, secure } if *secure || network::is_this_computer(*ip) => Ok((*ip, *secure)),
         _ => Err(Failure::new(StatusCode::FORBIDDEN, "insecure")),
     }
 }
@@ -112,7 +113,7 @@ async fn setup(State(hub): Shared, Extension(caller): Extension<Caller>, Json(ne
     if hub.config.read(|c| c.password.is_some()) {
         return Err(Failure::new(StatusCode::CONFLICT, "configured"));
     }
-    if !ip.is_loopback() {
+    if !network::is_this_computer(ip) {
         hub.auth.check_setup_code(ip, &new.code)?;
     }
     check_new_password(&new.password)?;

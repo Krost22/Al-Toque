@@ -304,6 +304,10 @@ impl ChatStore {
         self.conversations.lock().get(peer).map(|c| c.messages.clone()).unwrap_or_default()
     }
 
+    pub fn message(&self, peer: &str, id: &str) -> Option<ChatMessage> {
+        self.conversations.lock().get(peer)?.messages.iter().rev().find(|m| m.id == id).cloned()
+    }
+
     pub fn unread(&self, peer: &str) -> usize {
         self.conversations.lock().get(peer).map_or(0, |c| c.unread(&self.me))
     }

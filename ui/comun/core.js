@@ -102,14 +102,15 @@ export const cls = (...names) => names.filter(Boolean).join(' ');
 // ── Movimiento ──────────────────────────────────────────────────────────────────
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-let forced = false;
+let forced = null;
 
-/** ¿La persona prefiere menos movimiento? Por el sistema o por los ajustes de la app. */
-export const reduced = () => forced || calm.matches;
+/** ¿La persona prefiere menos movimiento? Lo dicen los ajustes de la app o, si no, el sistema. */
+export const reduced = () => forced ?? calm.matches;
 
+/** `true` o `false` mandan sobre el sistema; `null` lo deja decidir. */
 export function setReduced(value) {
-  forced = !!value;
+  forced = value;
   document.documentElement.classList.toggle('calm', reduced());
 }
 calm.addEventListener?.('change', () => setReduced(forced));
-setReduced(false);
+setReduced(null);

@@ -2,7 +2,6 @@
 
 pub mod files;
 pub mod index;
-pub mod thumbs;
 
 use std::collections::HashMap;
 use std::io;
@@ -11,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use altoque_core::hub::api::StoreInfo;
+use altoque_core::thumbs::Thumbs;
 use altoque_core::{log, secure_file};
 use chrono::{DateTime, Utc};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -26,6 +26,7 @@ use crate::events::{Events, Signal};
 const SETTLE: Duration = Duration::from_millis(400);
 /// Hay carpetas (de red, sobre todo) que no avisan sus cambios.
 const RECHECK: Duration = Duration::from_secs(300);
+const THUMB_SIDE: u32 = 360;
 
 /// Un almacén en marcha: su configuración, su índice y quien vigila la carpeta.
 pub struct Store {
@@ -166,7 +167,7 @@ pub struct Stores {
     pub dir: PathBuf,
     index_dir: PathBuf,
     open: RwLock<Vec<Arc<Store>>>,
-    pub thumbs: thumbs::Thumbs,
+    pub thumbs: Thumbs,
     events: Events,
 }
 
@@ -178,7 +179,7 @@ impl Stores {
             dir,
             index_dir: data.join("indices"),
             open: RwLock::default(),
-            thumbs: thumbs::Thumbs::new(data.join("miniaturas")),
+            thumbs: Thumbs::new(data.join("miniaturas"), THUMB_SIDE),
             events,
         })
     }

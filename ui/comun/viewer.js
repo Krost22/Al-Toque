@@ -68,7 +68,7 @@ export function Viewer({ items, start, urlOf, onDownload, onClose }) {
         <h2 class="ellipsis" title=${item.name}>${item.name}</h2>
         <p class="ellipsis">${bytes(item.size)}, ${ago(item.modified)}</p>
       </div>
-      <${Button} icon="download" onClick=${() => onDownload(item)}><span class="wide-only">${t('Descargar', 'Download')}</span><//>
+      <${Button} icon="download" aria-label=${t('Descargar', 'Download')} onClick=${() => onDownload(item)}><span class="wide-only">${t('Descargar', 'Download')}</span><//>
       <${Button} icon="close" kind="quiet" aria-label=${t('Cerrar', 'Close')} onClick=${() => void onClose()} />
     </header>
     <div class="viewer-stage" key=${item.path} onClick=${e => e.target === e.currentTarget && onClose()}>

@@ -132,7 +132,7 @@ fn open_socket(port: u16) -> io::Result<UdpSocket> {
     socket.set_multicast_loop_v4(true)?;
     socket.set_multicast_ttl_v4(1)?;
     socket.set_nonblocking(true)?;
-    socket.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)).into())?;
+    socket.bind(&SocketAddr::from((network::listen_address(), port)).into())?;
     UdpSocket::from_std(socket.into())
 }
 

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use altoque_core::Bus;
 use altoque_core::chat::{ChatKind, ChatMessage, ChatStore};
+use altoque_core::discovery::Presence;
 use altoque_core::paths::AppPaths;
 use altoque_core::protocol::messages::ChatWire;
 use altoque_core::security::{FilePermissions, keys, random_bytes};
@@ -207,6 +208,18 @@ async fn el_enlace_vuelve_si_el_companero_cambia_de_direccion() {
     a.agent.links.kick(b.id());
     until("llega", || !b.agent.chats.messages(a.id()).is_empty()).await;
     assert_eq!(texts(&b.agent.chats.messages(a.id())), ["¿sigues ahí?"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quien_se_apaga_sin_despedirse_deja_de_verse() {
+    let (a, b) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&a, &b).await;
+    linked(&a, &b).await;
+    let online = || a.agent.shared.peers.find(b.id()).is_some_and(|p| p.presence == Presence::Online);
+    assert!(online());
+    // Sin descubrimiento no hay despedida: es como si se hubiera ido la luz.
+    b.stop().await;
+    until("se nota que ya no está", || !online()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

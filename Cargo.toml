@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/altoque-core", "crates/altoque-server"]
+members = ["crates/altoque-app", "crates/altoque-core", "crates/altoque-server"]
 
 [workspace.package]
 version = "0.3.0"

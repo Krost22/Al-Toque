@@ -145,7 +145,10 @@ function PromptSheet({ title, label, value, action, save, placeholder, select, c
 
 const menu = shared(null);
 
-/** `items`: [{ icon, text, run, danger }]. Se abre junto a `anchor`, o donde se hizo clic derecho. */
+/**
+ * `items`: [{ icon, text, hint, run, danger, checked, disabled }]. Se abre junto a `anchor`, o donde se hizo clic derecho. Con
+ * `checked` (true o false) es una opción entre varias.
+ */
 export function openMenu(anchor, items) {
   items = items.filter(Boolean);
   if (!items.length) return;
@@ -168,11 +171,11 @@ export function MenuHost() {
     const below = open.box.bottom + 6 + offsetHeight <= innerHeight - 8;
     style.left = `${Math.max(8, Math.min(left, innerWidth - offsetWidth - 8))}px`;
     style.top = `${Math.max(8, below ? open.box.bottom + 6 : open.box.top - offsetHeight - 6)}px`;
-    list.current.querySelector('button').focus();
+    (list.current.querySelector('[aria-checked=true]') || list.current.querySelector('button')).focus();
   }, [open]);
   if (!open) return null;
   const move = event => {
-    const buttons = [...list.current.querySelectorAll('button')], at = buttons.indexOf(document.activeElement);
+    const buttons = [...list.current.querySelectorAll('button:enabled')], at = buttons.indexOf(document.activeElement);
     const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: buttons.length - 1 }[event.key];
     if (next !== undefined) {
       event.preventDefault();
@@ -189,10 +192,13 @@ export function MenuHost() {
     html`<div class="menu-back" onPointerDown=${closeMenu} onContextMenu=${e => (e.preventDefault(), closeMenu())}>
       <div class="menu" role="menu" ref=${list} onKeyDown=${move} onPointerDown=${e => e.stopPropagation()}>
         ${open.items.map(
-          item => html`<button type="button" role="menuitem" class=${cls(item.danger && 'danger')} onClick=${() => {
-            closeMenu();
-            item.run();
-          }}>${item.icon && html`<${Icon} name=${item.icon} size="17" />`}<span>${item.text}</span></button>`,
+          ({ icon, text, hint, run, danger, checked, disabled }) => html`<button type="button" role=${checked === undefined ? 'menuitem' : 'menuitemradio'}
+            aria-checked=${checked} class=${cls(danger && 'danger', hint && 'two-lines')} disabled=${disabled} onClick=${() => {
+              closeMenu();
+              run();
+            }}>${icon && html`<${Icon} name=${icon} size="17" />`}
+            <span class="grow">${text}${hint && html`<span class="hint">${hint}</span>`}</span>
+            ${checked && html`<${Icon} name="check" size="17" />`}</button>`,
         )}
       </div>
     </div>`,
@@ -245,6 +251,9 @@ export function Toasts() {
 
 // ── Otros ───────────────────────────────────────────────────────────────────────
 
+/** Una carpeta. Si no cabe se ve el final, que es lo que distingue una de otra. */
+export const Path = ({ path }) => html`<span class="path" title=${path}><bdi dir="ltr">${path}</bdi></span>`;
+
 /** Copia un texto. El portapapeles moderno solo existe en páginas seguras; si no, se usa el camino clásico. */
 export async function copyText(text, done = t('Copiado', 'Copied')) {
   try {
@@ -264,10 +273,15 @@ export async function copyText(text, done = t('Copiado', 'Copied')) {
 export class Safe extends Component {
   componentDidCatch(problem) {
     console.error(problem);
-    this.setState({ problem });
+    // Suele ser un instante a medias, cuando ya llegó un dato y falta otro: se vuelve a intentar una vez antes de decirlo.
+    const again = Date.now() - (this.last ?? 0) > 10_000;
+    this.last = Date.now();
+    this.setState({ problem, again });
+    if (again) setTimeout(() => this.setState({ problem: null }), 300);
   }
-  render({ children }, { problem }) {
+  render({ children }, { problem, again }) {
     if (!problem) return children;
+    if (again) return null;
     return html`<div class="empty"><p>${t('Algo falló al mostrar esto.', 'Something failed while showing this.')}</p>
       <${Button} onClick=${() => location.reload()}>${t('Volver a cargar', 'Reload')}<//></div>`;
   }

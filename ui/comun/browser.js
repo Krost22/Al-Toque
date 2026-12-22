@@ -87,7 +87,8 @@ function Crumbs({ store, path, onPath, onDropTo }) {
 /** Lo que se está arrastrando dentro de la página (para mover a una carpeta). */
 let dragged = null;
 
-export function Browser({ source, store, path = '', onPath, edit, version = 0, onBack, tools }) {
+/** `untitled`: el nombre y el botón de volver ya están en otra parte. */
+export function Browser({ source, store, path = '', onPath, edit, version = 0, onBack, tools, untitled }) {
   const { grid, sort, desc } = view.use();
   const [typed, setTyped] = useState(''), [q, setQ] = useState(''), [kind, setKind] = useState('');
   const [page, setPage] = useState(null), [problem, setProblem] = useState(''), [chosen, setChosen] = useState(new Map());
@@ -264,12 +265,12 @@ export function Browser({ source, store, path = '', onPath, edit, version = 0, o
   const picked = [...chosen.values()], sortName = sorts().find(([key]) => key === sort)[1];
   const total = picked.reduce((sum, item) => sum + item.size, 0);
   return html`<section class="browser" onKeyDown=${keys} tabindex="-1">
-    <header class=${cls('browser-head', onBack && 'with-back')}>
+    ${untitled ? !path && store.description && html`<p class="soft">${store.description}</p>` : html`<header class=${cls('browser-head', onBack && 'with-back')}>
       ${onBack && html`<${Button} icon="chevronLeft" kind="quiet" aria-label=${t('Volver a los almacenes', 'Back to libraries')} onClick=${() => void onBack()} />`}
       <h1>${store.name}</h1>
       <p class="soft">${store.description || (store.files ? `${files(store.files)}, ${bytes(store.bytes)}` : t('Vacío', 'Empty'))}</p>
       ${tools && html`<div class="browser-actions">${tools}</div>`}
-    </header>
+    </header>`}
     ${!bare &&
     html`<div class="browser-tools">
       <label class="search grow"><${Icon} name="search" />

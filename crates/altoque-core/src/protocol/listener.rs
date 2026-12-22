@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::connection::{Secured, receive};
 use super::tls::AcceptKey;
+use crate::discovery::network;
 use crate::log;
 use crate::security::DeviceIdentity;
 
@@ -41,7 +42,7 @@ impl Listener {
         let candidates = [preferred, preferred.saturating_add(1), preferred.saturating_add(2), 0];
         let listener = candidates
             .iter()
-            .find_map(|port| bind(Ipv4Addr::UNSPECIFIED.into(), *port).ok())
+            .find_map(|port| bind(network::listen_address().into(), *port).ok())
             .ok_or_else(|| io::Error::other("no hay puerto TCP disponible"))?;
         let port = listener.local_addr()?.port();
         let stop = CancellationToken::new();

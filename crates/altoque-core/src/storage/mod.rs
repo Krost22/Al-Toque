@@ -10,5 +10,5 @@ mod trust;
 pub use groups::ContactGroup;
 pub use history::{HistoryEntry, HistoryStore, MAX_PATHS};
 pub use peer_cache::{PeerCache, PeerCacheEntry};
-pub use settings::{AppSettings, ConflictPolicy, PinnedChat, ReceiveMode, SettingsStore};
+pub use settings::{AppSettings, ConflictPolicy, MAX_PINNED, PinnedChat, ReceiveMode, SettingsStore};
 pub use trust::{TrustStore, TrustedPeer};

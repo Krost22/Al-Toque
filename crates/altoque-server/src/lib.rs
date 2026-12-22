@@ -135,7 +135,7 @@ impl Hub {
     /// Empieza a atender. Falla si el puerto está ocupado: los equipos y los navegadores cuentan con que sea siempre el mismo.
     pub fn start(self: &Arc<Self>) -> io::Result<()> {
         let (port, discovery_port, local_only) = self.options;
-        let listener = if local_only {
+        let listener = if local_only || network::is_only_here() {
             bind(Ipv4Addr::LOCALHOST.into(), port)
         } else {
             bind(Ipv6Addr::UNSPECIFIED.into(), port).or_else(|_| bind(Ipv4Addr::UNSPECIFIED.into(), port))
@@ -180,7 +180,7 @@ impl Hub {
 
     /// Dónde se abre desde un navegador de la red.
     pub fn addresses(&self) -> Vec<String> {
-        let mut list: Vec<_> = network::interfaces(true).into_iter().map(|i| i.address).filter(|a| !a.is_loopback()).collect();
+        let mut list = network::addresses(true);
         list.sort_by_key(|a| (!a.is_private(), *a));
         list.dedup();
         // Las 169.254 son de adaptadores sin red: solo sirven si no hay otra.

@@ -14,7 +14,7 @@ name = "altoque-servidor"
 path = "src/main.rs"
 
 [dependencies]
-altoque-core = { path = "../altoque-core" }
+altoque-core = { path = "../altoque-core", features = ["thumbs"] }
 axum = { version = "0.8.9", default-features = false, features = ["form", "http1", "json", "query", "tokio"] }
 bytes = "1.12.2"
 chrono = "0.4.46"

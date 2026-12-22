@@ -51,12 +51,13 @@ export function problemOf(status, text) {
 }
 
 export async function call(method, path, body) {
-  const headers = {};
+  const headers = {}, sent = body === undefined ? undefined : JSON.stringify(body);
   if (method !== 'GET') headers['x-altoque'] = '1';
-  if (body !== undefined) headers['content-type'] = 'application/json';
+  if (sent) headers['content-type'] = 'application/json';
   let response;
   try {
-    response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    // Un cambio se termina de mandar aunque se cierre o recargue la página (el navegador lo permite hasta 64 KB).
+    response = await fetch(path, { method, headers, body: sent, keepalive: method !== 'GET' && (sent?.length ?? 0) < 15_000 });
   } catch {
     throw new Problem('offline');
   }

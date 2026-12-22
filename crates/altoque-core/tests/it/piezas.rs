@@ -15,7 +15,7 @@ use altoque_core::security::{
 };
 use altoque_core::storage::{ConflictPolicy, ContactGroup, SettingsStore, TrustStore, TrustedPeer, groups};
 use altoque_core::transfer::{ReceivePlan, kinds, names, origin};
-use altoque_core::{Error, codes, info, text};
+use altoque_core::{Agent, AgentOptions, Error, codes, info, text};
 use tempfile::tempdir;
 
 fn new_id() -> String {
@@ -566,7 +566,7 @@ impl DiscoveryHandler for Radar {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn dos_equipos_se_encuentran() {
-    network::include_loopback(true);
+    network::stay_here();
     let port = 47_000 + u16::from(random_bytes::<1>()[0]);
     let (id_a, id_b) = (new_id(), new_id());
     let radar = |port, alias| Arc::new(Radar { port, alias, hints: Default::default(), byes: Default::default() });
@@ -584,4 +584,27 @@ async fn dos_equipos_se_encuentran() {
     assert_eq!((andres.alias, andres.addr.port()), (None, 2222));
     a.stop();
     super::comun::until("Laura se despide", || on_b.byes.lock().unwrap().contains(&id_a)).await;
+}
+
+/// Al cerrar la app los demás dejan de verla enseguida: se despide antes de dejar de escuchar.
+#[tokio::test(flavor = "multi_thread")]
+async fn al_cerrar_se_despide() {
+    network::stay_here();
+    let port = 47_300 + u16::from(random_bytes::<1>()[0]);
+    let radar = Arc::new(Radar { port: 3333, alias: None, hints: Default::default(), byes: Default::default() });
+    let _watching = DiscoveryService::start(&new_id(), port, radar.clone()).unwrap();
+    let dir = tempdir().unwrap();
+    let options = AgentOptions {
+        protector: Arc::new(FilePermissions),
+        ipc: false,
+        discovery_port: Some(port),
+        ..AgentOptions::new(AppPaths::create(dir.path(), false).unwrap())
+    };
+    let agent = Agent::new(options).unwrap();
+    agent.shared.settings.update(|s| s.tcp_port = super::comun::own_port().into()).unwrap();
+    agent.start();
+    let id = agent.shared.identity.device_id.clone();
+    super::comun::until("se anuncia", || radar.hints.lock().unwrap().iter().any(|h| h.device_id == id)).await;
+    agent.shutdown().await;
+    super::comun::until("se despide", || radar.byes.lock().unwrap().contains(&id)).await;
 }

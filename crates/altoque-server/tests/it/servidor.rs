@@ -14,6 +14,7 @@ use altoque_server::{Hub, Options};
 use http::{HeaderMap, Method, StatusCode, header};
 use serde_json::Value;
 use tempfile::TempDir;
+use tokio::net::{TcpListener, TcpSocket};
 
 use crate::comun::{TestAgent, until};
 
@@ -58,7 +59,7 @@ impl TestHub {
     }
 
     fn open(change: impl FnOnce(&mut Options)) -> Self {
-        network::include_loopback(true);
+        network::stay_here();
         if std::env::var_os("ALTOQUE_REGISTRO").is_some() {
             altoque_core::log::set_echo(|line| eprintln!("{line}"));
         }
@@ -138,6 +139,23 @@ impl TestHub {
     }
 
     // ── Navegador ───────────────────────────────────────────────────────────────
+
+    /// Una puerta al servidor por la que todo parece venir de otro equipo: reenvía desde 127.0.0.2, sin salir de este.
+    pub async fn from_outside(&self) -> String {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let (door, hub) = (listener.local_addr().unwrap(), self.hub.port());
+        tokio::spawn(async move {
+            while let Ok((mut visitor, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let socket = TcpSocket::new_v4().unwrap();
+                    socket.bind((Ipv4Addr::new(127, 0, 0, 2), 0).into()).unwrap();
+                    let mut inside = socket.connect((Ipv4Addr::LOCALHOST, hub).into()).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut visitor, &mut inside).await;
+                });
+            }
+        });
+        door.to_string()
+    }
 
     pub fn url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}{path}", self.hub.port())

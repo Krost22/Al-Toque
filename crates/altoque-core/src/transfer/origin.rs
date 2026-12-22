@@ -11,3 +11,51 @@ pub fn mark(path: &Path, sender_id: &str) {
         let _ = std::fs::write(stream, format!("[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=altoque://{sender_id}\r\n"));
     }
 }
+
+/// ¿El disco de esa carpeta guarda la marca? Las carpetas de red no siempre lo dicen: se supone que sí.
+#[cfg(windows)]
+pub fn is_supported(folder: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+
+    const NAMED_STREAMS: u32 = 0x0004_0000;
+    let path: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let mut volume = [0_u16; 1024];
+    let mut flags = 0;
+    // SAFETY: las cadenas terminan en cero y cada búfer va con su tamaño; lo que no interesa va nulo.
+    let known = unsafe {
+        GetVolumePathNameW(path.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) != 0
+            && GetVolumeInformationW(
+                volume.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut flags,
+                std::ptr::null_mut(),
+                0,
+            ) != 0
+    };
+    !known || flags & NAMED_STREAMS != 0
+}
+
+#[cfg(not(windows))]
+pub fn is_supported(_folder: &Path) -> bool {
+    true
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn la_marca_queda_donde_el_disco_la_admite() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("recibido.txt");
+        std::fs::write(&file, "x").unwrap();
+        mark(&file, "ana");
+        let stream = std::fs::read_to_string(format!("{}:Zone.Identifier", file.display()));
+        assert_eq!(is_supported(dir.path()), stream.is_ok());
+        assert_eq!(is_supported(&dir.path().join("todavía/no/existe")), stream.is_ok());
+    }
+}

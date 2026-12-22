@@ -1,6 +1,7 @@
 //! Interfaces de red local aptas para descubrir y recibir: sin VPN ni adaptadores virtuales por defecto.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -38,15 +39,28 @@ const VIRTUAL_PREFIXES: [&str; 16] = [
     "bridge",
 ];
 
-static INCLUDE_LOOPBACK: AtomicBool = AtomicBool::new(false);
+static ONLY_HERE: AtomicBool = AtomicBool::new(false);
 
-/// Para pruebas en un mismo equipo: incluye la interfaz de loopback.
-pub fn include_loopback(include: bool) {
-    INCLUDE_LOOPBACK.store(include, Ordering::Relaxed);
+/// Para pruebas y ensayos: todo pasa por 127.0.0.1 y nada sale de este equipo. Así Windows tampoco pregunta si el firewall
+/// deja pasar al programa, que es lo que hace con cada ejecutable nuevo que escucha en la red.
+pub fn stay_here() {
+    ONLY_HERE.store(true, Ordering::Relaxed);
 }
 
-fn loopback_included() -> bool {
-    INCLUDE_LOOPBACK.load(Ordering::Relaxed) || std::env::var_os("ALTOQUE_DISCOVERY_LOOPBACK").is_some_and(|v| v == "1")
+/// También se puede pedir desde fuera, con `ALTOQUE_SOLO_AQUI=1`.
+pub fn is_only_here() -> bool {
+    static ASKED: LazyLock<bool> = LazyLock::new(|| std::env::var_os("ALTOQUE_SOLO_AQUI").is_some_and(|v| v == "1"));
+    ONLY_HERE.load(Ordering::Relaxed) || *ASKED
+}
+
+/// En qué dirección hay que escuchar.
+/// ¿Quien llama desde esa dirección está en este mismo equipo? En los ensayos, el resto de 127.0.0.0/8 hace de otro equipo.
+pub fn is_this_computer(ip: IpAddr) -> bool {
+    if is_only_here() { ip == IpAddr::V4(Ipv4Addr::LOCALHOST) } else { ip.is_loopback() }
+}
+
+pub fn listen_address() -> Ipv4Addr {
+    if is_only_here() { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED }
 }
 
 fn is_virtual(nic: &Interface) -> bool {
@@ -65,8 +79,16 @@ fn is_virtual(nic: &Interface) -> bool {
         || (!cfg!(windows) && VIRTUAL_PREFIXES.iter().any(|p| name.starts_with(p)))
 }
 
+/// Por dónde se descubre y se recibe.
 pub fn interfaces(exclude_virtual: bool) -> Vec<LocalInterface> {
-    let mut list: Vec<_> = netdev::get_interfaces()
+    if is_only_here() {
+        return vec![LocalInterface { name: "loopback".into(), address: Ipv4Addr::LOCALHOST, mask: Ipv4Addr::new(255, 0, 0, 0) }];
+    }
+    adapters(exclude_virtual)
+}
+
+fn adapters(exclude_virtual: bool) -> Vec<LocalInterface> {
+    netdev::get_interfaces()
         .into_iter()
         .filter(|nic| {
             !nic.is_loopback() && !matches!(nic.oper_state, OperState::Down | OperState::NotPresent | OperState::LowerLayerDown)
@@ -79,11 +101,12 @@ pub fn interfaces(exclude_virtual: bool) -> Vec<LocalInterface> {
                 LocalInterface { name: name.clone(), address: net.addr(), mask }
             })
         })
-        .collect();
-    if loopback_included() {
-        list.push(LocalInterface { name: "loopback".into(), address: Ipv4Addr::LOCALHOST, mask: Ipv4Addr::new(255, 0, 0, 0) });
-    }
-    list
+        .collect()
+}
+
+/// Direcciones de este equipo en la red, para mostrarlas.
+pub fn addresses(exclude_virtual: bool) -> Vec<Ipv4Addr> {
+    adapters(exclude_virtual).into_iter().map(|i| i.address).collect()
 }
 
 struct Cached {
@@ -113,14 +136,14 @@ pub fn invalidate_cache() {
 /// ¿La dirección local de una conexión entrante pertenece a una interfaz admitida?
 pub fn is_eligible(local: Ipv4Addr, exclude_virtual: bool) -> bool {
     if local.is_loopback() {
-        return loopback_included();
+        return is_only_here();
     }
     interfaces_cached(exclude_virtual).iter().any(|i| i.address == local)
 }
 
 /// Dirección principal, para el código de conexión.
 pub fn primary_address(exclude_virtual: bool) -> Option<Ipv4Addr> {
-    let all: Vec<_> = interfaces(exclude_virtual).into_iter().map(|i| i.address).filter(|a| !a.is_loopback()).collect();
+    let all = addresses(exclude_virtual);
     all.iter().find(|a| a.is_private()).or(all.first()).copied()
 }
 

@@ -1,0 +1,505 @@
+//! Las ventanas: el panel, la esquina de avisos, los chats fijados y el visor de fotos. Se crean cuando hacen falta: mientras
+//! nadie mira, la app es solo el núcleo y el ícono de la bandeja.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+use altoque_core::log;
+use altoque_core::storage::{MAX_PINNED, PinnedChat};
+use parking_lot::Mutex;
+use tauri::window::{ProgressBarState, ProgressBarStatus};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewWindow, WebviewWindowBuilder,
+    Window, WindowEvent, Wry, webview::NewWindowResponse,
+};
+
+use crate::app::App;
+use crate::corner::Card;
+use crate::state::Topic;
+use crate::{pages, system};
+
+pub const PANEL: &str = "panel";
+pub const CORNER: &str = "corner";
+pub const VIEWER: &str = "viewer";
+const CHAT: &str = "chat-";
+
+const PANEL_SIZE: (f64, f64) = (420.0, 680.0);
+const CHAT_SIZE: (f64, f64) = (340.0, 460.0);
+/// La altura de un chat fijado que se encogió a su cabecera.
+pub const COLLAPSED: f64 = 58.0;
+const CORNER_WIDTH: f64 = 384.0;
+/// Separación con el borde de la pantalla.
+const MARGIN: f64 = 14.0;
+/// Si una página no avisa que se dibujó, la ventana se muestra igual.
+const PATIENCE: Duration = Duration::from_secs(3);
+/// La esquina vacía se conserva un rato: suele haber otra tarjeta enseguida.
+const CORNER_IDLE: Duration = Duration::from_secs(120);
+
+/// Para las pruebas con la app de verdad: las ventanas existen, pero fuera de la pantalla y sin tocar el foco de quien esté
+/// usando el equipo (solo en compilaciones de desarrollo).
+pub fn is_rehearsal() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("ALTOQUE_ENSAYO").is_some()
+}
+
+#[derive(Default)]
+pub struct Windows {
+    /// Crear una ventana lleva un momento: de a una, para no crear dos veces la misma.
+    opening: Mutex<()>,
+    /// Las que se muestran en cuanto su página termine de dibujarse; el valor dice si toman el foco.
+    waiting: Mutex<Vec<(String, bool)>>,
+    panel_open: AtomicBool,
+    /// Cada cambio de tamaño o de lugar invalida el guardado anterior: se guarda cuando se quedan quietas.
+    moved: AtomicU64,
+    corner_height: Mutex<Option<f64>>,
+    corner_turn: AtomicU64,
+    collapsed: Mutex<HashSet<String>>,
+    percent: AtomicU64,
+}
+
+fn away(position: PhysicalPosition<i32>) -> PhysicalPosition<i32> {
+    if is_rehearsal() { PhysicalPosition::new(position.x - 30_000, position.y) } else { position }
+}
+
+/// La esquina de abajo a la derecha, junto a la bandeja.
+fn corner_of(monitor: &Monitor, size: PhysicalSize<u32>) -> PhysicalPosition<i32> {
+    let (area, margin) = (monitor.work_area(), (MARGIN * monitor.scale_factor()) as i32);
+    let right = area.position.x + area.size.width as i32 - size.width as i32 - margin;
+    let bottom = area.position.y + area.size.height as i32 - size.height as i32 - margin;
+    PhysicalPosition::new(right.max(area.position.x), bottom.max(area.position.y))
+}
+
+type Place = (PhysicalPosition<i32>, PhysicalSize<u32>);
+
+fn overlap((a, first): Place, (b, second): Place) -> bool {
+    let meet = |from: i32, length: u32, other: i32, extent: u32| from < other + extent as i32 && other < from + length as i32;
+    meet(a.x, first.width, b.x, second.width) && meet(a.y, first.height, b.y, second.height)
+}
+
+fn main_monitor(handle: &AppHandle) -> Option<Monitor> {
+    handle.primary_monitor().ok().flatten().or_else(|| handle.available_monitors().ok()?.into_iter().next())
+}
+
+pub fn chat_label(peer: &str) -> String {
+    format!("{CHAT}{peer}")
+}
+
+impl App {
+    /// Una ventana sin marco del sistema: la dibuja su página. Se crea escondida y aparece ya dibujada.
+    fn build(
+        self: &Arc<Self>,
+        label: &str,
+        page: &str,
+        route: &str,
+        shape: impl FnOnce(WebviewWindowBuilder<'_, Wry, AppHandle>) -> WebviewWindowBuilder<'_, Wry, AppHandle>,
+    ) -> Option<WebviewWindow> {
+        let builder = WebviewWindowBuilder::new(&self.handle, label, pages::url(page, route))
+            .title("Al Toque")
+            .visible(false)
+            .decorations(false)
+            .shadow(true)
+            .browser_accelerator_keys(false)
+            .zoom_hotkeys_enabled(false)
+            .general_autofill_enabled(false)
+            .on_navigation(pages::is_ours)
+            .on_new_window(|_, _| NewWindowResponse::Deny);
+        // Con datos propios (portable o pruebas), también los del navegador van ahí.
+        let paths = &self.agent.shared.paths;
+        let builder = if paths.is_portable || system::is_isolated() {
+            builder.data_directory(paths.config_dir.join("webview"))
+        } else {
+            builder
+        };
+        let mut builder = shape(builder);
+        if is_rehearsal() {
+            builder = builder.skip_taskbar(true).focused(false);
+        }
+        match builder.build() {
+            Ok(window) => {
+                system::round_corners(&window);
+                Some(window)
+            }
+            Err(error) => {
+                log::write(format!("No se pudo abrir la ventana «{label}»: {error}"));
+                None
+            }
+        }
+    }
+
+    /// Hay que llamarlo fuera del hilo de la interfaz: espera a que la ventana exista.
+    fn open_window(self: &Arc<Self>, work: impl FnOnce(&Arc<Self>) + Send + 'static) {
+        let app = self.clone();
+        self.agent.shared.runtime.spawn_blocking(move || {
+            let _turn = app.windows.opening.lock();
+            work(&app);
+        });
+    }
+
+    fn show_when_ready(self: &Arc<Self>, label: &str, focus: bool) {
+        self.windows.waiting.lock().push((label.to_owned(), focus));
+        let (app, label) = (self.clone(), label.to_owned());
+        self.spawn(async move {
+            tokio::time::sleep(PATIENCE).await;
+            app.page_ready(&label);
+        });
+    }
+
+    /// La página de esa ventana ya se dibujó.
+    pub fn page_ready(self: &Arc<Self>, label: &str) {
+        let waiting = {
+            let mut waiting = self.windows.waiting.lock();
+            waiting.iter().position(|(l, _)| l == label).map(|i| waiting.remove(i))
+        };
+        if let Some(((_, focus), window)) = waiting.zip(self.handle.get_webview_window(label)) {
+            present(&window, focus);
+        }
+    }
+
+    // ── El panel ────────────────────────────────────────────────────────────────
+
+    pub fn is_panel_open(&self) -> bool {
+        self.windows.panel_open.load(Ordering::Relaxed)
+    }
+
+    /// La persona lo está mirando.
+    pub fn is_panel_focused(&self) -> bool {
+        self.handle.get_webview_window(PANEL).is_some_and(|p| p.is_focused().unwrap_or(false))
+    }
+
+    /// Muestra el panel. `route` es la página que se pide (vacía: donde estaba).
+    pub fn show_panel(self: &Arc<Self>, route: &str) {
+        let route = route.to_owned();
+        self.agent.query();
+        self.open_window(move |app| {
+            if let Some(panel) = app.handle.get_webview_window(PANEL) {
+                if !route.is_empty() {
+                    let _ = panel.emit_to(PANEL, "go", &route);
+                }
+                present(&panel, true);
+                return;
+            }
+            let settings = app.settings();
+            let (width, height) = settings.panel_width.zip(settings.panel_height).unwrap_or(PANEL_SIZE);
+            let panel = app.build(PANEL, "panel", &route, |b| {
+                let b = b.min_inner_size(340.0, 460.0).inner_size(width, height).always_on_top(settings.keep_on_top);
+                #[cfg(target_os = "macos")]
+                let b = b.decorations(true).title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+                b
+            });
+            let Some(panel) = panel else { return };
+            app.place(&panel, width, height, None);
+            app.show_when_ready(PANEL, true);
+        });
+    }
+
+    pub fn toggle_panel(self: &Arc<Self>) {
+        match self.handle.get_webview_window(PANEL).filter(|_| self.is_panel_open()) {
+            Some(panel) if panel.is_focused().unwrap_or(false) => drop(panel.minimize()),
+            _ => self.show_panel(""),
+        }
+    }
+
+    /// Ajusta el tamaño a la pantalla y la pone en su lugar, o en la esquina si no tiene uno.
+    fn place(&self, window: &WebviewWindow, width: f64, height: f64, at: Option<PhysicalPosition<i32>>) {
+        let saved = at.and_then(|p| {
+            let monitors = self.handle.available_monitors().ok()?;
+            let inside = |m: &Monitor| {
+                let (corner, size) = (m.position(), m.size());
+                let within = |value: i32, start: i32, length: u32| value >= start && value < start + length as i32;
+                within(p.x + 40, corner.x, size.width) && within(p.y + 20, corner.y, size.height)
+            };
+            // Si la pantalla donde estaba ya no está conectada, la ventana quedaría perdida.
+            monitors.into_iter().find(inside).map(|m| (m, p))
+        });
+        let (monitor, at) = match saved {
+            Some((monitor, at)) => (Some(monitor), Some(at)),
+            None => (main_monitor(&self.handle), None),
+        };
+        let Some(monitor) = monitor else { return };
+        let (scale, area) = (monitor.scale_factor(), monitor.work_area());
+        let most = |wanted: f64, there: u32| wanted.min(f64::from(there) / scale - 2.0 * MARGIN);
+        let size = LogicalSize::new(most(width, area.size.width), most(height, area.size.height)).to_physical::<u32>(scale);
+        let _ = window.set_position(away(at.unwrap_or_else(|| corner_of(&monitor, size))));
+        let _ = window.set_size(size);
+    }
+
+    /// Doble clic en la cabecera: vuelve al tamaño y al lugar de siempre.
+    pub fn reset_panel(&self) {
+        let Some(panel) = self.handle.get_webview_window(PANEL) else { return };
+        self.place(&panel, PANEL_SIZE.0, PANEL_SIZE.1, None);
+        self.agent.shared.update_settings(|s| (s.panel_width, s.panel_height) = (None, None));
+    }
+
+    /// El avance de todo lo que está en marcha, en el botón de la barra de tareas.
+    pub fn show_taskbar_progress(&self) {
+        let Some(panel) = self.handle.get_webview_window(PANEL) else { return };
+        let moving: Vec<_> = self.agent.activity.active().iter().map(|t| (t.transferred(), t.details().total_bytes)).collect();
+        let (done, total) = moving.iter().fold((0, 0), |(a, b), (done, total)| (a + done, b + total));
+        let percent = if moving.is_empty() || total <= 0 { 0 } else { (done * 100 / total).clamp(1, 100) as u64 };
+        if self.windows.percent.swap(percent, Ordering::Relaxed) != percent {
+            let status = if percent == 0 { ProgressBarStatus::None } else { ProgressBarStatus::Normal };
+            let _ = panel.set_progress_bar(ProgressBarState { status: Some(status), progress: Some(percent) });
+        }
+    }
+
+    // ── La esquina ──────────────────────────────────────────────────────────────
+
+    /// Crea la ventana si hay tarjetas, o la esconde si ya no quedan.
+    pub fn refresh_corner(self: &Arc<Self>) {
+        let turn = self.windows.corner_turn.fetch_add(1, Ordering::Relaxed) + 1;
+        if !self.corner.is_empty() {
+            if self.handle.get_webview_window(CORNER).is_none() {
+                self.open_window(|app| {
+                    if app.handle.get_webview_window(CORNER).is_none() {
+                        app.build(CORNER, "corner", "", |b| {
+                            b.inner_size(CORNER_WIDTH, 120.0)
+                                .resizable(false)
+                                .always_on_top(true)
+                                .skip_taskbar(true)
+                                .focused(false)
+                        });
+                    }
+                });
+            }
+            return;
+        }
+        let Some(corner) = self.handle.get_webview_window(CORNER) else { return };
+        system::hide_quietly(&corner);
+        let app = self.clone();
+        self.spawn(async move {
+            tokio::time::sleep(CORNER_IDLE).await;
+            if app.windows.corner_turn.load(Ordering::Relaxed) == turn {
+                app.windows.corner_height.lock().take();
+                let _ = corner.destroy();
+            }
+        });
+    }
+
+    /// Las tarjetas ocupan esta altura: la ventana se ajusta y aparece sin quitarle el foco a nadie.
+    pub fn fit_corner(&self, height: f64) {
+        *self.windows.corner_height.lock() = Some(height);
+        self.place_corner();
+    }
+
+    fn place_corner(&self) {
+        let Some(height) = *self.windows.corner_height.lock() else { return };
+        let (Some(corner), Some(monitor)) = (self.handle.get_webview_window(CORNER), main_monitor(&self.handle)) else { return };
+        if height < 1.0 || self.corner.is_empty() {
+            return system::hide_quietly(&corner);
+        }
+        let (scale, area) = (monitor.scale_factor(), monitor.work_area());
+        let most = f64::from(area.size.height) / scale - 2.0 * MARGIN;
+        let size = LogicalSize::new(CORNER_WIDTH, height.min(most).ceil()).to_physical::<u32>(scale);
+        let mut at = away(corner_of(&monitor, size));
+        // El panel suele estar en ese mismo rincón: las tarjetas van a su lado, no encima.
+        if let Some((panel, taken)) = self.panel_place()
+            && overlap((at, size), (panel, taken))
+        {
+            let beside = panel.x - size.width as i32 - (MARGIN * scale) as i32;
+            if beside >= away(area.position).x {
+                at.x = beside;
+            }
+        }
+        system::show_quietly(&corner, at, size);
+    }
+
+    /// Dónde está el panel, si se ve.
+    fn panel_place(&self) -> Option<Place> {
+        let panel = self.handle.get_webview_window(PANEL).filter(|_| self.is_panel_open())?;
+        Some((panel.outer_position().ok()?, panel.outer_size().ok()?))
+    }
+
+    // ── Chats fijados ───────────────────────────────────────────────────────────
+
+    pub fn is_pinned(&self, peer: &str) -> bool {
+        self.agent.shared.settings.read(|s| s.pinned_chats.iter().flatten().any(|p| p.peer_id == peer))
+    }
+
+    /// Falso si ya hay demasiados.
+    pub fn pin(self: &Arc<Self>, peer: &str) -> bool {
+        if !self.is_pinned(peer) {
+            if self.agent.shared.settings.read(|s| s.pinned_chats.iter().flatten().count()) >= MAX_PINNED {
+                return false;
+            }
+            let fresh = PinnedChat { peer_id: peer.to_owned(), x: None, y: None, width: None, height: None, minimized: false };
+            self.agent.shared.update_settings(|s| s.pinned_chats.get_or_insert_default().push(fresh));
+            self.touch(Topic::Me);
+        }
+        self.open_chat_window(peer);
+        true
+    }
+
+    pub fn unpin(self: &Arc<Self>, peer: &str) {
+        if self.is_pinned(peer) {
+            self.agent.shared.update_settings(|s| s.pinned_chats.get_or_insert_default().retain(|p| p.peer_id != peer));
+            self.touch(Topic::Me);
+        }
+        if let Some(window) = self.handle.get_webview_window(&chat_label(peer)) {
+            let _ = window.destroy();
+        }
+    }
+
+    pub fn open_chat_window(self: &Arc<Self>, peer: &str) {
+        let peer = peer.to_owned();
+        self.open_window(move |app| {
+            let label = chat_label(&peer);
+            if let Some(window) = app.handle.get_webview_window(&label) {
+                present(&window, true);
+                return;
+            }
+            if !app.agent.shared.trust.contains(&peer) {
+                return;
+            }
+            let pinned = app.settings().pinned_chats.unwrap_or_default().into_iter().find(|p| p.peer_id == peer);
+            let Some(pinned) = pinned else { return };
+            let (width, height) = pinned.width.zip(pinned.height).unwrap_or(CHAT_SIZE);
+            let window = app.build(&label, "chat", &format!("/{peer}"), |b| {
+                b.inner_size(width, height).min_inner_size(280.0, COLLAPSED).always_on_top(true).skip_taskbar(true)
+            });
+            let Some(window) = window else { return };
+            let at = pinned.x.zip(pinned.y).map(|(x, y)| PhysicalPosition::new(x, y));
+            app.place(&window, width, if pinned.minimized { COLLAPSED } else { height }, at);
+            if pinned.minimized {
+                app.windows.collapsed.lock().insert(peer);
+            }
+            app.show_when_ready(&label, false);
+        });
+    }
+
+    /// Encoge un chat fijado a su cabecera, o lo vuelve a abrir.
+    pub fn collapse_chat(&self, peer: &str, on: bool) {
+        let Some(window) = self.handle.get_webview_window(&chat_label(peer)) else { return };
+        let saved = self.settings().pinned_chats.unwrap_or_default().into_iter().find(|p| p.peer_id == peer);
+        let height = saved.and_then(|p| p.height).unwrap_or(CHAT_SIZE.1);
+        let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
+        if on {
+            self.windows.collapsed.lock().insert(peer.to_owned());
+        } else {
+            self.windows.collapsed.lock().remove(peer);
+        }
+        let _ = window.set_size(LogicalSize::new(f64::from(size.width) / scale, if on { COLLAPSED } else { height }));
+        self.agent.shared.update_settings(|s| {
+            for chat in s.pinned_chats.iter_mut().flatten().filter(|p| p.peer_id == peer) {
+                chat.minimized = on;
+            }
+        });
+    }
+
+    // ── El visor ────────────────────────────────────────────────────────────────
+
+    pub fn open_viewer(self: &Arc<Self>, route: &str) {
+        let route = route.to_owned();
+        self.open_window(move |app| {
+            if let Some(old) = app.handle.get_webview_window(VIEWER) {
+                let _ = old.emit_to(VIEWER, "go", &route);
+                present(&old, true);
+                return;
+            }
+            if app.build(VIEWER, "viewer", &route, |b| b.fullscreen(!is_rehearsal()).skip_taskbar(true)).is_some() {
+                app.show_when_ready(VIEWER, true);
+            }
+        });
+    }
+
+    // ── Sucesos ─────────────────────────────────────────────────────────────────
+
+    pub fn on_window_event(self: &Arc<Self>, window: &Window, event: &WindowEvent) {
+        let label = window.label();
+        let peer = label.strip_prefix(CHAT);
+        match event {
+            WindowEvent::CloseRequested { api, .. } if label == PANEL => {
+                // Cerrar no apaga nada: se sigue recibiendo.
+                api.prevent_close();
+                self.clear_pending();
+                let _ = window.minimize();
+            }
+            WindowEvent::CloseRequested { .. } => {
+                if let Some(peer) = peer {
+                    self.unpin(peer);
+                }
+            }
+            WindowEvent::Destroyed => {
+                self.watch(label, None);
+                if label == PANEL {
+                    self.windows.panel_open.store(false, Ordering::Relaxed);
+                }
+            }
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+                if label == PANEL {
+                    self.panel_changed(window);
+                }
+                if (label == PANEL || peer.is_some()) && !matches!(event, WindowEvent::Focused(_)) {
+                    self.remember(window);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn panel_changed(self: &Arc<Self>, panel: &Window) {
+        let open = panel.is_visible().unwrap_or(false) && !panel.is_minimized().unwrap_or(false);
+        let mut changed = self.windows.panel_open.swap(open, Ordering::Relaxed) != open;
+        if changed && open {
+            self.agent.query();
+        } else if changed {
+            for info in self.agent.activity.active() {
+                self.corner.put(Card::transfer(&self.sending.card_of(&info)));
+            }
+        }
+        if open && (changed || panel.is_focused().unwrap_or(false)) {
+            // Lo que ya se ve en el panel no hace falta también en la esquina.
+            changed |= self.corner.retain(|key| !key.starts_with("transfer:") && !key.starts_with("message:"));
+        }
+        if changed {
+            self.touch(Topic::Corner);
+        }
+        self.place_corner();
+    }
+
+    /// Guarda el tamaño (y el lugar, en los chats) cuando la ventana se queda quieta.
+    fn remember(self: &Arc<Self>, window: &Window) {
+        let turn = self.windows.moved.fetch_add(1, Ordering::Relaxed) + 1;
+        let (app, window) = (self.clone(), window.clone());
+        self.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if app.windows.moved.load(Ordering::Relaxed) != turn || window.is_minimized().unwrap_or(true) {
+                return;
+            }
+            let (Ok(size), Ok(at), Ok(scale)) = (window.inner_size(), window.outer_position(), window.scale_factor()) else {
+                return;
+            };
+            let size = size.to_logical::<f64>(scale);
+            let label = window.label();
+            if label == PANEL {
+                if window.is_maximized().unwrap_or(false) || size.width < 1.0 {
+                    return;
+                }
+                app.agent.shared.update_settings(|s| (s.panel_width, s.panel_height) = (Some(size.width), Some(size.height)));
+            } else if let Some(peer) = label.strip_prefix(CHAT) {
+                let collapsed = app.windows.collapsed.lock().contains(peer);
+                app.agent.shared.update_settings(|s| {
+                    for chat in s.pinned_chats.iter_mut().flatten().filter(|p| p.peer_id == peer) {
+                        (chat.x, chat.y) = (Some(at.x), Some(at.y));
+                        if !collapsed {
+                            (chat.width, chat.height) = (Some(size.width), Some(size.height));
+                        }
+                    }
+                });
+            }
+        });
+    }
+}
+
+fn present(window: &WebviewWindow, focus: bool) {
+    if is_rehearsal() {
+        let (Ok(position), Ok(size)) = (window.outer_position(), window.outer_size()) else { return };
+        system::show_quietly(window, position, size);
+        return;
+    }
+    let _ = window.unminimize();
+    let _ = window.show();
+    if focus {
+        let _ = window.set_focus();
+    }
+}

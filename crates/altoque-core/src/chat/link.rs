@@ -9,6 +9,7 @@ use std::net::SocketAddrV4;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -79,6 +80,8 @@ struct State {
     links: HashMap<String, Arc<Link>>,
     retries: HashMap<String, Retry>,
     dialing: HashSet<String>,
+    /// Desde cuándo no hay enlace con quien lo tenía.
+    lost: HashMap<String, DateTime<Utc>>,
 }
 
 pub struct LinkService {
@@ -194,6 +197,10 @@ impl LinkService {
                 let mut state = this.state.lock();
                 state.dialing.remove(&peer);
                 if let Err(reason) = &dialed {
+                    // Se cortó el enlace y tampoco contesta: se apagó sin despedirse (o se quedó sin red).
+                    if let Some(since) = state.lost.remove(&peer) {
+                        this.shared.peers.on_lost(&peer, since);
+                    }
                     let retry = state.retries.entry(peer).or_default();
                     let seconds = match reason {
                         DialError::Incompatible => INCOMPATIBLE_BACKOFF,
@@ -254,6 +261,7 @@ impl LinkService {
                 return false;
             }
             state.retries.remove(&link.peer);
+            state.lost.remove(&link.peer);
             state.links.insert(link.peer.clone(), link.clone())
         };
         log::write(format!(
@@ -282,6 +290,7 @@ impl LinkService {
             state.links.remove(&link.peer);
             // Se vuelve a intentar enseguida (cambio de red, el otro se reinició).
             state.retries.remove(&link.peer);
+            state.lost.insert(link.peer.clone(), Utc::now());
         }
         self.shared.bus.emit(Event::Presence(link.peer.clone()));
     }

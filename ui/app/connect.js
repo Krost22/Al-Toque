@@ -6,6 +6,7 @@ import { Chasqui } from '/comun/chasqui.js';
 import { Icon } from '/comun/icons.js';
 import { Button, Field, Sheet, ask, attempt, copyText } from '/comun/widgets.js';
 import { call, me, pairing, pending, people, tell } from './bridge.js';
+import { phone } from './host.js';
 import { go } from './route.js';
 import { Face, nearby } from './who.js';
 
@@ -112,6 +113,7 @@ export function Connect({ onClose }) {
   const look = async event => {
     event.preventDefault();
     if (!text.trim()) return;
+    if (phone) document.activeElement.blur(); // El teclado taparía lo encontrado.
     setBusy(true);
     setError('');
     setFound(null);
@@ -145,7 +147,7 @@ export function Connect({ onClose }) {
     <section class="by-code">
       <form onSubmit=${look}>
         <${Field} label=${t('¿No aparece? Usa su código', "Not here? Use their code")} error=${error}>
-          <span class="with-button"><input value=${text} placeholder="K7Q2-9XM4" autocapitalize="characters" spellcheck="false" onInput=${e => setText(e.currentTarget.value)} />
+          <span class="with-button"><input value=${text} placeholder="K7Q2-9XM4" autocapitalize="characters" enterkeyhint="search" spellcheck="false" onInput=${e => setText(e.currentTarget.value)} />
             <${Button} type="submit" busy=${busy} disabled=${!text.trim()}>${t('Buscar', 'Find')}<//></span><//>
       </form>
       ${found && html`<${Found} found=${found} onPair=${setPerson} onClose=${onClose} />`}

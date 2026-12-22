@@ -22,6 +22,9 @@
 
 :root {
   color-scheme: light;
+  /* Lo que tapan las barras de un teléfono (theme.js). */
+  --edge-top: 0px;
+  --edge-bottom: 0px;
   --bg: #f5f4fb;
   --surface: #fff;
   --raised: #fff;
@@ -478,7 +481,7 @@ textarea {
 .sheet {
   width: min(460px, calc(100vw - 32px));
   max-width: none;
-  max-height: min(760px, calc(100dvh - 32px));
+  max-height: min(760px, calc(100dvh - 32px - var(--edge-top) - var(--edge-bottom)));
   padding: 0;
   border: 0;
   border-radius: 22px;
@@ -544,7 +547,7 @@ textarea {
   position: fixed;
   min-width: 200px;
   max-width: 320px;
-  max-height: calc(100dvh - 16px);
+  max-height: calc(100dvh - 16px - var(--edge-top) - var(--edge-bottom));
   overflow: auto;
   padding: 6px;
   border-radius: 14px;
@@ -598,7 +601,7 @@ textarea {
 .toasts {
   position: fixed;
   z-index: 60;
-  inset: auto 16px 20px;
+  inset: auto 16px calc(20px + var(--edge-bottom));
   display: grid;
   justify-items: center;
   gap: 8px;

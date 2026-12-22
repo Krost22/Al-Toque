@@ -245,6 +245,27 @@ async fn a_un_companero_se_le_manda_por_su_identidad() {
     until("se anota", || a.agent.shared.history.recent(1).iter().any(|h| h.result == "failed" && h.paths.is_some())).await;
 }
 
+/// En una red que no deja pasar los anuncios, uno escribió la dirección del otro. Desde ahí se mandan cosas en las dos
+/// direcciones, y se reencuentran al volver a abrir la app.
+#[tokio::test(flavor = "multi_thread")]
+async fn sin_anuncios_los_dos_saben_donde_esta_el_otro() {
+    let (mut a, mut b) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair_unannounced(&a, &b).await;
+    let online = |who: &TestAgent, other: &TestAgent| who.agent.shared.peers.resolve(other.id()) == Some((other.addr(), true));
+    assert!(online(&a, &b) && online(&b, &a));
+    let info = b.agent.begin_send(Destination::Peer(a.id().into()), vec![b.write("plano.pdf", 10)], None);
+    until("le llega a quien marcó", || info.is_finished()).await;
+    assert_eq!(info.state(), TransferState::Completed);
+
+    a.restart(None).await;
+    b.restart(None).await;
+    until("se reencuentran", || a.agent.links.is_linked(b.id()) && b.agent.links.is_linked(a.id())).await;
+    assert!(online(&a, &b) && online(&b, &a));
+    // Con el enlace abierto no se le da por ausente, aunque nunca se anuncie.
+    b.agent.shared.peers.sweep(|id| b.agent.links.is_linked(id));
+    assert!(online(&b, &a));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn en_red_publica_no_se_recibe_hasta_permitirlo() {
     let (a, b) = (TestAgent::new("Laura"), TestAgent::with("Andrés", true, false));

@@ -4,7 +4,7 @@
 //! provoca códigos distintos.
 
 use std::collections::{HashMap, VecDeque};
-use std::net::SocketAddrV4;
+use std::net::{SocketAddr, SocketAddrV4};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -299,7 +299,11 @@ impl PairingService {
             return PairingOutcome::Failed;
         }
         self.close_window();
-        self.shared.bus.emit(Event::Peers);
+        let dialed = match conn.remote_addr {
+            SocketAddr::V4(addr) if is_initiator => Some(addr),
+            _ => conn.listens_at(hello),
+        };
+        self.shared.peer_verified(&conn.remote_id, dialed, hello);
         PairingOutcome::Paired
     }
 

@@ -192,13 +192,18 @@ pub fn trusted(to: &TestAgent) -> Target {
     Target { pinned_key: Some(to.agent.shared.identity.public_key.clone()), expected_id: Some(to.id().into()), ..target(to) }
 }
 
-pub async fn pair(a: &TestAgent, b: &TestAgent) {
+/// Como si no llegara a ninguno de los dos el anuncio del otro: solo se conocen por la conexión.
+pub async fn pair_unannounced(a: &TestAgent, b: &TestAgent) {
     a.seen().confirm = Some(true);
     b.seen().confirm = Some(true);
     b.agent.open_pairing();
     let outcome = a.agent.pairing.pair_with(b.addr(), Some(b.id().into())).await;
     assert_eq!(outcome, PairingOutcome::Paired);
     until("los dos guardan la confianza", || b.agent.shared.trust.contains(a.id())).await;
+}
+
+pub async fn pair(a: &TestAgent, b: &TestAgent) {
+    pair_unannounced(a, b).await;
     introduce(a, b);
     introduce(b, a);
 }

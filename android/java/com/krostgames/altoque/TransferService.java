@@ -114,6 +114,8 @@ public final class TransferService extends Service {
                 .setContentText(work.optString("text"))
                 .setContentIntent(Notices.openApp(this, "service", ""))
                 .setCategory(Notification.CATEGORY_SERVICE)
+                // Aparte: si Android lo junta con los demás, esconde sus botones.
+                .setGroup("servicio")
                 .setOngoing(true)
                 .setShowWhen(false);
         if (work.optBoolean("busy")) {

@@ -53,7 +53,8 @@ export function Viewer({ items, start, urlOf, onDownload, onClose }) {
   useLayoutEffect(() => {
     const element = dialog.current;
     element.showModal();
-    return () => element.close();
+    window.appTheme.bars(true);
+    return () => (element.close(), window.appTheme.bars());
   }, []);
   const keys = event => {
     // Dentro de un video o un texto, las flechas son suyas.

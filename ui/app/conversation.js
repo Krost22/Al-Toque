@@ -120,12 +120,14 @@ function Composer({ peer, person }) {
     event.preventDefault();
     tell('paste', { peer });
   };
+  // Al enviar se sigue escribiendo: en el teléfono, perder el foco cerraría el teclado entre mensaje y mensaje.
+  const keepFocus = event => event.preventDefault();
   return html`<form class="composer" onSubmit=${e => (e.preventDefault(), say())}>
     <${Button} icon="paperclip" kind="quiet" aria-label=${t('Enviar archivos', 'Send files')} title=${t('Enviar archivos', 'Send files')} onClick=${() => choose('files', [peer])} />
     <textarea ref=${area} rows="1" value=${text} maxlength="8000" aria-label=${t('Mensaje', 'Message')} placeholder=${t(`Escribe a ${person.name}`, `Write to ${person.name}`)}
       onInput=${e => setText(e.currentTarget.value)} onPaste=${paste}
       onKeyDown=${e => e.key === 'Enter' && !phone && !e.shiftKey && !e.isComposing && (e.preventDefault(), say())} />
-    <${Button} icon="send" kind=${text.trim() ? 'primary' : 'quiet'} type="submit" disabled=${!text.trim()} aria-label=${t('Enviar', 'Send')} />
+    <${Button} icon="send" kind=${text.trim() ? 'primary' : 'quiet'} type="submit" disabled=${!text.trim()} aria-label=${t('Enviar', 'Send')} onMouseDown=${keepFocus} />
   </form>`;
 }
 

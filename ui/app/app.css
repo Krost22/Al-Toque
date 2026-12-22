@@ -26,6 +26,7 @@ blockquote {
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
+  padding: var(--edge-top) 0 var(--edge-bottom);
 }
 .scroll {
   flex: 1;
@@ -1285,6 +1286,11 @@ blockquote {
 .is-phone .bottom {
   padding-bottom: 12px;
 }
+/* Lo que llega al borde de abajo sigue por detrás de la barra de gestos. */
+.is-phone :is(.scroll:last-child, .bottom.pending) {
+  margin-bottom: calc(0px - var(--edge-bottom));
+  padding-bottom: calc(20px + var(--edge-bottom));
+}
 /* Los avisos: lo que en el escritorio sale en la esquina de la pantalla. */
 .heads-up {
   position: fixed;
@@ -1293,7 +1299,7 @@ blockquote {
   display: grid;
   gap: 8px;
   max-height: 100%;
-  padding: 8px;
+  padding: calc(8px + var(--edge-top)) 8px 8px;
   overflow-y: auto;
   pointer-events: none;
 }

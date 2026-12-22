@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::io;
 use std::net::SocketAddrV4;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -51,6 +52,8 @@ pub struct Shared {
     pub refresh: Notify,
     /// La interfaz sabe mostrar solicitudes de conexión que llegan sin abrir «Emparejar».
     pub allow_pair_requests: bool,
+    /// El puerto en el que se escucha ahora; 0 si no se escucha.
+    listening: AtomicU16,
     state: Mutex<State>,
 }
 
@@ -77,6 +80,7 @@ impl Shared {
             runtime: Handle::current(),
             refresh: Notify::new(),
             allow_pair_requests,
+            listening: AtomicU16::new(0),
             state: Mutex::default(),
         }))
     }
@@ -88,8 +92,12 @@ impl Shared {
             alias: s.alias.clone(),
             os: info::os_name().into(),
             app_version: info::VERSION.into(),
-            caps: caps::for_hello(s.avatar.as_deref()),
+            caps: caps::for_hello(s.avatar.as_deref(), Some(self.listening.load(Ordering::Relaxed)).filter(|p| *p > 0)),
         })
+    }
+
+    pub fn set_listening(&self, port: Option<u16>) {
+        self.listening.store(port.unwrap_or(0), Ordering::Relaxed);
     }
 
     // ── Políticas ────────────────────────────────────────────────────────────────

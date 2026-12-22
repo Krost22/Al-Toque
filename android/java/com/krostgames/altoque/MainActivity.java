@@ -54,6 +54,8 @@ public final class MainActivity extends Activity {
 
     private FrameLayout root;
     private WebView web;
+    /** Lo que tapan las barras del sistema, arriba y abajo, en las medidas de la página: «[24.0,16.0]». */
+    private volatile String edges = "[0,0]";
     /** Si la página ya escucha. */
     private volatile boolean there;
     /** Con qué página se empieza. */
@@ -75,9 +77,13 @@ public final class MainActivity extends Activity {
         current = this;
         root = new FrameLayout(this);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
-            int taken = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime();
-            Insets edges = insets.getInsets(taken);
-            view.setPadding(edges.left, edges.top, edges.right, edges.bottom);
+            Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            // El teclado encoge la página. Las barras no: se dibuja por detrás de ellas.
+            view.setPadding(bars.left, 0, bars.right, keyboard);
+            float density = getResources().getDisplayMetrics().density;
+            edges = "[" + bars.top / density + "," + (keyboard > 0 ? 0 : bars.bottom / density) + "]";
+            run("window.altoqueEdges?.(..." + edges + ")");
             return WindowInsets.CONSUMED;
         });
         setContentView(root);
@@ -368,6 +374,11 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void theme(boolean dark) {
             runOnUiThread(() -> paint(dark));
+        }
+
+        @JavascriptInterface
+        public String edges() {
+            return edges;
         }
     }
 

@@ -1,6 +1,6 @@
 //! Conexión TLS mutua con otro equipo. Su identidad sale del certificado del canal.
 
-use std::net::{Shutdown, SocketAddr};
+use std::net::{Shutdown, SocketAddr, SocketAddrV4};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use tokio::time::timeout;
 use tokio_rustls::{TlsAcceptor, TlsConnector, TlsStream};
 
 use super::frames::{Frame, FrameReader, FrameType, FrameWriter};
+use super::messages::{Hello, caps};
 use super::tls::{self, AcceptKey};
 use crate::error::{ConnectFailure, Error, Result};
 use crate::security::{DeviceIdentity, keys, sha256};
@@ -101,6 +102,14 @@ impl PeerConnection {
             writer: Mutex::new(FrameWriter(writer)),
             socket,
         })
+    }
+
+    /// Dónde devolverle la llamada a quien marcó. Hace falta en las redes que no dejan pasar los anuncios.
+    pub fn listens_at(&self, hello: &Hello) -> Option<SocketAddrV4> {
+        match self.remote_addr {
+            SocketAddr::V4(addr) => Some(SocketAddrV4::new(*addr.ip(), caps::port_of(&hello.caps)?)),
+            SocketAddr::V6(_) => None,
+        }
     }
 
     pub async fn send<T: Serialize>(&self, kind: FrameType, message: &T) -> Result<()> {

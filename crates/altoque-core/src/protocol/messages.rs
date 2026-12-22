@@ -31,10 +31,17 @@ pub mod caps {
 
     /// Prefijo con el que el avatar viaja dentro de las capacidades del HELLO.
     const AVATAR_PREFIX: &str = "av:";
+    /// Y el puerto en el que escucha quien lo manda. (Las versiones en C# rechazan un HELLO con campos que no conocen).
+    const PORT_PREFIX: &str = "port:";
 
-    pub fn for_hello(avatar: Option<&str>) -> Vec<String> {
+    pub fn for_hello(avatar: Option<&str>, port: Option<u16>) -> Vec<String> {
         let avatar = avatar.and_then(text::clean_avatar).map(|a| format!("{AVATAR_PREFIX}{a}"));
-        LOCAL.iter().map(ToString::to_string).chain(avatar).collect()
+        let port = port.map(|p| format!("{PORT_PREFIX}{p}"));
+        LOCAL.iter().map(ToString::to_string).chain(avatar).chain(port).collect()
+    }
+
+    pub fn port_of(caps: &[String]) -> Option<u16> {
+        caps.iter().find_map(|c| c.strip_prefix(PORT_PREFIX)?.parse().ok()).filter(|p| *p > 0)
     }
 
     pub fn avatar_of(caps: &[String]) -> Option<String> {

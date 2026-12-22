@@ -8,12 +8,19 @@
       return 'auto';
     }
   };
+  const root = document.documentElement;
+  // En el teléfono las páginas llegan hasta debajo de las barras del sistema, y lo de encima se tiene que leer.
+  const bars = (isDark = root.dataset.theme === 'dark') => window.altoque?.theme(isDark);
   const apply = () => {
     const chosen = read();
-    const theme = chosen === 'auto' ? (dark.matches ? 'dark' : 'light') : chosen;
-    document.documentElement.dataset.theme = theme;
-    // En el teléfono, las barras del sistema van del mismo color.
-    window.altoque?.theme(theme === 'dark');
+    root.dataset.theme = chosen === 'auto' ? (dark.matches ? 'dark' : 'light') : chosen;
+    bars();
+  };
+  /** Cuánto tapan esas barras, arriba y abajo. */
+  window.altoqueEdges = (top, bottom) => {
+    window.appTheme.edges = [top, bottom];
+    root.style.setProperty('--edge-top', `${top}px`);
+    root.style.setProperty('--edge-bottom', `${bottom}px`);
   };
   dark.addEventListener?.('change', apply);
   addEventListener('storage', apply);
@@ -25,6 +32,9 @@
       } catch {}
       apply();
     },
+    bars,
+    edges: [0, 0],
   };
   apply();
+  if (window.altoque) window.altoqueEdges(...JSON.parse(window.altoque.edges()));
 })();

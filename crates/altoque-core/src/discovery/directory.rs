@@ -89,16 +89,7 @@ impl PeerDirectory {
 
     pub fn on_hint(&self, hint: Hint) {
         let now = Utc::now();
-        if let Some(trusted) = self.trust.find(&hint.device_id) {
-            self.cache.remember(PeerCacheEntry {
-                device_id: hint.device_id.clone(),
-                alias: Some(trusted.alias),
-                os: hint.os.clone().or(trusted.os),
-                address: Some(hint.addr.ip().to_string()),
-                port: hint.addr.port().into(),
-                last_seen: now,
-            });
-        }
+        self.remember(&hint.device_id, hint.addr, hint.os.clone());
         {
             let mut state = self.state.lock();
             if !state.live.contains_key(&hint.device_id) && state.live.len() >= MAX_LIVE {
@@ -116,6 +107,19 @@ impl PeerDirectory {
             peer.last_seen = now;
         }
         self.bus.emit(Event::Peers);
+    }
+
+    /// Para reencontrarse con un compañero la próxima vez, aunque en esa red no lleguen los anuncios.
+    fn remember(&self, device_id: &str, addr: SocketAddrV4, os: Option<String>) {
+        let Some(trusted) = self.trust.find(device_id) else { return };
+        self.cache.remember(PeerCacheEntry {
+            device_id: device_id.to_owned(),
+            alias: Some(trusted.alias),
+            os: os.or(trusted.os),
+            address: Some(addr.ip().to_string()),
+            port: addr.port().into(),
+            last_seen: Utc::now(),
+        });
     }
 
     pub fn on_bye(&self, device_id: &str) {
@@ -136,9 +140,12 @@ impl PeerDirectory {
         }
     }
 
-    /// La clave se comprobó por TLS en una conexión real. `reachable_at` es el punto de escucha del compañero (solo se
-    /// conoce en conexiones salientes).
+    /// La clave se comprobó por TLS en una conexión real. `reachable_at` es dónde escucha: a donde se le marcó o, si marcó él,
+    /// donde dice que escucha (las versiones en C# no lo dicen).
     pub fn mark_verified(&self, id: &str, reachable_at: Option<SocketAddrV4>, hello: &Hello) {
+        if let Some(addr) = reachable_at {
+            self.remember(id, addr, hello.clean_os());
+        }
         {
             let mut state = self.state.lock();
             state.verified.insert(id.to_owned());
@@ -160,12 +167,12 @@ impl PeerDirectory {
         self.bus.emit(Event::Peers);
     }
 
-    /// Quita a los que hace rato no se anuncian.
-    pub fn sweep(&self) {
+    /// Quita a los que hace rato no se anuncian, salvo a los que siguen ahí por otra razón (hay un enlace abierto).
+    pub fn sweep(&self, is_here: impl Fn(&str) -> bool) {
         let limit = Utc::now() - OFFLINE_AFTER;
         let mut state = self.state.lock();
         let before = state.live.len();
-        state.live.retain(|_, p| p.last_seen >= limit);
+        state.live.retain(|id, p| p.last_seen >= limit || is_here(id));
         let changed = state.live.len() != before;
         drop(state);
         if changed {

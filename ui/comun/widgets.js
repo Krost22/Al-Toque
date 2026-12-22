@@ -166,11 +166,11 @@ export function MenuHost() {
   const open = menu.use(), list = useRef();
   useLayoutEffect(() => {
     if (!open) return;
-    const { style, offsetWidth, offsetHeight } = list.current;
+    const { style, offsetWidth, offsetHeight } = list.current, [over, under] = window.appTheme.edges;
     const left = open.box.right - offsetWidth < 8 ? open.box.left : open.box.right - offsetWidth;
-    const below = open.box.bottom + 6 + offsetHeight <= innerHeight - 8;
+    const below = open.box.bottom + 6 + offsetHeight <= innerHeight - 8 - under;
     style.left = `${Math.max(8, Math.min(left, innerWidth - offsetWidth - 8))}px`;
-    style.top = `${Math.max(8, below ? open.box.bottom + 6 : open.box.top - offsetHeight - 6)}px`;
+    style.top = `${Math.max(8 + over, below ? open.box.bottom + 6 : open.box.top - offsetHeight - 6)}px`;
     (list.current.querySelector('[aria-checked=true]') || list.current.querySelector('button')).focus();
   }, [open]);
   if (!open) return null;

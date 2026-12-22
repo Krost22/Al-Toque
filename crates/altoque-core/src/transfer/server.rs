@@ -118,13 +118,17 @@ impl TransferServer {
         };
         let _runtime = self.shared.runtime.enter();
         match Listener::start(preferred_port, config) {
-            Ok(l) => *listener = Some(l),
+            Ok(l) => {
+                self.shared.set_listening(Some(l.port));
+                *listener = Some(l);
+            }
             Err(error) => log::write(format!("No se pudo escuchar: {error}")),
         }
     }
 
     /// Deja de aceptar conexiones nuevas; las sesiones en curso siguen.
     pub fn stop_listening(&self) {
+        self.shared.set_listening(None);
         self.listener.lock().take();
     }
 
@@ -177,7 +181,7 @@ impl TransferServer {
         }
         let trusted = self.shared.trust.is_trusted_key(&conn.remote_key);
         if trusted {
-            self.shared.peer_verified(&conn.remote_id, None, &hello);
+            self.shared.peer_verified(&conn.remote_id, conn.listens_at(&hello), &hello);
         }
         match hello.purpose.as_str() {
             purposes::PAIR => self.pairing.respond(&conn, &hello).await,

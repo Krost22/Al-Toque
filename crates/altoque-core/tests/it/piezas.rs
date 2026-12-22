@@ -354,12 +354,16 @@ fn los_anuncios_se_leen_con_rigor() {
 }
 
 #[test]
-fn el_avatar_viaja_en_las_capacidades() {
-    let with = caps::for_hello(Some("gato"));
+fn el_avatar_y_el_puerto_viajan_en_las_capacidades() {
+    let with = caps::for_hello(Some("gato"), Some(45832));
     assert!(with.iter().any(|c| c == "burst"));
     assert_eq!(caps::avatar_of(&with).as_deref(), Some("gato"));
-    assert_eq!(caps::for_hello(None), caps::LOCAL);
-    assert_eq!(caps::for_hello(Some("../../x")), caps::LOCAL);
+    assert_eq!(caps::port_of(&with), Some(45832));
+    for nothing in ["port:0", "port:", "port:70000", "port:-1", "puerto:45831"] {
+        assert_eq!(caps::port_of(&[nothing.into()]), None);
+    }
+    assert_eq!(caps::for_hello(None, None), caps::LOCAL);
+    assert_eq!(caps::for_hello(Some("../../x"), None), caps::LOCAL);
     assert!(caps::avatar_of(&["av:GATO".into()]).is_none());
     assert!(caps::avatar_of(&[format!("av:{}", "a".repeat(40))]).is_none());
     assert!(text::clean_avatar("a").is_none());

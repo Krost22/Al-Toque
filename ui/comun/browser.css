@@ -422,7 +422,7 @@ body:has(.chosen-bar) .toasts {
   height: 100dvh;
   max-width: none;
   max-height: none;
-  padding: 0;
+  padding: var(--edge-top) 0 var(--edge-bottom);
   border: 0;
   background: #100e22;
   color: #f3f1ff;

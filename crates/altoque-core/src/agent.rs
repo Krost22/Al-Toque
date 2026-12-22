@@ -220,7 +220,7 @@ impl Agent {
                     }
                     if cleaned.elapsed() >= HOUSEKEEPING {
                         cleaned = Instant::now();
-                        self.shared.peers.sweep();
+                        self.shared.peers.sweep(|id| self.links.is_linked(id));
                         self.check_public_network().await;
                         self.shared.peer_cache.save();
                     }

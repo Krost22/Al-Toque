@@ -1,0 +1,571 @@
+/* Un almacén por dentro, y las fichas de los almacenes. */
+
+.k-image { --kind: var(--image); }
+.k-video { --kind: var(--video); }
+.k-audio { --kind: var(--audio); }
+.k-document { --kind: var(--document); }
+.k-archive { --kind: var(--archive); }
+.k-program { --kind: var(--program); }
+.k-other { --kind: var(--other); }
+.k-folder { --kind: var(--accent-text); }
+
+.kind-tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  color: var(--kind);
+  overflow: hidden;
+}
+.kind-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--kind);
+  opacity: 0.13;
+}
+
+.browser {
+  display: grid;
+  /* Sin esto, un nombre largo ensancha toda la página. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  outline: 0;
+}
+.browser-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+.browser-head.with-back {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.browser-head > .btn {
+  grid-row: 1 / 3;
+  margin-left: -10px;
+}
+.browser-head h1 {
+  grid-column: -3;
+  align-self: end;
+  overflow-wrap: anywhere;
+}
+.browser-head p {
+  grid-column: -3;
+  grid-row: 2;
+  align-self: start;
+  margin-top: 2px;
+}
+.browser-actions {
+  grid-column: -2;
+  grid-row: 1 / 3;
+  display: flex;
+  gap: 8px;
+}
+.browser-tools {
+  display: flex;
+  gap: 8px;
+}
+.browser-tools .btn {
+  min-height: 42px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: none;
+  font-size: 14px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.chip .icon {
+  color: var(--kind, var(--soft));
+}
+.chip .num {
+  color: var(--soft);
+  font-weight: 400;
+}
+.chip:hover {
+  background: var(--sunken);
+}
+.chip[aria-pressed='true'] {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--bg);
+}
+.chip[aria-pressed='true'] .icon,
+.chip[aria-pressed='true'] .num {
+  color: inherit;
+}
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-left: -8px;
+  color: var(--soft);
+}
+.crumbs button,
+.crumbs b {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+}
+.crumbs b {
+  color: var(--text);
+  font-weight: 600;
+}
+.crumbs button:hover {
+  background: var(--sunken);
+  color: var(--text);
+}
+.crumbs button.over {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ── Lista ───────────────────────────────────────────────────────────────── */
+
+.items {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 -10px;
+}
+.item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 6px 0 10px;
+  border-radius: 13px;
+}
+/* La casilla aparece en lugar del icono: no roba una columna. Se puede tocar en todo el cuadro. */
+.item .check {
+  position: absolute;
+  z-index: 1;
+  left: 20px;
+  top: 50%;
+  margin-top: -10px;
+}
+.item .check::before {
+  content: '';
+  position: absolute;
+  inset: -12px;
+}
+.item:hover {
+  background: var(--sunken);
+}
+.item.chosen {
+  background: var(--accent-wash);
+}
+.item.over {
+  background: var(--accent-wash);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.item-main:focus-visible {
+  outline-offset: -2px;
+  border-radius: 12px;
+}
+.item-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  object-fit: cover;
+  background: var(--sunken);
+}
+.item-text {
+  flex: 1;
+  min-width: 0;
+}
+.item-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.item-name {
+  display: flex;
+  min-width: 0;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.item-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item-pin {
+  color: var(--accent-text);
+}
+.item-where {
+  display: block;
+  color: var(--soft);
+  font-size: 14px;
+}
+.item-size,
+.item-date {
+  flex: none;
+  width: 104px;
+  color: var(--soft);
+  font-size: 14px;
+  text-align: right;
+}
+.item-date {
+  width: 116px;
+}
+.item-tools {
+  flex: none;
+}
+/* La casilla aparece al acercarse, o cuando ya se está eligiendo. */
+.items:not(.choosing) .item:not(:hover):not(:focus-within) .check {
+  opacity: 0;
+}
+.items:not(.grid).choosing .kind-tile .icon {
+  opacity: 0;
+}
+.items:not(.grid).choosing .item-thumb {
+  opacity: 0.35;
+}
+@media (hover: none) {
+  .items:not(.choosing) .item .check {
+    display: none;
+  }
+}
+@media (hover: hover) {
+  .items:not(.grid) .item:hover .kind-tile .icon {
+    opacity: 0;
+  }
+  .items:not(.grid) .item:hover .item-thumb {
+    opacity: 0.35;
+  }
+  .item:not(:hover):not(:focus-within) .item-tools .btn {
+    opacity: 0;
+  }
+}
+
+.items.grid {
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.items.grid .item {
+  padding: 0;
+  align-items: stretch;
+}
+.items.grid .item-main {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 8px 8px 10px;
+}
+.items.grid .item-thumb,
+.items.grid .kind-tile {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  border-radius: 9px;
+}
+.items.grid .item-text {
+  flex: none;
+  margin-top: 8px;
+}
+.items.grid .item-size {
+  width: auto;
+  text-align: left;
+}
+.items.grid .item-date {
+  display: none;
+}
+.items.grid .check {
+  left: 16px;
+  top: 16px;
+  margin: 0;
+}
+.items.grid .item-tools {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+}
+.items.grid .item-tools .btn {
+  background: var(--raised);
+}
+.more {
+  display: grid;
+  place-items: center;
+  min-height: 24px;
+  color: var(--soft);
+}
+
+.chosen-bar {
+  position: fixed;
+  z-index: 5;
+  left: max(16px, calc(50vw - 512px));
+  right: max(16px, calc(50vw - 512px));
+  bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: var(--shade);
+  animation: toast-in 0.2s var(--ease);
+}
+/* Los avisos, por encima de la barra. */
+body:has(.chosen-bar) .toasts {
+  bottom: 92px;
+}
+.chosen-bar b {
+  font-weight: 600;
+}
+.chosen-bar b .soft {
+  font-weight: 400;
+}
+
+/* ── Fichas ──────────────────────────────────────────────────────────────── */
+
+.stores {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+  gap: 12px;
+}
+.store {
+  position: relative;
+  border-radius: 16px;
+  background: var(--surface);
+  transition: background 0.12s;
+}
+.store:hover {
+  background: var(--sunken);
+}
+.store.over {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--accent-wash);
+}
+.store.missing .store-main .soft {
+  color: var(--red-text);
+}
+.store-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  min-height: 116px;
+  padding: 16px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  text-align: left;
+}
+.store-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 28px;
+  font-size: 17px;
+  font-weight: 640;
+  font-stretch: 104%;
+  overflow-wrap: anywhere;
+}
+.store-name .icon {
+  color: var(--soft);
+}
+.store > .btn {
+  position: absolute;
+  right: 8px;
+  top: 10px;
+}
+.mix {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  margin-top: auto;
+}
+.mix i {
+  min-width: 6px;
+  border-radius: 3px;
+  background: var(--kind);
+}
+
+/* ── Visor ───────────────────────────────────────────────────────────────── */
+
+.viewer {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: #100e22;
+  color: #f3f1ff;
+}
+.viewer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  animation: fade 0.16s;
+}
+.viewer header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px 12px 24px;
+}
+.viewer header p,
+.viewer .faint {
+  color: #a9a4cc;
+  font-size: 14px;
+}
+.viewer .btn:not(.primary) {
+  background: rgb(255 255 255 / 0.1);
+  color: inherit;
+}
+.viewer .btn:not(.primary):hover {
+  background: rgb(255 255 255 / 0.2);
+}
+.viewer-stage {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: 0 24px 24px;
+}
+.viewer-stage > img,
+.viewer-stage > video {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  border-radius: 10px;
+  object-fit: contain;
+}
+.viewer-stage > iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 10px;
+  background: #fff;
+}
+.viewer-audio {
+  display: grid;
+  justify-items: center;
+  gap: 28px;
+  color: #ffa25c;
+}
+.viewer-audio audio {
+  width: min(480px, 80vw);
+}
+.viewer-text {
+  align-self: stretch;
+  width: min(960px, 100%);
+  margin: 0;
+  padding: 24px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.06);
+  font: 14px/1.6 ui-monospace, Consolas, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.viewer-none {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+}
+.viewer-none .kind-tile {
+  width: 104px;
+  height: 104px;
+  border-radius: 28px;
+}
+.viewer-none .btn {
+  margin-top: 8px;
+}
+.viewer-step {
+  position: fixed;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-top: -24px;
+  border: 0;
+  border-radius: 14px;
+  background: rgb(16 14 34 / 0.6);
+  color: #fff;
+}
+.viewer-step:hover {
+  background: rgb(80 76 130 / 0.8);
+}
+.viewer-step.back {
+  left: 12px;
+}
+.viewer-step.next {
+  right: 12px;
+}
+.viewer-step:disabled {
+  opacity: 0;
+}
+
+@media (max-width: 640px) {
+  .wide-only {
+    display: none;
+  }
+  .btn:has(> .wide-only) {
+    gap: 0;
+    padding: 0 12px;
+  }
+  .item-date {
+    display: none;
+  }
+  .item-size {
+    width: auto;
+  }
+  .items.grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .browser-head h1 {
+    align-self: center;
+    font-size: 23px;
+  }
+  .browser-head > .btn,
+  .browser-actions {
+    grid-row: 1;
+  }
+  .browser-head p {
+    grid-column: 1 / -1;
+    margin-top: 6px;
+  }
+  .viewer header {
+    padding: 10px 12px 10px 16px;
+  }
+  .viewer-stage {
+    padding: 0 8px 8px;
+  }
+}

@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use altoque_core::hub::Rules;
 use altoque_core::hub::api::StoreInfo;
-use altoque_core::security::base32;
+use altoque_core::security::{base32, visuals};
 use altoque_core::text;
 use altoque_core::transfer::names;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
@@ -183,8 +183,21 @@ async fn password(State(hub): Shared, visitor: Visitor, _: Admin, Json(change): 
 struct DeviceView {
     #[serde(flatten)]
     device: Device,
+    color: String,
     pending: bool,
     online: bool,
+}
+
+impl DeviceView {
+    fn new(hub: &Hub, mut device: Device) -> Self {
+        device.avatar = Some(visuals::avatar(device.avatar.as_deref(), &device.id).to_owned());
+        Self {
+            color: visuals::color_hex(&device.id),
+            pending: device.code.is_some(),
+            online: hub.devices.is_online(&device.id),
+            device,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -214,12 +227,7 @@ async fn overview(State(hub): Shared, _: Admin) -> Json<Value> {
             missing: !s.root.is_dir(),
         })
         .collect();
-    let devices: Vec<_> = hub
-        .devices
-        .list()
-        .into_iter()
-        .map(|d| DeviceView { pending: d.code.is_some(), online: hub.devices.is_online(&d.id), device: d })
-        .collect();
+    let devices: Vec<_> = hub.devices.list().into_iter().map(|d| DeviceView::new(&hub, d)).collect();
     let settings = hub.config.read(|c| {
         json!({
             "autoAccept": c.auto_accept,

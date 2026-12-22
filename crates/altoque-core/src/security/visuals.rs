@@ -34,6 +34,23 @@ pub fn color_hex(device_id: &str) -> String {
     format!("#{:02X}{:02X}{:02X}", byte(r), byte(g), byte(b))
 }
 
+/// Los personajes de los avatares, en el orden del selector.
+pub const AVATARS: [&str; 24] = [
+    "gato", "perro", "zorro", "oso", "polar", "panda", "conejo", "rana", "ballena", "medusa", "fantasma", "hongo", "cactus",
+    "nube", "caracol", "tetera", "ajolote", "pinguino", "leon", "robot", "ninja", "piedra", "elefante", "tostada",
+];
+
+/// El avatar clásico: la inicial sobre el color de la identidad.
+pub const INITIAL: &str = "inicial";
+
+/// El personaje de un equipo: el que eligió o, si no eligió (o esta versión no conoce el suyo), uno fijo que sale de su id.
+pub fn avatar<'a>(chosen: Option<&'a str>, device_id: &str) -> &'a str {
+    chosen.filter(|c| *c == INITIAL || AVATARS.contains(c)).unwrap_or_else(|| {
+        let h = sha256(format!("altoque-avatar:{device_id}").as_bytes());
+        AVATARS[usize::from(u16::from_be_bytes([h[0], h[1]])) % AVATARS.len()]
+    })
+}
+
 /// Cuatro símbolos, por ejemplo "★ ♪ ▲ ☂".
 pub fn symbols(device_id: &str) -> String {
     let h = hash(device_id);
@@ -46,5 +63,23 @@ pub fn short_code(device_id: &str) -> String {
     match (upper.get(..4), upper.get(4..8)) {
         (Some(a), Some(b)) => format!("{a}-{b}"),
         _ => upper,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn el_avatar_de_quien_no_eligio_es_el_mismo_que_en_la_version_anterior() {
+        // Calculados con la fórmula de la 0.2.2: SHA-256 de "altoque-avatar:" y el id, los dos primeros bytes, módulo 24.
+        for id in ["mzxw6ytboi", "aaaaaaaa", "equipo-de-prueba"] {
+            let h = sha256(format!("altoque-avatar:{id}").as_bytes());
+            assert_eq!(avatar(None, id), AVATARS[(usize::from(h[0]) * 256 + usize::from(h[1])) % 24]);
+        }
+        assert_eq!(avatar(Some("rana"), "x"), "rana");
+        assert_eq!(avatar(Some(INITIAL), "x"), INITIAL);
+        // Uno de una versión futura: se muestra el de siempre, no un hueco.
+        assert_eq!(avatar(Some("unicornio"), "x"), avatar(None, "x"));
     }
 }

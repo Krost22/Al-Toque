@@ -49,6 +49,8 @@ pub struct Options {
     pub port: u16,
     /// `None` para no anunciarse en la red (pruebas).
     pub discovery_port: Option<u16>,
+    /// Atender solo a este mismo equipo, sin anunciarse: para probar, o detrás de un proxy.
+    pub local_only: bool,
     /// Dónde se consultan las versiones publicadas.
     pub releases: String,
     /// El programa que se reemplaza solo al actualizar, si se puede.
@@ -62,6 +64,7 @@ impl Options {
             protector: default_protector(),
             port: info::HUB_PORT,
             discovery_port: Some(info::DISCOVERY_PORT),
+            local_only: false,
             releases: releases::API.into(),
             exe: None,
         }
@@ -85,7 +88,7 @@ pub struct Hub {
     host_name: String,
     port: OnceLock<u16>,
     discovery: OnceLock<DiscoveryService>,
-    options: (u16, Option<u16>),
+    options: (u16, Option<u16>, bool),
 }
 
 /// Lo que queda libre en el disco de esa carpeta.
@@ -96,7 +99,7 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
 impl Hub {
     /// Hay que llamarlo dentro del runtime de tokio.
     pub fn new(options: Options) -> io::Result<Arc<Self>> {
-        let Options { paths, protector, port, discovery_port, releases, exe } = options;
+        let Options { paths, protector, port, discovery_port, local_only, releases, exe } = options;
         log::initialize(&paths.log_dir(), LOG_FILE);
         let (identity, _) = DeviceIdentity::load_or_create(&paths, &*protector)?;
         let events = Events::default();
@@ -113,7 +116,7 @@ impl Hub {
             host_name: gethostname::gethostname().to_string_lossy().to_lowercase(),
             port: OnceLock::new(),
             discovery: OnceLock::new(),
-            options: (port, discovery_port),
+            options: (port, discovery_port, local_only),
             events,
             config,
             identity,
@@ -131,13 +134,17 @@ impl Hub {
 
     /// Empieza a atender. Falla si el puerto está ocupado: los equipos y los navegadores cuentan con que sea siempre el mismo.
     pub fn start(self: &Arc<Self>) -> io::Result<()> {
-        let (port, discovery_port) = self.options;
-        let listener = bind(Ipv6Addr::UNSPECIFIED.into(), port).or_else(|_| bind(Ipv4Addr::UNSPECIFIED.into(), port))?;
+        let (port, discovery_port, local_only) = self.options;
+        let listener = if local_only {
+            bind(Ipv4Addr::LOCALHOST.into(), port)
+        } else {
+            bind(Ipv6Addr::UNSPECIFIED.into(), port).or_else(|_| bind(Ipv4Addr::UNSPECIFIED.into(), port))
+        }?;
         let port = listener.local_addr()?.port();
         let _ = self.port.set(port);
         log::write(format!("Atendiendo en el puerto {port}."));
         tokio::spawn(self.stop.clone().run_until_cancelled_owned(web::listen(self.clone(), listener)));
-        if let Some(udp) = discovery_port {
+        if let Some(udp) = discovery_port.filter(|_| !local_only) {
             match DiscoveryService::start(&self.identity.device_id, udp, Arc::new(Beacon(Arc::downgrade(self)))) {
                 Ok(service) => drop(self.discovery.set(service)),
                 Err(error) => log::write(format!("No se puede anunciar en la red: {error}")),
@@ -176,6 +183,10 @@ impl Hub {
         let mut list: Vec<_> = network::interfaces(true).into_iter().map(|i| i.address).filter(|a| !a.is_loopback()).collect();
         list.sort_by_key(|a| (!a.is_private(), *a));
         list.dedup();
+        // Las 169.254 son de adaptadores sin red: solo sirven si no hay otra.
+        if list.iter().any(|a| !a.is_link_local()) {
+            list.retain(|a| !a.is_link_local());
+        }
         list.iter().map(|a| format!("http://{a}:{}", self.port())).collect()
     }
 

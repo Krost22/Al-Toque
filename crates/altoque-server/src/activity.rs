@@ -85,6 +85,8 @@ pub struct ActivityQuery {
     pub show: String,
     /// Solo los últimos días.
     pub days: u32,
+    /// Solo desde este momento: «hoy» empieza a medianoche donde está quien mira.
+    pub since: Option<DateTime<Utc>>,
     pub offset: usize,
     pub limit: usize,
 }
@@ -369,6 +371,7 @@ fn matches(record: &Record, query: &ActivityQuery) -> bool {
     (query.device.is_empty() || party(&record.from.id) || party(&record.to.id))
         && (query.kind.is_empty() || record.kinds.contains(&query.kind))
         && (query.days == 0 || record.started >= Utc::now() - chrono::Duration::days(query.days.into()))
+        && query.since.is_none_or(|since| record.started >= since)
         && match query.show.as_str() {
             "ok" => record.result == "ok" && record.store.is_none(),
             "failed" => record.result != "ok",

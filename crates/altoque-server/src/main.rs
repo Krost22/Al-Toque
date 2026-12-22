@@ -22,6 +22,7 @@ Al Toque, versión servidor
 
   --datos CARPETA   dónde guarda sus datos y los almacenes
   --puerto N        puerto en que atiende (45833)
+  --solo-aqui       atender solo a este mismo equipo
   --version         mostrar la versión";
 
 /// Lo que se pide al abrir el programa.
@@ -30,6 +31,7 @@ struct Args {
     command: Option<String>,
     data: Option<PathBuf>,
     port: Option<u16>,
+    local_only: bool,
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -41,6 +43,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let port = args.next().and_then(|p| p.parse().ok()).filter(|p| *p > 0);
                 parsed.port = Some(port.ok_or("Falta un puerto válido después de --puerto.")?);
             }
+            "--solo-aqui" => parsed.local_only = true,
             "--version" | "-V" => parsed.command = Some("version".into()),
             "--ayuda" | "--help" | "-h" => parsed.command = Some("ayuda".into()),
             name if !name.starts_with('-') && parsed.command.is_none() => parsed.command = Some(name.to_owned()),
@@ -70,7 +73,7 @@ fn main() -> ExitCode {
         // Lo abre el sistema, no una persona.
         Some("servicio") => service::run(args.port),
         None if service::opened_by_double_click() => return welcome(),
-        None => console(args.data.unwrap_or_else(own_data_dir), args.port),
+        None => console(args.data.unwrap_or_else(own_data_dir), args.port, args.local_only),
         Some(other) => Err(format!("No conozco «{other}».\n\n{HELP}")),
     };
     match result {
@@ -94,7 +97,8 @@ fn welcome() -> ExitCode {
     println!("\n  Al Toque Servidor {}\n", info::VERSION);
     println!("  [Enter]  Instalarlo: queda siempre encendido, también al reiniciar");
     println!("  [P]      Solo probarlo ahora, sin instalar nada\n");
-    let result = if read_line().eq_ignore_ascii_case("p") { console(own_data_dir(), None) } else { service::install(None) };
+    let result =
+        if read_line().eq_ignore_ascii_case("p") { console(own_data_dir(), None, false) } else { service::install(None) };
     let code = match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => fail(&problem),
@@ -116,12 +120,13 @@ fn read_line() -> String {
 async fn serve(
     data: &Path,
     port: Option<u16>,
+    local_only: bool,
     ready: impl FnOnce(&Arc<Hub>),
     stop: impl Future<Output = ()>,
 ) -> Result<bool, String> {
     let paths = AppPaths::create(data, false).map_err(|e| format!("No se puede usar la carpeta {}: {e}", data.display()))?;
     let exe = std::env::current_exe().ok().filter(|_| !cfg!(debug_assertions));
-    let options = Options { port: port.unwrap_or(info::HUB_PORT), exe, ..Options::new(paths) };
+    let options = Options { port: port.unwrap_or(info::HUB_PORT), exe, local_only, ..Options::new(paths) };
     let port = options.port;
     let hub = Hub::new(options).map_err(|e| format!("No se pudo abrir el servidor: {e}"))?;
     hub.start()
@@ -140,7 +145,7 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 }
 
 /// En una ventana, hasta Ctrl+C.
-fn console(data: PathBuf, port: Option<u16>) -> Result<(), String> {
+fn console(data: PathBuf, port: Option<u16>, local_only: bool) -> Result<(), String> {
     log::set_echo(|line| println!("  {line}"));
     let ready = |hub: &Arc<Hub>| {
         println!("\n  Panel en este equipo:  http://localhost:{}/admin", hub.port());
@@ -155,7 +160,7 @@ fn console(data: PathBuf, port: Option<u16>) -> Result<(), String> {
         }
         println!("  Ctrl+C para cerrarlo.\n");
     };
-    let restart = runtime()?.block_on(serve(&data, port, ready, quit_signal()))?;
+    let restart = runtime()?.block_on(serve(&data, port, local_only, ready, quit_signal()))?;
     if restart { reopen() } else { Ok(()) }
 }
 
@@ -234,8 +239,8 @@ mod tests {
     fn entiende_los_argumentos() {
         let args = |text: &str| parse(text.split_whitespace().map(Into::into));
         assert_eq!(args("").unwrap(), Args::default());
-        let full = Args { command: Some("instalar".into()), data: Some("D:/datos".into()), port: Some(9000) };
-        assert_eq!(args("instalar --puerto 9000 --datos D:/datos").unwrap(), full);
+        let full = Args { command: Some("instalar".into()), data: Some("D:/datos".into()), port: Some(9000), local_only: true };
+        assert_eq!(args("instalar --puerto 9000 --solo-aqui --datos D:/datos").unwrap(), full);
         for bad in ["--puerto", "--puerto 0", "--puerto x", "--datos", "--raro", "instalar otra"] {
             assert!(args(bad).is_err(), "{bad}");
         }

@@ -333,7 +333,7 @@ mod windows {
         let running = |_: &_| tell(ServiceState::Running, ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN, 0);
         let port = PORT.get().copied().flatten();
         let result = super::super::runtime().and_then(|runtime| {
-            runtime.block_on(super::super::serve(&data_dir(), port, running, async move { stop.notified().await }))
+            runtime.block_on(super::super::serve(&data_dir(), port, false, running, async move { stop.notified().await }))
         });
         match result {
             Ok(false) => tell(ServiceState::Stopped, ServiceControlAccept::empty(), 0),

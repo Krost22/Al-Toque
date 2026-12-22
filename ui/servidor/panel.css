@@ -1,0 +1,904 @@
+/* El panel del servidor y la página pública. */
+
+/* Lo que se enfoca con el teclado no queda debajo de la cabecera. */
+html {
+  scroll-padding: 84px 0 96px;
+}
+.page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 32px 28px 96px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  align-content: start;
+}
+.page-inicio {
+  gap: 48px;
+}
+
+/* ── Cabecera ────────────────────────────────────────────────────────────── */
+
+/* El borde es un cordel, y la sección donde estás, su nudo. */
+.bar {
+  position: sticky;
+  z-index: 10;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  height: 64px;
+  padding: 0 max(28px, calc(50vw - 512px));
+  background: var(--bg);
+}
+.bar::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: repeating-linear-gradient(118deg, var(--line) 0 4px, var(--sunken) 4px 7px);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  margin-right: auto;
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 640;
+  font-stretch: 106%;
+  text-decoration: none;
+}
+.brand img {
+  flex: none;
+}
+.tabs {
+  display: flex;
+  align-self: stretch;
+  gap: 4px;
+}
+.tabs a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  color: var(--soft);
+  font-weight: 560;
+  text-decoration: none;
+}
+.tabs a > .icon {
+  display: none;
+}
+.tabs .tab-settings > .icon {
+  display: block;
+}
+.tabs .tab-settings > span {
+  display: none;
+}
+.tabs a:hover {
+  color: var(--text);
+}
+.tabs a[aria-current] {
+  color: var(--text);
+}
+.tabs a[aria-current]::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  bottom: -4px;
+  width: 9px;
+  height: 11px;
+  margin-left: -4.5px;
+  border-radius: 45%;
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3);
+}
+.count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--red);
+  color: #fff;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+.offline {
+  position: sticky;
+  z-index: 9;
+  top: 64px;
+  padding: 8px 28px;
+  background: var(--yellow-wash);
+  color: var(--yellow-text);
+  text-align: center;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+section > .section-head,
+section > h2 {
+  margin-bottom: 14px;
+}
+section > h2 + .soft {
+  margin: -12px 0 14px;
+}
+.framed {
+  border: 2px dashed var(--line);
+  border-radius: 20px;
+}
+.empty.tall {
+  min-height: 70vh;
+  align-content: center;
+}
+.copyable {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--sunken);
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.copyable:hover {
+  background: var(--sunken-hover);
+}
+.copyables {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--red-wash);
+  color: var(--red-text);
+}
+
+/* ── Solicitudes ─────────────────────────────────────────────────────────── */
+
+.requests {
+  padding: 20px;
+  border-radius: 20px;
+  background: var(--yellow-wash);
+}
+.requests ul {
+  display: grid;
+  gap: 8px;
+}
+.request {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.request b {
+  flex: 1;
+  min-width: 0;
+}
+.join-code {
+  font-size: 20px;
+  font-weight: 640;
+  font-stretch: 112%;
+  letter-spacing: 0.04em;
+}
+.request .btn:not(.primary) {
+  background: none;
+}
+[data-theme='dark'] .requests {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--yellow);
+}
+
+/* ── El quipu del día ────────────────────────────────────────────────────── */
+
+.day h1 {
+  font-size: clamp(28px, 4vw, 38px);
+  line-height: 1.12;
+}
+.day > .soft {
+  margin-top: 6px;
+  font-size: 17px;
+}
+.quipu {
+  position: relative;
+  margin-top: 26px;
+}
+.quipu-hours {
+  position: relative;
+  height: 20px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.quipu-hours span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.quipu-main {
+  height: 7px;
+  border-radius: 4px;
+  background: repeating-linear-gradient(118deg, var(--line) 0 4px, var(--sunken) 4px 7px);
+}
+/* Tejido hasta la hora que es. */
+.quipu-main span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: repeating-linear-gradient(118deg, transparent 0 4px, rgb(255 255 255 / 0.26) 4px 7px) var(--accent);
+}
+.quipu-cords {
+  position: relative;
+  height: 150px;
+}
+.pendant {
+  position: absolute;
+  top: -2px;
+  width: 24px;
+  margin-left: -12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  transform-origin: 50% 0;
+  animation: hang 0.5s var(--ease) backwards;
+  animation-delay: calc(var(--i) * 14ms);
+}
+@keyframes hang {
+  from {
+    transform: scaleY(0);
+  }
+}
+.pendant:hover {
+  z-index: 3;
+}
+.pendant-thread {
+  position: absolute;
+  left: 10.5px;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(28deg, transparent 0 2.5px, rgb(255 255 255 / 0.3) 2.5px 4.5px) var(--faint);
+}
+.knot-on,
+.dot {
+  --knot: var(--accent);
+  background: var(--knot);
+}
+.knot-on.bad,
+.dot.bad,
+.tie.bad {
+  --knot: var(--red);
+}
+/* Lo que no llegó es un nudo sin atar: se distingue también sin ver el color. */
+.quipu .knot-on.bad,
+.dot.bad {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 3px var(--knot);
+}
+.knot-on.store,
+.dot.store,
+.tie.store {
+  --knot: var(--green);
+}
+.knot-on.live,
+.dot.live,
+.tie.live {
+  --knot: var(--yellow);
+}
+.knot-on {
+  position: absolute;
+  left: 6px;
+  width: 12px;
+  height: 10px;
+  border-radius: 46%;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.28);
+}
+.knot-on.live {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    transform: scale(1.35);
+  }
+}
+.pendant-more {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--soft);
+  font-size: 13px;
+}
+.quipu-note {
+  position: absolute;
+  z-index: 4;
+  top: 12px;
+  left: 28px;
+  width: max-content;
+  max-width: min(420px, 70vw);
+  padding: 10px 14px;
+  border-radius: 13px;
+  background: var(--raised);
+  box-shadow: var(--shade);
+  font-size: 14px;
+  text-align: left;
+  pointer-events: none;
+}
+.quipu-note.left {
+  left: auto;
+  right: 28px;
+}
+.quipu-note p {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 46%;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  color: var(--soft);
+}
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── En vivo ─────────────────────────────────────────────────────────────── */
+
+.live {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.live li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.live-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.live-line b {
+  flex: none;
+  max-width: 60%;
+}
+.live .cord {
+  margin-block: 3px;
+}
+
+.faces {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 14px 4px;
+  margin-left: -8px;
+}
+.faces button {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+}
+.faces button:hover {
+  background: var(--sunken);
+}
+.faces button > span:last-child {
+  max-width: 100%;
+  font-size: 14px;
+}
+
+.welcome {
+  display: flex;
+  align-items: center;
+  gap: 36px;
+}
+.welcome > div {
+  max-width: 56ch;
+}
+.welcome ol {
+  margin: 14px 0 18px;
+  padding-left: 22px;
+  list-style: decimal;
+  display: grid;
+  gap: 6px;
+}
+.welcome li::marker {
+  color: var(--accent-text);
+  font-weight: 640;
+}
+
+/* ── Equipos ─────────────────────────────────────────────────────────────── */
+
+.rows {
+  display: grid;
+  gap: 2px;
+  margin: 0 -12px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 72px;
+  padding: 0 12px;
+  border-radius: 16px;
+}
+.row:hover {
+  background: var(--sunken);
+}
+.row.focus {
+  background: var(--accent-wash);
+}
+.row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.row-title b {
+  font-weight: 600;
+}
+.row-sub {
+  display: block;
+}
+.row-extra {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 190px;
+}
+.row-state {
+  width: 150px;
+  text-align: right;
+}
+.online {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--green-text);
+  font-weight: 560;
+}
+.online::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+/* ── Actividad ───────────────────────────────────────────────────────────── */
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.filters .search {
+  min-width: 220px;
+}
+.filters select {
+  width: auto;
+  max-width: 200px;
+}
+.log-day > ul {
+  margin: 0 -12px;
+}
+.record > button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 60px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  text-align: left;
+}
+.record > button:hover {
+  background: var(--sunken);
+}
+.record b,
+.record .grow .soft {
+  display: block;
+}
+.record b {
+  font-weight: 600;
+}
+.pair {
+  display: flex;
+  align-items: center;
+}
+.pair .kind-tile {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+.tie {
+  --knot: var(--accent);
+  width: 18px;
+  height: 3px;
+  background: var(--knot);
+  position: relative;
+}
+.tie::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: -3px;
+  width: 8px;
+  height: 9px;
+  border-radius: 46%;
+  background: var(--knot);
+}
+.record-size {
+  color: var(--soft);
+}
+.record-result {
+  width: 150px;
+  color: var(--soft);
+  text-align: right;
+}
+.record-result.bad {
+  color: var(--red-text);
+}
+.record-more {
+  display: grid;
+  gap: 6px;
+  padding: 2px 16px 18px 76px;
+}
+.record-more ul {
+  max-height: 260px;
+  overflow: auto;
+}
+.record-more li {
+  overflow-wrap: anywhere;
+}
+.more-button {
+  justify-self: center;
+}
+
+/* ── Ajustes ─────────────────────────────────────────────────────────────── */
+
+.setting {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 2.2fr);
+  gap: 32px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+h1 + .setting {
+  border: 0;
+  padding-top: 8px;
+}
+.setting-head p {
+  margin-top: 6px;
+  max-width: 32ch;
+}
+.setting-body {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+}
+.setting-body > .switch-row {
+  padding: 0;
+}
+.setting-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.setting-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.setting .choice {
+  justify-self: start;
+  flex-wrap: wrap;
+}
+
+/* ── Almacenes ───────────────────────────────────────────────────────────── */
+
+.drop-zone {
+  position: relative;
+}
+.drop-here {
+  position: fixed;
+  z-index: 20;
+  inset: 64px 0 0;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: #fff;
+  font-size: 24px;
+  opacity: 0.94;
+  pointer-events: none;
+}
+.trash,
+.picker ul {
+  display: grid;
+  gap: 4px;
+  max-height: 46vh;
+  overflow: auto;
+}
+.trash li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+}
+.trash b,
+.trash .grow .soft {
+  display: block;
+}
+.picker {
+  min-height: 220px;
+}
+.picker-here {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+}
+.picker button:not(.btn) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+}
+.picker button:not(.btn):hover {
+  background: var(--sunken);
+}
+.picker button:not(.btn) .icon:last-child {
+  margin-left: auto;
+  color: var(--soft);
+}
+details summary {
+  width: max-content;
+  color: var(--soft);
+  font-weight: 560;
+  cursor: pointer;
+}
+details[open] {
+  display: grid;
+  gap: 14px;
+}
+details[open] summary {
+  margin-bottom: 14px;
+}
+details .field + .field {
+  margin-top: 14px;
+}
+.check-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.upload-bar {
+  position: fixed;
+  z-index: 15;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(460px, calc(100vw - 32px));
+  padding: 12px 10px 12px 18px;
+  border-radius: 18px;
+  background: var(--raised);
+  box-shadow: var(--shade);
+  animation: toast-in 0.24s var(--ease);
+}
+body:has(.chosen-bar) .upload-bar {
+  bottom: 92px;
+}
+
+/* ── Entrar ──────────────────────────────────────────────────────────────── */
+
+.enter {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  min-height: 100dvh;
+  padding: 24px;
+  text-align: center;
+}
+.enter > p {
+  max-width: 44ch;
+}
+.enter form {
+  display: grid;
+  gap: 16px;
+  width: min(360px, 100%);
+  margin-top: 14px;
+  text-align: left;
+}
+.enter .btn {
+  min-height: 46px;
+}
+.enter form > a {
+  text-align: center;
+}
+
+/* ── Pantallas pequeñas ──────────────────────────────────────────────────── */
+
+@media (max-width: 760px) {
+  .page {
+    padding: 20px 16px 104px;
+  }
+  .page-inicio {
+    gap: 36px;
+  }
+  .bar {
+    height: 56px;
+    padding: 0 16px;
+  }
+  .offline {
+    top: 56px;
+  }
+  .tabs {
+    position: fixed;
+    z-index: 10;
+    inset: auto 0 0;
+    height: calc(60px + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--bg);
+    border-top: 3px solid var(--line);
+  }
+  .tabs a {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 0;
+    font-size: 12px;
+  }
+  .tabs a > .icon {
+    display: block;
+  }
+  .tabs .tab-settings > span {
+    display: inline;
+  }
+  .tabs a[aria-current]::after {
+    top: -7px;
+    bottom: auto;
+  }
+  .tabs .count {
+    position: absolute;
+    top: 4px;
+    left: calc(50% + 6px);
+  }
+  .row-extra,
+  .record-result:not(.bad),
+  .record-size {
+    display: none;
+  }
+  .record-result {
+    width: auto;
+  }
+  /* El estado pasa debajo del nombre, en lugar de desde cuándo está. */
+  .row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-content: center;
+    gap: 0 12px;
+  }
+  .row > .avatar,
+  .row > .btn {
+    grid-row: 1 / 3;
+  }
+  .row > .btn {
+    grid-column: 3;
+  }
+  .row > .grow {
+    align-self: end;
+  }
+  .row-sub {
+    display: none;
+  }
+  .row-state {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: start;
+    width: auto;
+    text-align: left;
+  }
+  .record > button {
+    gap: 10px;
+  }
+  .record-more {
+    padding-left: 12px;
+  }
+  .request {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .request .join-code {
+    text-align: right;
+  }
+  .request .btn {
+    min-height: 40px;
+  }
+  .request .btn:not(.primary) {
+    grid-column: 1 / 3;
+    background: var(--sunken);
+  }
+  .requests .section-head {
+    flex-wrap: wrap;
+  }
+  .requests .section-head .grow {
+    flex-basis: 100%;
+  }
+  .live-line {
+    display: block;
+  }
+  .live-line > * {
+    display: block;
+    max-width: none;
+  }
+  .live li > .avatar:nth-of-type(2) {
+    display: none;
+  }
+  .setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .filters .search {
+    flex-basis: 100%;
+  }
+  .filters select {
+    flex: 1 1 40%;
+    max-width: none;
+  }
+  .welcome {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .upload-bar {
+    right: 16px;
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+  body:has(.chosen-bar) .upload-bar {
+    bottom: calc(148px + env(safe-area-inset-bottom));
+  }
+  .drop-here {
+    inset: 56px 0 0;
+  }
+  /* Por encima de la barra de abajo. */
+  .toasts,
+  .page .chosen-bar {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+  body:has(.chosen-bar) .toasts {
+    bottom: calc(148px + env(safe-area-inset-bottom));
+  }
+}

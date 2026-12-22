@@ -1,0 +1,651 @@
+//! El agente residente: descubrimiento, servidor y cliente de transferencias, chats, políticas de recepción y peticiones
+//! del CLI. La interfaz lo maneja con sus métodos y se entera de todo por el [`Bus`](crate::bus::Bus).
+
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock, Weak};
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+use parking_lot::Mutex;
+use tokio_util::sync::CancellationToken;
+
+use crate::activity::Activity;
+use crate::bus::Event;
+use crate::chat::{ChatMessage, ChatStore, LinkService};
+use crate::discovery::code::{self, ConnectionCode};
+use crate::discovery::{Advert, DiscoveryHandler, DiscoveryService, Hint, Presence, network};
+use crate::error::{Error, Result, codes};
+use crate::hub::HubClient;
+use crate::pairing::PairingService;
+use crate::protocol::messages::caps;
+use crate::security::{DeviceIdentity, SecretProtector, default_protector, keys, visuals};
+use crate::shared::{EVERYONE_DURATION, Shared};
+use crate::storage::{AppSettings, ReceiveMode};
+use crate::transfer::{
+    Direction, MAX_FILES, Manifest, Relocate, Target, TransferClient, TransferInfo, TransferServer, TransferState, names,
+};
+use crate::{info, ipc, log, paths::AppPaths, text};
+
+const BATCH_WINDOW: Duration = Duration::from_millis(300);
+const BATCH_MAX: Duration = Duration::from_secs(3);
+const NETWORK_POLL: Duration = Duration::from_secs(3);
+const HOUSEKEEPING: Duration = Duration::from_secs(15);
+
+pub type PublicNetworkCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
+pub struct AgentOptions {
+    pub paths: AppPaths,
+    pub protector: Arc<dyn SecretProtector>,
+    /// Detección de red pública del sistema (en Windows, la categoría de la red).
+    pub is_public_network: Option<PublicNetworkCheck>,
+    pub ipc: bool,
+    /// `None` para no usar el descubrimiento (pruebas).
+    pub discovery_port: Option<u16>,
+    /// La interfaz sabe mostrar solicitudes de conexión que llegan sin abrir «Emparejar».
+    pub allow_pair_requests: bool,
+}
+
+impl AgentOptions {
+    pub fn new(paths: AppPaths) -> Self {
+        Self {
+            paths,
+            protector: default_protector(),
+            is_public_network: None,
+            ipc: true,
+            discovery_port: Some(info::DISCOVERY_PORT),
+            allow_pair_requests: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum BatchKey {
+    Pick,
+    Code,
+    To(String),
+}
+
+struct Batch {
+    paths: Vec<PathBuf>,
+    message: Option<String>,
+    started: Instant,
+    arrivals: u32,
+}
+
+pub struct Agent {
+    pub shared: Arc<Shared>,
+    pub chats: Arc<ChatStore>,
+    pub links: Arc<LinkService>,
+    pub pairing: Arc<PairingService>,
+    pub hub: Arc<HubClient>,
+    pub activity: Arc<Activity>,
+    pub server: Arc<TransferServer>,
+    pub client: TransferClient,
+    is_public_network: Option<PublicNetworkCheck>,
+    discovery_port: Option<u16>,
+    use_ipc: bool,
+    discovery: OnceLock<DiscoveryService>,
+    ipc: Mutex<Option<ipc::Server>>,
+    batches: Mutex<HashMap<BatchKey, Batch>>,
+    stop: CancellationToken,
+}
+
+impl Agent {
+    /// Hay que llamarlo dentro del runtime de tokio.
+    pub fn new(options: AgentOptions) -> io::Result<Arc<Self>> {
+        log::initialize(&options.paths.log_dir(), "altoque.log");
+        let shared = Shared::load(options.paths, options.protector, options.allow_pair_requests)?;
+        log::write(format!(
+            "{} {} · equipo {}{}",
+            info::NAME,
+            info::VERSION,
+            visuals::short_code(&shared.identity.device_id),
+            if shared.identity_was_created { " (identidad nueva)" } else { "" }
+        ));
+        let chats = Arc::new(ChatStore::load(&shared.paths, &*shared.protector, &shared.identity.device_id, shared.bus.clone())?);
+        let links = LinkService::new(shared.clone(), chats.clone());
+        let pairing = Arc::new(PairingService::new(shared.clone()));
+        let hub = HubClient::new(shared.clone());
+        let activity = Arc::new(Activity::new(shared.clone(), chats.clone(), hub.clone()));
+        let server = TransferServer::new(shared.clone(), pairing.clone(), links.clone(), activity.clone());
+        let agent = Arc::new(Self {
+            client: TransferClient::new(shared.clone()),
+            shared,
+            chats,
+            links,
+            pairing,
+            hub,
+            activity,
+            server,
+            is_public_network: options.is_public_network,
+            discovery_port: options.discovery_port,
+            use_ipc: options.ipc,
+            discovery: OnceLock::new(),
+            ipc: Mutex::new(None),
+            batches: Mutex::default(),
+            stop: CancellationToken::new(),
+        });
+        agent.migrate();
+        Ok(agent)
+    }
+
+    /// Una sola vez: "recibir sin preguntar" pasó a ser lo normal, y el historial pasó a los chats.
+    fn migrate(&self) {
+        let (auto_accept, imported) = self.shared.settings.read(|s| (s.auto_accept_migrated, s.chats_imported));
+        if !auto_accept {
+            for peer in self.shared.trust.all().iter().filter(|p| !p.auto_accept) {
+                let _ = self.shared.trust.update(&peer.device_id, |p| p.auto_accept = true);
+            }
+        }
+        if !imported {
+            self.chats.import_history(self.shared.history.recent(usize::MAX), |id| self.shared.trust.contains(id));
+        }
+        if !auto_accept || !imported {
+            self.shared.update_settings(|s| {
+                s.auto_accept_migrated = true;
+                s.chats_imported = true;
+            });
+        }
+    }
+
+    pub fn start(self: &Arc<Self>) {
+        let _runtime = self.shared.runtime.enter();
+        self.refresh();
+        if let Some(port) = self.discovery_port {
+            let handler = Arc::new(Radar(Arc::downgrade(self)));
+            match DiscoveryService::start(&self.shared.identity.device_id, port, handler) {
+                Ok(service) => drop(self.discovery.set(service)),
+                Err(error) => log::write(format!("El descubrimiento no está disponible: {error}")),
+            }
+        }
+        if self.use_ipc {
+            let agent = Arc::downgrade(self);
+            let handler: ipc::Handler = Arc::new(move |request| {
+                let agent = agent.upgrade();
+                Box::pin(async move { agent.map_or_else(|| ipc::Response::error("closing"), |a| a.handle_ipc(request)) })
+            });
+            match ipc::Server::start(handler) {
+                Ok(server) => *self.ipc.lock() = Some(server),
+                Err(error) => log::write(format!("El canal local no está disponible: {error}")),
+            }
+        }
+        self.links.start();
+        self.hub.start();
+        let this = self.clone();
+        self.shared.runtime.spawn(self.stop.clone().run_until_cancelled_owned(async move { this.background().await }));
+    }
+
+    async fn background(self: Arc<Self>) {
+        self.check_public_network().await;
+        let mut addresses = network::address_snapshot();
+        let mut poll = tokio::time::interval(NETWORK_POLL);
+        let mut cleaned = Instant::now();
+        loop {
+            tokio::select! {
+                () = self.shared.refresh.notified() => self.refresh(),
+                _ = poll.tick() => {
+                    let now = tokio::task::spawn_blocking(network::address_snapshot).await.unwrap_or_default();
+                    if now != addresses {
+                        addresses = now;
+                        log::write("Cambió la red.");
+                        network::invalidate_cache();
+                        if let Some(discovery) = self.discovery.get() {
+                            discovery.network_changed();
+                        }
+                        self.check_public_network().await;
+                        // Con otra dirección, los enlaces viejos quedan colgados: tienen que responder ya o se rehacen.
+                        self.links.check_all();
+                        self.shared.bus.emit(Event::Network);
+                    }
+                    if cleaned.elapsed() >= HOUSEKEEPING {
+                        cleaned = Instant::now();
+                        self.shared.peers.sweep();
+                        self.check_public_network().await;
+                        self.shared.peer_cache.save();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cancela lo que está en curso avisando al otro lado, y cierra.
+    pub async fn shutdown(&self) {
+        self.stop.cancel();
+        self.ipc.lock().take();
+        self.server.stop_listening();
+        self.activity.active().iter().for_each(|t| t.cancel.cancel());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !self.activity.active().is_empty() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self.server.shutdown();
+        if let Some(discovery) = self.discovery.get() {
+            discovery.stop();
+        }
+        self.hub.shutdown();
+        self.links.shutdown().await;
+        self.shared.peer_cache.save();
+    }
+
+    // ── Políticas de recepción ──────────────────────────────────────────────────
+
+    /// Aplica lo que haya cambiado en los ajustes, el modo o la red: escuchar o no, y qué se anuncia.
+    fn refresh(&self) {
+        // Una regla del servidor puede prohibir «Todos».
+        if self.shared.everyone_until().is_some() && self.shared.rules().no_everyone {
+            self.shared.set_everyone_until(None);
+            self.shared.bus.emit(Event::ReceiveMode);
+        }
+        let should_listen = !self.shared.is_paused_by_network()
+            && (self.shared.effective_mode() != ReceiveMode::Nobody || self.pairing.is_window_open());
+        if should_listen {
+            self.server.listen(self.shared.settings.read(AppSettings::port));
+        } else {
+            self.server.stop_listening();
+        }
+        self.announce();
+    }
+
+    fn announce(&self) {
+        if let Some(discovery) = self.discovery.get() {
+            discovery.announce_soon();
+        }
+    }
+
+    pub fn update_settings(&self, change: impl FnOnce(&mut AppSettings)) {
+        self.shared.update_settings(change);
+        self.refresh();
+    }
+
+    /// "Todos" dura 10 minutos y vuelve solo al modo anterior. Falso si una regla del servidor lo impide.
+    pub fn set_receive_mode(self: &Arc<Self>, mode: ReceiveMode) -> bool {
+        if mode == ReceiveMode::Everyone {
+            if self.shared.rules().no_everyone {
+                return false;
+            }
+            let until = Utc::now() + EVERYONE_DURATION;
+            self.shared.set_everyone_until(Some(until));
+            let this = Arc::downgrade(self);
+            self.shared.runtime.spawn(async move {
+                tokio::time::sleep(EVERYONE_DURATION).await;
+                // Si entretanto se cambió de modo o se volvió a activar, decide el último.
+                if let Some(agent) = this.upgrade().filter(|a| a.shared.everyone_until().is_none_or(|u| u == until)) {
+                    agent.shared.set_everyone_until(None);
+                    agent.refresh();
+                    agent.shared.bus.emit(Event::ReceiveMode);
+                }
+            });
+            self.refresh();
+        } else {
+            self.shared.set_everyone_until(None);
+            if mode == ReceiveMode::Nobody
+                && let Some(discovery) = self.discovery.get()
+            {
+                discovery.say_goodbye();
+            }
+            self.update_settings(|s| s.receive_mode = mode);
+        }
+        self.shared.bus.emit(Event::ReceiveMode);
+        true
+    }
+
+    pub fn open_pairing(&self) {
+        self.pairing.open_window();
+        self.refresh();
+    }
+
+    pub fn close_pairing(&self) {
+        self.pairing.close_window();
+        self.refresh();
+    }
+
+    /// Permite recibir en la red pública actual hasta cerrar la app.
+    pub fn allow_public_network(&self) {
+        log::write("Recepción permitida en red pública durante esta sesión.");
+        self.shared.allow_public_for_session();
+        self.refresh();
+        self.shared.bus.emit(Event::Network);
+    }
+
+    async fn check_public_network(&self) {
+        let Some(check) = self.is_public_network.clone() else { return };
+        let Ok(public) = tokio::task::spawn_blocking(move || check()).await else { return };
+        if self.shared.set_public_network(public) {
+            log::write(if public { "Red pública: recepción en pausa." } else { "Red privada: recepción activa." });
+            self.refresh();
+            self.shared.bus.emit(Event::Network);
+        }
+    }
+
+    fn advert(&self) -> Option<Advert> {
+        let port = self.server.port().filter(|_| !self.shared.is_paused_by_network())?;
+        let mode = self.shared.effective_mode();
+        let pairing = self.pairing.is_window_open();
+        if mode == ReceiveMode::Nobody && !pairing {
+            return None;
+        }
+        let show = mode == ReceiveMode::Everyone || pairing || self.shared.is_visible_nearby();
+        let (alias, avatar) = self.shared.settings.read(|s| (s.alias.clone(), s.avatar.clone()));
+        let mut caps: Vec<_> = caps::LOCAL.iter().map(ToString::to_string).collect();
+        if self.shared.accepts_requests() {
+            caps.push(caps::PAIR_REQUEST.into());
+        }
+        Some(Advert {
+            port,
+            alias: show.then_some(alias),
+            avatar: avatar.filter(|_| show),
+            busy: self.server.has_active_sessions(),
+            pairing,
+            caps,
+        })
+    }
+
+    // ── Destinos ────────────────────────────────────────────────────────────────
+
+    /// Código de conexión de este equipo (por ejemplo "K7Q2-9XM4"), o `None` sin red.
+    pub fn my_code(&self) -> Option<String> {
+        let (exclude_virtual, preferred) = self.shared.settings.read(|s| (s.exclude_virtual_adapters, s.port()));
+        let ip = network::primary_address(exclude_virtual)?;
+        let port = self.server.port().unwrap_or(preferred);
+        Some(code::create(SocketAddrV4::new(ip, port), &self.shared.identity.fingerprint))
+    }
+
+    pub fn my_addresses(&self) -> Vec<Ipv4Addr> {
+        let exclude_virtual = self.shared.settings.read(|s| s.exclude_virtual_adapters);
+        network::interfaces(exclude_virtual).into_iter().map(|i| i.address).filter(|a| !a.is_loopback()).collect()
+    }
+
+    /// Pregunta quién está, para no esperar al siguiente anuncio.
+    pub fn query(&self) {
+        if let Some(discovery) = self.discovery.get() {
+            discovery.query();
+        }
+    }
+
+    pub fn target_for_peer(&self, device_id: &str) -> Option<Target> {
+        let (addr, live) = self.shared.peers.resolve(device_id)?;
+        let trusted = self.shared.trust.find(device_id);
+        let name =
+            trusted.as_ref().map(|t| t.display_name().to_owned()).or_else(|| Some(self.shared.peers.find(device_id)?.name));
+        Some(Target {
+            addr,
+            name: name.unwrap_or_else(|| visuals::short_code(device_id)),
+            expected_id: Some(device_id.to_owned()),
+            pinned_key: trusted.map(|t| t.public_key),
+            code: None,
+            from_cache: !live,
+        })
+    }
+
+    /// Busca a un compañero por deviceId o por nombre; si no se conoce su dirección actual, pregunta en la red.
+    pub async fn locate(&self, id_or_name: &str, wait: Duration) -> Option<Target> {
+        let id = self.resolve_id(id_or_name)?;
+        let online = || self.shared.peers.find(&id).is_some_and(|p| p.presence == Presence::Online);
+        if !online() {
+            // Solo caché o sin dirección: se consulta la red para no usar una IP vieja.
+            self.query();
+            let deadline = Instant::now() + wait;
+            while !online() && Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        self.target_for_peer(&id)
+    }
+
+    pub fn resolve_id(&self, id_or_name: &str) -> Option<String> {
+        let text = id_or_name.trim();
+        if keys::is_valid_device_id(text) {
+            return Some(text.to_owned());
+        }
+        let name = text.to_lowercase();
+        // La lista ya trae primero a los de confianza.
+        self.shared.peers.snapshot().into_iter().find(|p| p.name.to_lowercase() == name).map(|p| p.device_id)
+    }
+
+    /// Destino a partir de "192.168.1.20", "192.168.1.20:45831" o un nombre de equipo.
+    pub async fn target_for_address(text: &str) -> Option<Target> {
+        let text = text.trim();
+        let (host, port) = match text.rsplit_once(':') {
+            Some((host, port)) if !host.contains(':') => (host, port.parse().ok().filter(|p| *p > 0)?),
+            _ => (text, info::DEFAULT_TCP_PORT),
+        };
+        if host.is_empty() {
+            return None;
+        }
+        let ip = match host.parse::<Ipv4Addr>() {
+            Ok(ip) => ip,
+            Err(_) => tokio::net::lookup_host((host, port)).await.ok()?.find_map(|a| match a.ip() {
+                IpAddr::V4(ip) => Some(ip),
+                IpAddr::V6(_) => None,
+            })?,
+        };
+        Some(Target {
+            addr: SocketAddrV4::new(ip, port),
+            name: host.to_owned(),
+            expected_id: None,
+            pinned_key: None,
+            code: None,
+            from_cache: false,
+        })
+    }
+
+    pub fn target_for_code(text: &str) -> Option<Target> {
+        let code = ConnectionCode::parse(text)?;
+        let name = text.trim().to_uppercase();
+        Some(Target { addr: code.addr, name, expected_id: None, pinned_key: None, code: Some(code), from_cache: false })
+    }
+
+    // ── Envíos ──────────────────────────────────────────────────────────────────
+
+    /// Empieza un envío y devuelve su estado al instante: la interfaz no espera a la red.
+    pub fn begin_send(self: &Arc<Self>, target: Target, paths: Vec<PathBuf>, message: Option<String>) -> Arc<TransferInfo> {
+        let message = message.and_then(|m| text::clean_short(&m, text::MAX_MESSAGE));
+        let info = TransferInfo::new(Direction::Send, target.name.clone(), self.shared.bus.clone());
+        info.edit(|d| {
+            d.peer_id.clone_from(&target.expected_id);
+            d.peer_trusted = target.pinned_key.is_some();
+            d.peer_avatar = target.expected_id.as_ref().and_then(|id| self.shared.peers.find(id)?.avatar);
+            d.first_name = paths.first().and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy().into_owned();
+            d.file_count = paths.len();
+            d.sources.clone_from(&paths);
+            d.message.clone_from(&message);
+        });
+        self.activity.started(&info);
+        let (this, progress) = (self.clone(), info.clone());
+        self.shared.runtime.spawn(async move {
+            let cancel = progress.cancel.clone();
+            let built = tokio::task::spawn_blocking(move || Manifest::build(&paths, message.as_deref(), &cancel)).await;
+            match built.unwrap_or_else(|e| Err(Error::with(codes::IO, e.to_string()))) {
+                Ok(manifest) => {
+                    progress.edit(|d| {
+                        d.session.clone_from(&manifest.offer.session_id);
+                        d.names = manifest.sample_names();
+                        d.file_count = manifest.offer.files.len();
+                        d.total_bytes = manifest.offer.total_size;
+                        d.first_name = manifest.first_name();
+                    });
+                    let relocate = this.relocate(&target, &progress);
+                    this.client.send(target, Arc::new(manifest), progress.clone(), Some(relocate)).await;
+                }
+                Err(Error::Cancelled) => progress.set_state(TransferState::Cancelled, Some(codes::CANCELLED.into()), None),
+                Err(Error::Transfer { code, detail }) => progress.set_state(TransferState::Failed, Some(code), detail),
+                Err(error) => progress.set_state(TransferState::Failed, Some(error.to_code()), Some(error.to_string())),
+            }
+            this.activity.finished(&progress);
+        });
+        info
+    }
+
+    /// Tras un corte a mitad de un envío: la dirección actual del compañero (si cambió de red, la nueva). Se pregunta a la
+    /// red y se espera un momento las respuestas.
+    fn relocate(self: &Arc<Self>, target: &Target, info: &Arc<TransferInfo>) -> Relocate {
+        let (this, target, info) = (self.clone(), target.clone(), info.clone());
+        Arc::new(move || {
+            let (this, target, info) = (this.clone(), target.clone(), info.clone());
+            Box::pin(async move {
+                let id = info.details().peer_id.or(target.expected_id)?;
+                this.query();
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                this.target_for_peer(&id).map(|located| Target { name: target.name, ..located })
+            })
+        })
+    }
+
+    /// Descarga archivos o carpetas de un almacén del servidor de la red.
+    pub fn download(&self, hub: &str, store: &str, paths: Vec<String>) -> Arc<TransferInfo> {
+        self.hub.download(&self.shared, &self.activity, hub, store, paths)
+    }
+
+    /// Escribe en el chat de ese compañero y lo entrega ya si está enlazado (si no, en cuanto se enlace).
+    pub fn send_chat(&self, peer: &str, text: &str) -> Option<ChatMessage> {
+        let message = self.chats.add_own(peer, text)?;
+        self.links.push(peer);
+        Some(message)
+    }
+
+    // ── Compañeros ──────────────────────────────────────────────────────────────
+
+    /// Deja de confiar en ese equipo. La conversación se conserva.
+    pub fn forget_peer(&self, device_id: &str) -> io::Result<()> {
+        self.shared.trust.remove(device_id)?;
+        self.shared.peer_cache.forget(device_id);
+        self.links.drop_link(device_id);
+        let is_contact = |id: &str| self.shared.trust.contains(id);
+        if self.shared.settings.read(|s| s.groups().iter().any(|g| g.members.iter().any(|m| m == device_id))) {
+            self.shared.update_settings(|s| {
+                crate::storage::groups::prune(s.contact_groups.as_deref_mut().unwrap_or_default(), is_contact)
+            });
+        }
+        self.shared.bus.emit(Event::Peers);
+        Ok(())
+    }
+
+    /// Genera una identidad nueva, que vale al reiniciar. Los compañeros tendrán que volver a emparejarse.
+    pub fn reset_identity(&self) -> io::Result<()> {
+        DeviceIdentity::generate().save(&self.shared.paths, &*self.shared.protector)
+    }
+
+    // ── Peticiones del CLI ──────────────────────────────────────────────────────
+
+    fn handle_ipc(self: &Arc<Self>, request: ipc::Request) -> ipc::Response {
+        let event = match request.command.as_str() {
+            "ping" => return ipc::Response::ok(),
+            "show" => Event::Show,
+            "quit" => Event::Quit,
+            "clipboard" => Event::ClipboardSend,
+            "send" => {
+                let mut paths = request.paths.unwrap_or_default();
+                paths.retain(|p| !p.as_os_str().is_empty());
+                paths.truncate(MAX_FILES);
+                if paths.is_empty() {
+                    return ipc::Response::error("no-paths");
+                }
+                let to = request.to.filter(|_| !request.pick).and_then(|to| self.resolve_id(&to));
+                let key = match to {
+                    _ if request.code => BatchKey::Code,
+                    Some(id) => BatchKey::To(id),
+                    None => BatchKey::Pick,
+                };
+                self.batch(key, paths, request.message);
+                return ipc::Response::ok();
+            }
+            _ => return ipc::Response::error("unknown-command"),
+        };
+        self.shared.bus.emit(event);
+        ipc::Response::ok()
+    }
+
+    /// Con verbos del registro, Windows lanza una invocación por archivo seleccionado: las que llegan juntas se agrupan en un
+    /// solo envío.
+    fn batch(self: &Arc<Self>, key: BatchKey, paths: Vec<PathBuf>, message: Option<String>) {
+        let (arrival, started) = {
+            let mut batches = self.batches.lock();
+            let batch = batches.entry(key.clone()).or_insert_with(|| Batch {
+                paths: Vec::new(),
+                message,
+                started: Instant::now(),
+                arrivals: 0,
+            });
+            batch.paths.extend(paths);
+            batch.arrivals += 1;
+            (batch.arrivals, batch.started)
+        };
+        let this = self.clone();
+        self.shared.runtime.spawn(async move {
+            tokio::time::sleep(BATCH_WINDOW).await;
+            let batch = {
+                let mut batches = this.batches.lock();
+                // Solo entrega la última en llegar, o cualquiera si ya se esperó bastante.
+                let ready = |b: &Batch| b.started == started && (b.arrivals == arrival || started.elapsed() > BATCH_MAX);
+                if !batches.get(&key).is_some_and(ready) {
+                    return;
+                }
+                batches.remove(&key)
+            };
+            if let Some(batch) = batch {
+                this.deliver(key, batch).await;
+            }
+        });
+    }
+
+    async fn deliver(self: &Arc<Self>, key: BatchKey, batch: Batch) {
+        let mut seen = HashSet::new();
+        let mut paths = batch.paths;
+        paths.retain(|p| seen.insert(names::fold_case(&p.to_string_lossy(), names::IGNORES_CASE)));
+        let event = match key {
+            BatchKey::Code => Event::PickCode(paths),
+            BatchKey::Pick => Event::Pick(paths),
+            BatchKey::To(id) => match self.locate(&id, Duration::from_secs(2)).await {
+                Some(target) => return drop(self.begin_send(target, paths, batch.message)),
+                // No sabemos dónde está: se ofrece elegir otro destino o conectar por código.
+                None => Event::Pick(paths),
+            },
+        };
+        self.shared.bus.emit(event);
+    }
+
+    /// Comprueba que hay un equipo en esa dirección y dice quién es (y si es un servidor de Al Toque).
+    pub async fn probe(self: &Arc<Self>, target: &Target) -> Result<(String, bool)> {
+        let (id, hello) = self.client.probe(target).await?;
+        let is_hub = hello.has(caps::HUB);
+        if is_hub {
+            self.hub.add_manual(&id, target.addr);
+        }
+        Ok((id, is_hub))
+    }
+}
+
+/// Lo que el descubrimiento pregunta y avisa al agente.
+struct Radar(Weak<Agent>);
+
+impl DiscoveryHandler for Radar {
+    fn advert(&self) -> Option<Advert> {
+        self.0.upgrade()?.advert()
+    }
+
+    fn exclude_virtual(&self) -> bool {
+        self.0.upgrade().is_none_or(|a| a.shared.settings.read(|s| s.exclude_virtual_adapters))
+    }
+
+    fn on_hint(&self, hint: Hint) {
+        let Some(agent) = self.0.upgrade() else { return };
+        let id = hint.device_id.clone();
+        let is_hub = hint.caps.iter().any(|c| c == caps::HUB);
+        agent.shared.peers.on_hint(hint);
+        if is_hub {
+            agent.hub.notice();
+        } else if agent.shared.trust.contains(&id) && !agent.links.is_linked(&id) {
+            // Un compañero que aparece (o cambió de dirección) se enlaza enseguida.
+            agent.links.kick(&id);
+        }
+    }
+
+    fn on_bye(&self, device_id: &str) {
+        if let Some(agent) = self.0.upgrade() {
+            agent.shared.peers.on_bye(device_id);
+        }
+    }
+}

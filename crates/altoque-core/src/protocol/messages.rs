@@ -1,0 +1,242 @@
+//! Mensajes del protocolo. Los campos desconocidos se rechazan: lo nuevo se anuncia antes como capacidad.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::text;
+
+pub mod purposes {
+    pub const TRANSFER: &str = "transfer";
+    pub const PAIR: &str = "pair";
+    pub const PROBE: &str = "probe";
+    /// Enlace permanente entre dos compañeros de confianza: chats y presencia.
+    pub const LINK: &str = "link";
+}
+
+pub mod caps {
+    use super::text;
+
+    /// Habla el enlace permanente y sincroniza chats.
+    pub const CHAT: &str = "chat";
+    /// Acepta solicitudes de conexión sin que su usuario abra «Emparejar» (las ve como un aviso).
+    pub const PAIR_REQUEST: &str = "pairreq";
+    /// Retoma un envío cortado desde donde quedó cada archivo.
+    pub const RESUME: &str = "resume";
+    /// Es un servidor de Al Toque: comparte almacenes y administra la red.
+    pub const HUB: &str = "hub";
+    /// Conoce las reglas de un servidor: entiende E_RULES.
+    pub const RULES: &str = "rules";
+
+    pub const LOCAL: [&str; 6] = ["burst", "metadata", "message", CHAT, RESUME, RULES];
+
+    /// Prefijo con el que el avatar viaja dentro de las capacidades del HELLO.
+    const AVATAR_PREFIX: &str = "av:";
+
+    pub fn for_hello(avatar: Option<&str>) -> Vec<String> {
+        let avatar = avatar.and_then(text::clean_avatar).map(|a| format!("{AVATAR_PREFIX}{a}"));
+        LOCAL.iter().map(ToString::to_string).chain(avatar).collect()
+    }
+
+    pub fn avatar_of(caps: &[String]) -> Option<String> {
+        caps.iter().find_map(|c| c.strip_prefix(AVATAR_PREFIX)).and_then(text::clean_avatar)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Hello {
+    pub v: i32,
+    pub purpose: String,
+    pub alias: String,
+    pub os: String,
+    pub app_version: String,
+    pub caps: Vec<String>,
+}
+
+impl Hello {
+    pub fn has(&self, cap: &str) -> bool {
+        self.caps.iter().any(|c| c == cap)
+    }
+
+    pub fn avatar(&self) -> Option<String> {
+        caps::avatar_of(&self.caps)
+    }
+
+    pub fn clean_alias(&self) -> Option<String> {
+        text::clean_alias(&self.alias)
+    }
+
+    pub fn clean_os(&self) -> Option<String> {
+        (self.os.len() <= 16).then(|| self.os.clone())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Offer {
+    pub session_id: String,
+    pub files: Vec<OfferFile>,
+    /// Carpetas vacías que también hay que crear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dirs: Option<Vec<String>>,
+    pub total_size: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Reanuda la sesión del mismo id que se cortó. Solo se manda a equipos que anuncian `resume`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OfferFile {
+    pub file_id: String,
+    /// Ruta relativa con "/" como separador.
+    pub path: String,
+    pub size: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(default)]
+    pub executable: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecisionResult {
+    Accepted,
+    Partial,
+    Declined,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Decision {
+    pub session_id: String,
+    pub result: DecisionResult,
+    /// Código de error cuando se rechaza (E_DECLINED, E_DISK_FULL…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<AcceptedFile>>,
+    /// Bytes que faltan en disco, con E_DISK_FULL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_bytes: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AcceptedFile {
+    pub file_id: String,
+    /// Token aleatorio de un solo uso, atado a la sesión y a la clave del emisor.
+    pub token: String,
+    #[serde(default)]
+    pub offset: i64,
+    /// Al reanudar: ese archivo ya terminó antes del corte (no se vuelve a enviar).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<bool>,
+    /// Al reanudar: terminó, pero falló.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StreamOpen {
+    pub session_id: String,
+    pub file_id: String,
+    pub token: String,
+    #[serde(default)]
+    pub offset: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileEnd {
+    pub file_id: String,
+    pub size: i64,
+    /// SHA-256 del archivo completo en hexadecimal.
+    pub sha256: String,
+    /// El emisor no pudo leer el archivo completo (cambió o hubo un error).
+    #[serde(default)]
+    pub aborted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileResult {
+    pub file_id: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ErrorMessage {
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// CANCEL y BYE.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Farewell {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairCommit {
+    pub commit: String,
+}
+
+/// PAIR_NONCE y PAIR_REVEAL.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairNonce {
+    pub nonce: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairConfirm {
+    pub ok: bool,
+}
+
+/// Al abrir el enlace: "tengo tus mensajes hasta el número N" (contiguo). El otro manda lo que falta.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChatSync {
+    pub have_yours: i64,
+}
+
+/// Un mensaje de chat. El id lo pone el autor y el número crece de uno en uno por conversación.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatWire {
+    pub id: String,
+    pub seq: i64,
+    pub time: DateTime<Utc>,
+    pub text: String,
+}
+
+/// Acuse: "tengo tus mensajes hasta el número N".
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatAck {
+    pub received: i64,
+}
+
+/// Señal de vida del enlace (también se responde con PONG).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ping {
+    #[serde(default)]
+    pub t: i64,
+}

@@ -1,0 +1,244 @@
+//! Combina las pistas del descubrimiento, la lista de confianza y la caché de direcciones.
+//!
+//! Los desconocidos solo aparecen si anuncian un nombre (visibles para equipos cercanos, modo "Todos" o emparejamiento).
+
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+use std::net::SocketAddrV4;
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use parking_lot::Mutex;
+use serde::Serialize;
+
+use super::Hint;
+use crate::bus::{Bus, Event};
+use crate::protocol::messages::caps;
+use crate::storage::{PeerCache, PeerCacheEntry, TrustStore};
+
+const OFFLINE_AFTER: Duration = Duration::from_secs(140);
+const MAX_LIVE: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Presence {
+    Online,
+    /// Conocido por caché; aún no se ha visto en esta red.
+    Checking,
+    Offline,
+}
+
+/// Instantánea de un equipo para la interfaz.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerInfo {
+    pub device_id: String,
+    pub name: String,
+    pub os: Option<String>,
+    pub avatar: Option<String>,
+    pub addr: Option<SocketAddrV4>,
+    pub presence: Presence,
+    pub trusted: bool,
+    pub favorite: bool,
+    pub auto_accept: bool,
+    pub busy: bool,
+    /// Tiene la ventana de emparejamiento abierta.
+    pub pairing: bool,
+    /// Acepta solicitudes de conexión aunque no tenga «Emparejar» abierto.
+    pub accepts_requests: bool,
+    /// Es un servidor de Al Toque.
+    pub hub: bool,
+    /// Se comprobó su clave por TLS en esta ejecución.
+    pub verified: bool,
+    pub last_seen: DateTime<Utc>,
+}
+
+#[derive(Default)]
+struct Live {
+    addr: Option<SocketAddrV4>,
+    alias: Option<String>,
+    os: Option<String>,
+    /// Avatar anunciado por UDP: una pista sin autenticar, como el alias.
+    avatar: Option<String>,
+    /// Avatar recibido en un HELLO por TLS (no se puede falsificar).
+    verified_avatar: Option<String>,
+    busy: bool,
+    pairing: bool,
+    caps: Vec<String>,
+    last_seen: DateTime<Utc>,
+}
+
+#[derive(Default)]
+struct State {
+    live: HashMap<String, Live>,
+    verified: HashSet<String>,
+}
+
+pub struct PeerDirectory {
+    trust: Arc<TrustStore>,
+    cache: Arc<PeerCache>,
+    bus: Bus,
+    state: Mutex<State>,
+}
+
+impl PeerDirectory {
+    pub fn new(trust: Arc<TrustStore>, cache: Arc<PeerCache>, bus: Bus) -> Self {
+        Self { trust, cache, bus, state: Mutex::default() }
+    }
+
+    pub fn on_hint(&self, hint: Hint) {
+        let now = Utc::now();
+        if let Some(trusted) = self.trust.find(&hint.device_id) {
+            self.cache.remember(PeerCacheEntry {
+                device_id: hint.device_id.clone(),
+                alias: Some(trusted.alias),
+                os: hint.os.clone().or(trusted.os),
+                address: Some(hint.addr.ip().to_string()),
+                port: hint.addr.port().into(),
+                last_seen: now,
+            });
+        }
+        {
+            let mut state = self.state.lock();
+            if !state.live.contains_key(&hint.device_id) && state.live.len() >= MAX_LIVE {
+                let oldest = state.live.iter().min_by_key(|(_, p)| p.last_seen).map(|(id, _)| id.clone());
+                oldest.and_then(|id| state.live.remove(&id));
+            }
+            let peer = state.live.entry(hint.device_id).or_default();
+            peer.addr = Some(hint.addr);
+            peer.alias = hint.alias;
+            peer.os = hint.os.or(peer.os.take());
+            peer.avatar = hint.avatar.or(peer.avatar.take());
+            peer.busy = hint.busy;
+            peer.pairing = hint.pairing;
+            peer.caps = hint.caps;
+            peer.last_seen = now;
+        }
+        self.bus.emit(Event::Peers);
+    }
+
+    pub fn on_bye(&self, device_id: &str) {
+        if self.state.lock().live.remove(device_id).is_some() {
+            self.bus.emit(Event::Peers);
+        }
+    }
+
+    /// La clave se comprobó por TLS en una conexión real. `reachable_at` es el punto de escucha del compañero (solo se
+    /// conoce en conexiones salientes).
+    pub fn mark_verified(
+        &self,
+        id: &str,
+        reachable_at: Option<SocketAddrV4>,
+        alias: Option<String>,
+        os: Option<String>,
+        avatar: Option<String>,
+    ) {
+        {
+            let mut state = self.state.lock();
+            state.verified.insert(id.to_owned());
+            if reachable_at.is_some() {
+                state.live.entry(id.to_owned()).or_default();
+            }
+            if let Some(peer) = state.live.get_mut(id) {
+                peer.addr = reachable_at.or(peer.addr);
+                peer.alias = peer.alias.take().or(alias);
+                peer.os = peer.os.take().or(os);
+                peer.verified_avatar = avatar.or(peer.verified_avatar.take());
+                peer.last_seen = Utc::now();
+            }
+        }
+        self.bus.emit(Event::Peers);
+    }
+
+    /// Quita a los que hace rato no se anuncian.
+    pub fn sweep(&self) {
+        let limit = Utc::now() - OFFLINE_AFTER;
+        let mut state = self.state.lock();
+        let before = state.live.len();
+        state.live.retain(|_, p| p.last_seen >= limit);
+        let changed = state.live.len() != before;
+        drop(state);
+        if changed {
+            self.bus.emit(Event::Peers);
+        }
+    }
+
+    /// ¿Su último anuncio dice que tiene chats? `None` si no se sabe (solo dirección guardada).
+    pub fn supports_chat(&self, device_id: &str) -> Option<bool> {
+        let state = self.state.lock();
+        state.live.get(device_id).filter(|p| !p.caps.is_empty()).map(|p| p.caps.iter().any(|c| c == caps::CHAT))
+    }
+
+    /// Dirección más reciente y si viene de un anuncio en vivo o solo de la caché de otra sesión.
+    pub fn resolve(&self, device_id: &str) -> Option<(SocketAddrV4, bool)> {
+        let live = self.state.lock().live.get(device_id).and_then(|p| p.addr);
+        live.map(|addr| (addr, true)).or_else(|| self.cache.get(device_id)?.endpoint().map(|addr| (addr, false)))
+    }
+
+    pub fn find(&self, device_id: &str) -> Option<PeerInfo> {
+        self.snapshot().into_iter().find(|p| p.device_id == device_id)
+    }
+
+    /// Los servidores de Al Toque que se anuncian en la red.
+    pub fn hubs(&self) -> Vec<PeerInfo> {
+        self.snapshot().into_iter().filter(|p| p.hub).collect()
+    }
+
+    pub fn snapshot(&self) -> Vec<PeerInfo> {
+        let trusted = self.trust.all();
+        let state = self.state.lock();
+        let has = |live: Option<&Live>, cap: &str| live.is_some_and(|l| l.caps.iter().any(|c| c == cap));
+        let mut result: Vec<_> = trusted
+            .iter()
+            .map(|t| {
+                let live = state.live.get(&t.device_id);
+                let cached = live.is_none().then(|| self.cache.get(&t.device_id)).flatten();
+                PeerInfo {
+                    device_id: t.device_id.clone(),
+                    name: t.display_name().to_owned(),
+                    os: live.and_then(|l| l.os.clone()).or_else(|| t.os.clone()).or_else(|| cached.as_ref()?.os.clone()),
+                    // De un compañero de confianza solo vale lo que llegó por TLS: un anuncio UDP se puede falsificar.
+                    avatar: live.and_then(|l| l.verified_avatar.clone()).or_else(|| t.avatar.clone()),
+                    addr: live.and_then(|l| l.addr).or_else(|| cached.as_ref()?.endpoint()),
+                    presence: match (live, &cached) {
+                        (Some(_), _) => Presence::Online,
+                        (None, Some(_)) => Presence::Checking,
+                        (None, None) => Presence::Offline,
+                    },
+                    trusted: true,
+                    favorite: t.favorite,
+                    auto_accept: t.auto_accept,
+                    busy: live.is_some_and(|l| l.busy),
+                    pairing: live.is_some_and(|l| l.pairing),
+                    accepts_requests: false,
+                    hub: has(live, caps::HUB),
+                    verified: state.verified.contains(&t.device_id),
+                    last_seen: live.map(|l| l.last_seen).or_else(|| cached.as_ref().map(|c| c.last_seen)).unwrap_or(t.paired_at),
+                }
+            })
+            .collect();
+        let known: HashSet<_> = trusted.iter().map(|t| t.device_id.as_str()).collect();
+        result.extend(state.live.iter().filter(|(id, _)| !known.contains(id.as_str())).filter_map(|(id, live)| {
+            Some(PeerInfo {
+                device_id: id.clone(),
+                name: live.alias.clone()?,
+                os: live.os.clone(),
+                avatar: live.verified_avatar.clone().or_else(|| live.avatar.clone()),
+                addr: live.addr,
+                presence: Presence::Online,
+                trusted: false,
+                favorite: false,
+                auto_accept: false,
+                busy: live.busy,
+                pairing: live.pairing,
+                accepts_requests: has(Some(live), caps::PAIR_REQUEST),
+                hub: has(Some(live), caps::HUB),
+                verified: state.verified.contains(id),
+                last_seen: live.last_seen,
+            })
+        }));
+        result.sort_by_cached_key(|p| (Reverse(p.favorite), Reverse(p.trusted), p.presence, p.name.to_lowercase()));
+        result
+    }
+}

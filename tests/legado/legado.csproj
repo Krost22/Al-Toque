@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Agente de Al Toque 0.2.2 (C#) para comprobar que la versión en Rust se entiende con quien todavía no se actualizó.
+       git worktree add ../altoque-0.2.2 v0.2.2 && dotnet build tests/legado -c Release -p:Origen=../../../altoque-0.2.2 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>legado</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(Origen)/src/AlToque.Core/AlToque.Core.csproj" />
+  </ItemGroup>
+</Project>

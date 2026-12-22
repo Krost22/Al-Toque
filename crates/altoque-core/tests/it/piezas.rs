@@ -1,0 +1,587 @@
+//! Piezas sueltas: nombres, planes de recepción, tramas, códigos, almacenes de datos y anuncios.
+
+use std::net::SocketAddrV4;
+use std::sync::Arc;
+use std::time::Duration;
+
+use altoque_core::discovery::code::{self, ConnectionCode};
+use altoque_core::discovery::{Advert, DiscoveryHandler, DiscoveryService, Hint, Packet, network};
+use altoque_core::pairing::compute_code;
+use altoque_core::paths::AppPaths;
+use altoque_core::protocol::messages::{ErrorMessage, FileResult, Offer, OfferFile, caps};
+use altoque_core::protocol::{FrameReader, FrameType, FrameWriter};
+use altoque_core::security::{
+    DeviceIdentity, FilePermissions, Sealer, SecretProtector, base32, default_protector, keys, random_bytes, visuals,
+};
+use altoque_core::storage::{ConflictPolicy, ContactGroup, SettingsStore, TrustStore, TrustedPeer, groups};
+use altoque_core::transfer::{ReceivePlan, kinds, names, origin};
+use altoque_core::{Error, codes, info, text};
+use tempfile::tempdir;
+
+fn new_id() -> String {
+    keys::device_id(&random_bytes::<91>())
+}
+
+// ── Nombres ─────────────────────────────────────────────────────────────────────
+
+#[test]
+fn acepta_rutas_normales() {
+    for path in [
+        "Render_final.mp4",
+        "Proyecto/notas.txt",
+        "Fotos 2026/Día 1/IMG_0001.JPG",
+        "a.b.c",
+        "consola.txt/x",
+        "日本語/ファイル.txt",
+    ] {
+        let clean = names::validate(path, true).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(!clean.had_hidden);
+        assert_eq!(clean.components.join("/"), path);
+    }
+}
+
+#[test]
+fn rechaza_rutas_peligrosas() {
+    let bad = [
+        "../../Inicio/malo.exe",
+        "a/../../b",
+        "./a",
+        "/etc/passwd",
+        "C:/Windows/system32/x.dll",
+        "C:x.txt",
+        "//server/share/x",
+        "a\\..\\b",
+        "a//b",
+        "a/",
+        "",
+        "file.txt:Zone.Identifier",
+        "CON",
+        "con.txt",
+        "Carpeta/NUL.log",
+        "COM1",
+        "lpt9.tar.gz",
+        "COM¹",
+        "conout$",
+        "CON .txt",
+        "termina.",
+        "termina ",
+        "pregunta?.txt",
+        "estrella*.txt",
+        "tub|o.txt",
+        "menor<.txt",
+        "comillas\".txt",
+        "nulo\0.txt",
+        "salto\nlinea.txt",
+        "tab\t.txt",
+        "del\u{7f}.txt",
+        "c1\u{85}.txt",
+        "parcial.altoque-part",
+        "\u{202e}",
+    ];
+    for path in bad {
+        assert!(names::validate(path, true).is_err(), "aceptó {path:?}");
+    }
+    // Parecidos a los reservados, pero válidos.
+    for path in ["COM10", "COM", "console.txt", "nulo.txt", "LPTX"] {
+        assert!(names::validate(path, true).is_ok(), "rechazó {path:?}");
+    }
+}
+
+#[test]
+fn quita_los_controles_de_direccion_y_lo_senala() {
+    // Con el control de direcciÃ³n se ve como "factura_exe.pdf", pero es un programa.
+    let clean = names::validate("factura_\u{202E}fdp.exe", true).unwrap();
+    assert!(clean.had_hidden);
+    assert_eq!(clean.components, ["factura_fdp.exe"]);
+    assert!(kinds::is_dangerous(&clean.components[0]));
+}
+
+#[test]
+fn limites_de_largo_y_profundidad() {
+    assert!(names::validate(&"a".repeat(256), true).is_err());
+    assert!(names::validate(&"a".repeat(255), true).is_ok());
+    // 128 letras de 2 bytes en UTF-8 = 256 bytes.
+    assert!(names::validate(&"ñ".repeat(128), true).is_err());
+    assert!(names::validate(&vec!["d"; 65].join("/"), true).is_err());
+    assert!(names::validate(&vec!["d"; 64].join("/"), true).is_ok());
+}
+
+#[test]
+fn fuera_de_windows_se_admiten_dos_puntos_pero_no_salir_de_la_carpeta() {
+    assert!(names::validate("Foto 10:30.jpg", false).is_ok());
+    assert!(names::validate("CON", false).is_ok());
+    assert!(names::validate("../x", false).is_err());
+    assert!(names::validate("a\\b", false).is_err());
+}
+
+#[test]
+fn normaliza_a_nfc() {
+    assert_eq!(names::validate("Cafe\u{301}.txt", true).unwrap().components, ["Café.txt"]);
+}
+
+#[test]
+fn la_union_queda_dentro_de_la_raiz() {
+    let root = std::env::temp_dir().join("altoque-root");
+    let combined = names::combine(&root, &["a".into(), "b.txt".into()]).unwrap();
+    assert!(names::is_inside(&root, &combined));
+    assert!(!names::is_inside(&root, &root));
+    assert!(!names::is_inside(&root, &std::env::temp_dir().join("altoque-root-otro").join("x")));
+    assert!(names::combine(&root, &["..".into(), "x".into()]).is_none());
+}
+
+#[test]
+fn dobles_extensiones_enganosas() {
+    for (name, expected) in
+        [("factura.pdf.exe", true), ("fotos.jpg.scr", true), ("instalador.exe", false), ("informe.pdf", false)]
+    {
+        assert_eq!(kinds::has_misleading_extension(name), expected, "{name}");
+    }
+}
+
+#[test]
+fn nombres_numerados() {
+    assert_eq!(names::numbered("foto.jpg", 1, true), "foto (1).jpg");
+    assert_eq!(names::numbered("archivo.tar.gz", 2, true), "archivo.tar (2).gz");
+    assert_eq!(names::numbered("LEEME", 1, true), "LEEME (1)");
+    assert_eq!(names::numbered(".env", 1, true), ".env (1)");
+    assert_eq!(names::numbered("v1.2", 1, false), "v1.2 (1)");
+}
+
+// ── Plan de recepción ───────────────────────────────────────────────────────────
+
+fn offer(files: &[(&str, &str, i64)]) -> Offer {
+    Offer {
+        session_id: base32::encode(&[0; 16]),
+        files: files
+            .iter()
+            .map(|(id, path, size)| OfferFile {
+                file_id: (*id).into(),
+                path: (*path).into(),
+                size: *size,
+                modified: None,
+                created: None,
+                mime: None,
+                executable: false,
+            })
+            .collect(),
+        dirs: None,
+        total_size: files.iter().map(|f| f.2).sum(),
+        message: None,
+        resume: None,
+    }
+}
+
+fn plan(files: &[(&str, &str, i64)], root: &std::path::Path, policy: ConflictPolicy) -> Result<ReceivePlan, Error> {
+    ReceivePlan::build(&offer(files), root, policy, true)
+}
+
+fn assert_bad_manifest(result: Result<ReceivePlan, Error>) {
+    assert_eq!(result.expect_err("debía rechazarse").to_code(), codes::BAD_MANIFEST);
+}
+
+#[test]
+fn el_plan_queda_dentro_de_la_carpeta() {
+    let dir = tempdir().unwrap();
+    let plan = plan(&[("1", "Proyecto/a.txt", 3), ("2", "Proyecto/sub/b.bin", 5)], dir.path(), ConflictPolicy::Rename).unwrap();
+    assert_eq!(plan.files.len(), 2);
+    assert!(plan.files.iter().all(|f| names::is_inside(dir.path(), &f.final_path)));
+    assert_eq!(plan.accepted_bytes(), 8);
+    assert_eq!(plan.destination(), plan.root.join("Proyecto"));
+}
+
+#[test]
+fn rechaza_ids_y_rutas_repetidas() {
+    let dir = tempdir().unwrap();
+    // Mismo identificador o misma ruta: la lección de CVE-2024-10668.
+    assert_bad_manifest(plan(&[("1", "a.txt", 1), ("1", "b.txt", 1)], dir.path(), ConflictPolicy::Rename));
+    assert_bad_manifest(plan(&[("1", "a.txt", 1), ("2", "A.TXT", 1)], dir.path(), ConflictPolicy::Rename));
+    assert_bad_manifest(plan(&[("1", "a", 1), ("2", "a/b", 1)], dir.path(), ConflictPolicy::Rename));
+}
+
+#[test]
+fn rechaza_tamanos_y_ids_incoherentes() {
+    let dir = tempdir().unwrap();
+    let mut wrong_total = offer(&[("1", "a.txt", 10)]);
+    wrong_total.total_size = 5;
+    assert_bad_manifest(ReceivePlan::build(&wrong_total, dir.path(), ConflictPolicy::Rename, true));
+    for file in [("1", "a.txt", -1), ("X/../1", "a.txt", 1), ("1", "../a.txt", 1), ("1", "a.txt", i64::MAX)] {
+        assert_bad_manifest(plan(&[file], dir.path(), ConflictPolicy::Rename));
+    }
+    assert_bad_manifest(plan(&[], dir.path(), ConflictPolicy::Rename));
+}
+
+#[test]
+fn renombra_el_primer_nivel_si_ya_existe() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("foto.jpg"), "x").unwrap();
+    std::fs::create_dir(dir.path().join("Proyecto")).unwrap();
+    let plan = plan(&[("1", "foto.jpg", 1), ("2", "Proyecto/a.txt", 1)], dir.path(), ConflictPolicy::Rename).unwrap();
+    assert_eq!(plan.files[0].name(), "foto (1).jpg");
+    assert_eq!(plan.files[1].display_path(), "Proyecto (1)/a.txt");
+}
+
+#[test]
+fn la_politica_de_omitir_marca_los_que_ya_estan() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("foto.jpg"), "x").unwrap();
+    let plan = plan(&[("1", "foto.jpg", 1), ("2", "otra.jpg", 4)], dir.path(), ConflictPolicy::Skip).unwrap();
+    assert!(plan.files[0].skip && !plan.files[1].skip);
+    assert_eq!(plan.accepted_bytes(), 4);
+}
+
+#[test]
+fn senala_lo_peligroso_y_lo_enganoso() {
+    let dir = tempdir().unwrap();
+    let files = [("1", "instalador.exe", 1), ("2", "factura.pdf.exe", 1), ("3", "nota\u{202e}txt.exe", 1), ("4", "foto.png", 1)];
+    let plan = plan(&files, dir.path(), ConflictPolicy::Rename).unwrap();
+    let flags: Vec<_> = plan.files.iter().map(|f| (f.dangerous, f.misleading)).collect();
+    assert_eq!(flags, [(true, false), (true, true), (true, true), (false, false)]);
+    assert!(plan.has_dangerous());
+}
+
+// ── Protocolo ───────────────────────────────────────────────────────────────────
+
+const SHORT: Duration = Duration::from_secs(1);
+
+#[tokio::test]
+async fn las_tramas_van_y_vuelven() {
+    let mut bytes = Vec::new();
+    let mut writer = FrameWriter(&mut bytes);
+    writer.send(FrameType::Error, &ErrorMessage { code: "E_TEST".into(), message: Some("hola".into()) }).await.unwrap();
+    writer.write(&[0, 0, 0, 3, FrameType::Chunk as u8, 1, 2, 3]).await.unwrap();
+    let mut reader = FrameReader(&bytes[..]);
+    let first = reader.read(SHORT).await.unwrap();
+    assert_eq!((first.kind, first.parse::<ErrorMessage>().unwrap().code.as_str()), (FrameType::Error, "E_TEST"));
+    let second = reader.read(SHORT).await.unwrap();
+    assert_eq!((second.kind, &second.payload[..]), (FrameType::Chunk, &[1, 2, 3][..]));
+    assert!(reader.read_or_end(SHORT).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn rechaza_tramas_desconocidas_o_enormes() {
+    let frame = |length: u32, kind: u8, extra: usize| [&length.to_be_bytes()[..], &[kind], &vec![0; extra]].concat();
+    for (bytes, protocol) in [
+        (frame(0, 99, 0), true),
+        (frame(16 << 20, FrameType::Hello as u8, 0), true),
+        (frame(10, FrameType::Chunk as u8, 2), false),
+    ] {
+        let error = FrameReader(&bytes[..]).read(SHORT).await.expect_err("debía fallar");
+        assert_eq!(matches!(error, Error::Protocol(_)), protocol, "{error:?}");
+        assert!(protocol || matches!(error, Error::Closed), "{error:?}");
+    }
+}
+
+#[tokio::test]
+async fn el_json_es_estricto() {
+    let parse = async |json: &str| {
+        let bytes = [&(json.len() as u32).to_be_bytes()[..], &[FrameType::FileResult as u8], json.as_bytes()].concat();
+        FrameReader(&bytes[..]).read(SHORT).await.unwrap().parse::<FileResult>()
+    };
+    assert!(parse(r#"{"fileId":"1","ok":true}"#).await.unwrap().ok);
+    for bad in [r#"{"fileId":"1","ok":true,"admin":true}"#, r#"{"ok":true}"#, r#"{"fileId":null,"ok":true}"#] {
+        assert!(matches!(parse(bad).await, Err(Error::Protocol(_))), "{bad}");
+    }
+}
+
+#[test]
+fn base32_de_la_rfc_4648() {
+    assert_eq!(base32::encode(b"f"), "my");
+    assert_eq!(base32::encode(b"foobar"), "mzxw6ytboi");
+}
+
+#[test]
+fn codigo_de_conexion_con_el_puerto_normal() {
+    let mut print = [0; 32];
+    print[..2].copy_from_slice(&[0xAB, 0xCD]);
+    let addr: SocketAddrV4 = format!("192.168.1.42:{}", info::DEFAULT_TCP_PORT).parse().unwrap();
+    let code = code::create(addr, &print);
+    assert_eq!((code.len(), code.as_bytes()[4]), (9, b'-'));
+    let parsed = ConnectionCode::parse(&code.to_lowercase().replace('-', " ")).unwrap();
+    assert_eq!(parsed.addr, addr);
+    assert!(parsed.matches(&print));
+    print[0] = 0;
+    assert!(!parsed.matches(&print));
+}
+
+#[test]
+fn codigo_de_conexion_con_otro_puerto_y_letras_confusas() {
+    let mut print = [0; 32];
+    print[..2].copy_from_slice(&[0x12, 0x34]);
+    let addr: SocketAddrV4 = "10.0.0.7:50001".parse().unwrap();
+    let code = code::create(addr, &print);
+    assert_eq!(code.len(), 14);
+    let parsed = ConnectionCode::parse(&code.replace('0', "O").replace('1', "l")).unwrap();
+    assert_eq!(parsed.addr, addr);
+    assert!(parsed.matches(&print));
+    assert!(ConnectionCode::parse("ABC").is_none());
+    assert!(ConnectionCode::parse("ABCD-EFGU").is_none());
+}
+
+#[test]
+fn el_codigo_de_emparejamiento_depende_de_todo() {
+    let a: [u8; 32] = std::array::from_fn(|i| i as u8);
+    let b: [u8; 32] = std::array::from_fn(|i| 255 - i as u8);
+    let (mut na, mut nb) = ([0; 32], [0; 32]);
+    na[0] = 7;
+    nb[0] = 9;
+    let code = compute_code(&a, &b, &na, &nb);
+    assert_eq!(code.len(), 7);
+    assert!(code.bytes().enumerate().all(|(i, c)| if i == 3 { c == b' ' } else { c.is_ascii_digit() }));
+    // Una huella distinta (alguien en medio) cambia el código, y también intercambiar los papeles.
+    let mut middle = b;
+    middle[5] ^= 1;
+    assert_ne!(code, compute_code(&a, &middle, &na, &nb));
+    assert_ne!(code, compute_code(&a, &b, &nb, &na));
+}
+
+#[test]
+fn los_anuncios_se_leen_con_rigor() {
+    let id = base32::encode(&[0; 16]);
+    let parse = |json: String| Packet::parse(json.as_bytes());
+    let announce = |fields: &str| parse(format!(r#"{{"app":"altoque","v":1,"t":"announce","n":"abc",{fields}}}"#));
+    assert_eq!(
+        announce(&format!(r#""id":"{id}","port":45831,"alias":"Laura","av":"rana""#)).unwrap().av.as_deref(),
+        Some("rana")
+    );
+    assert!(announce(r#""id":"no-es-id","port":45831"#).is_none());
+    assert!(announce(&format!(r#""id":"{id}","port":0"#)).is_none());
+    assert!(announce(&format!(r#""id":"{id}""#)).is_none());
+    assert!(announce(&format!("\"id\":\"{id}\",\"port\":1,\"alias\":\"PC\u{202e}de Andrés\"")).is_none());
+    assert!(announce(&format!(r#""id":"{id}","port":1,"av":"Rana!""#)).is_none());
+    assert!(parse(format!(r#"{{"app":"localsend","v":1,"t":"announce","id":"{id}","port":1,"n":"abc"}}"#)).is_none());
+    assert!(Packet::parse(&[b' '; 2000]).is_none());
+    assert!(Packet::parse(b"{").is_none());
+}
+
+#[test]
+fn el_avatar_viaja_en_las_capacidades() {
+    let with = caps::for_hello(Some("gato"));
+    assert!(with.iter().any(|c| c == "burst"));
+    assert_eq!(caps::avatar_of(&with).as_deref(), Some("gato"));
+    assert_eq!(caps::for_hello(None), caps::LOCAL);
+    assert_eq!(caps::for_hello(Some("../../x")), caps::LOCAL);
+    assert!(caps::avatar_of(&["av:GATO".into()]).is_none());
+    assert!(caps::avatar_of(&[format!("av:{}", "a".repeat(40))]).is_none());
+    assert!(text::clean_avatar("a").is_none());
+    assert_eq!(text::clean_avatar("pinguino").as_deref(), Some("pinguino"));
+}
+
+#[test]
+fn los_nombres_visibles_se_limpian() {
+    assert_eq!(text::clean_alias("  PC de\u{202e} Andrés \n").as_deref(), Some("PC de Andrés"));
+    assert!(text::clean_alias("\u{200b}\u{202e}").is_none());
+    assert_eq!(text::clean_alias(&"x".repeat(100)).unwrap().len(), 40);
+}
+
+// ── Identidad y datos ───────────────────────────────────────────────────────────
+
+#[test]
+fn la_identidad_sale_de_la_clave_y_se_conserva() {
+    let (a, b) = (DeviceIdentity::generate(), DeviceIdentity::generate());
+    assert!(keys::is_valid_device_id(&a.device_id));
+    assert_ne!(a.device_id, b.device_id);
+    assert_eq!(a.device_id, keys::device_id(&a.public_key));
+    assert!(keys::is_acceptable(&a.public_key));
+    let color = visuals::color_hex(&a.device_id);
+    assert!(color.len() == 7 && color.starts_with('#'), "{color}");
+
+    let protectors: [Arc<dyn SecretProtector>; 2] = [Arc::new(FilePermissions), default_protector()];
+    for protector in protectors {
+        let dir = tempdir().unwrap();
+        let paths = AppPaths::create(dir.path(), false).unwrap();
+        let (first, created) = DeviceIdentity::load_or_create(&paths, &*protector).unwrap();
+        let (second, created_again) = DeviceIdentity::load_or_create(&paths, &*protector).unwrap();
+        assert!(created && !created_again);
+        assert_eq!(first.device_id, second.device_id);
+    }
+}
+
+#[test]
+fn el_protector_del_sistema_detecta_cambios() {
+    let protector = default_protector();
+    let secret = random_bytes::<64>();
+    let mut stored = protector.protect(&secret).unwrap();
+    assert_eq!(protector.unprotect(&stored).as_deref(), Some(&secret[..]));
+    if cfg!(windows) {
+        assert!(!stored.windows(16).any(|w| secret.windows(16).any(|s| s == w)), "el secreto quedó a la vista");
+        *stored.last_mut().unwrap() ^= 0xFF;
+        assert!(protector.unprotect(&stored).is_none());
+    }
+}
+
+#[test]
+fn el_sello_detecta_cambios() {
+    let sealer = Sealer::from_key([0; 32]);
+    let sealed = sealer.seal(r#"{"alias":"Laura"}"#.into());
+    assert_eq!(sealer.unseal(&sealed).as_deref(), Some(r#"{"alias":"Laura"}"#));
+    assert!(sealer.unseal(&sealed.replace("Laura", "Mallory")).is_none());
+    assert!(Sealer::from_key([1; 32]).unseal(&sealed).is_none());
+    assert!(sealer.unseal("no es json").is_none());
+}
+
+fn friend(identity: &DeviceIdentity, alias: &str) -> TrustedPeer {
+    TrustedPeer {
+        device_id: identity.device_id.clone(),
+        public_key: identity.public_key.clone(),
+        alias: alias.into(),
+        local_name: None,
+        os: None,
+        avatar: None,
+        paired_at: chrono::Utc::now(),
+        auto_accept: true,
+        favorite: false,
+    }
+}
+
+#[test]
+fn la_confianza_fija_la_clave_y_descarta_un_archivo_alterado() {
+    let dir = tempdir().unwrap();
+    let paths = AppPaths::create(dir.path(), false).unwrap();
+    let load = || TrustStore::load(&paths, Sealer::load_or_create(&paths, &FilePermissions).unwrap()).unwrap();
+    let (peer, impostor) = (DeviceIdentity::generate(), DeviceIdentity::generate());
+    let store = load();
+    store.add_or_replace(friend(&peer, "Andrés")).unwrap();
+    assert!(store.is_trusted_key(&peer.public_key));
+    assert!(!store.is_trusted_key(&impostor.public_key));
+
+    let reloaded = load();
+    assert!(!reloaded.was_tampered);
+    assert_eq!(reloaded.all().len(), 1);
+
+    // Volver a emparejar respeta que se haya apagado "recibir sin preguntar".
+    reloaded.update(&peer.device_id, |p| p.auto_accept = false).unwrap();
+    reloaded.add_or_replace(friend(&peer, "Andrés")).unwrap();
+    assert!(!reloaded.find(&peer.device_id).unwrap().auto_accept);
+
+    // Alguien edita el archivo a mano.
+    let raw = std::fs::read_to_string(paths.trust_file()).unwrap();
+    assert!(raw.contains("Andr"));
+    std::fs::write(paths.trust_file(), raw.replace("Andr", "Mall")).unwrap();
+    let tampered = load();
+    assert!(tampered.was_tampered);
+    assert!(tampered.all().is_empty());
+}
+
+#[test]
+fn grupos_se_crean_renombran_archivan_y_borran() {
+    let (laura, andres) = (new_id(), new_id());
+    let mut list = Vec::new();
+    let id = groups::create(&mut list, "  Oficina  ", [laura.clone(), laura.clone(), "no-es-un-id".into()]).unwrap();
+    assert_eq!((list[0].name.as_str(), &list[0].members[..]), ("Oficina", std::slice::from_ref(&laura)));
+    for _ in 0..2 {
+        groups::edit(&mut list, &id, |g| g.members.push(andres.clone()));
+    }
+    assert_eq!(list[0].members, [laura.clone(), andres.clone()]);
+    groups::edit(&mut list, &id, |g| g.name = "Equipo de diseño".into());
+    groups::edit(&mut list, &id, |g| g.name = "   ".into());
+    assert_eq!(list[0].name, "Equipo de diseño");
+    groups::edit(&mut list, &id, |g| {
+        g.archived = true;
+        g.members.retain(|m| *m != laura);
+    });
+    assert!(list[0].archived);
+    assert_eq!(list[0].members, [andres]);
+    assert!(!groups::edit(&mut list, "otro", |_| {}));
+}
+
+#[test]
+fn quien_se_va_sale_de_los_grupos_y_quien_reinstala_conserva_su_lugar() {
+    let (keep, gone, back) = (new_id(), new_id(), new_id());
+    let mut list = Vec::new();
+    groups::create(&mut list, "A", [keep.clone(), gone.clone()]).unwrap();
+    groups::create(&mut list, "B", [gone.clone()]).unwrap();
+    groups::replace_member(&mut list, &gone, &back);
+    assert_eq!(list[0].members, [keep.clone(), back.clone()]);
+    groups::prune(&mut list, |id| id == keep);
+    assert_eq!(list[0].members, [keep]);
+    assert!(list[1].members.is_empty());
+}
+
+#[test]
+fn nombres_malos_y_demasiados_grupos() {
+    let mut list = Vec::new();
+    assert!(groups::create(&mut list, "\u{202e}\u{200b}", []).is_none());
+    groups::create(&mut list, &"x".repeat(100), []).unwrap();
+    assert_eq!(list[0].name.len(), groups::MAX_NAME);
+    while list.len() < groups::MAX_GROUPS {
+        let name = format!("G{}", list.len());
+        groups::create(&mut list, &name, []).unwrap();
+    }
+    assert!(groups::create(&mut list, "Uno más", []).is_none());
+}
+
+#[test]
+fn los_grupos_se_guardan_en_los_ajustes_y_se_limpian_al_leer() {
+    let dir = tempdir().unwrap();
+    let paths = AppPaths::create(dir.path(), false).unwrap();
+    let load = || SettingsStore::load(&paths, Sealer::load_or_create(&paths, &FilePermissions).unwrap()).unwrap();
+    let laura = new_id();
+    let mut list = Vec::new();
+    groups::create(&mut list, "Oficina", [laura.clone()]).unwrap();
+    list.push(ContactGroup { id: "no-es-un-id".into(), name: "Roto".into(), members: vec![], archived: false });
+    load().update(|s| s.contact_groups = Some(list)).unwrap();
+    let saved = load().current();
+    assert_eq!(saved.groups().len(), 1);
+    assert_eq!((saved.groups()[0].name.as_str(), &saved.groups()[0].members[..]), ("Oficina", &[laura][..]));
+}
+
+#[test]
+fn lo_recibido_lleva_la_marca_de_internet() {
+    if cfg!(windows) {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("instalador.exe");
+        std::fs::write(&file, "MZ").unwrap();
+        origin::mark(&file, "prueba");
+        let zone = std::fs::read_to_string(dir.path().join("instalador.exe:Zone.Identifier")).unwrap();
+        assert!(zone.contains("ZoneId=3"));
+    }
+}
+
+// ── Descubrimiento ──────────────────────────────────────────────────────────────
+
+struct Radar {
+    port: u16,
+    alias: Option<&'static str>,
+    hints: std::sync::Mutex<Vec<Hint>>,
+    byes: std::sync::Mutex<Vec<String>>,
+}
+
+impl DiscoveryHandler for Radar {
+    fn advert(&self) -> Option<Advert> {
+        Some(Advert { port: self.port, alias: self.alias.map(Into::into), ..Advert::default() })
+    }
+
+    fn exclude_virtual(&self) -> bool {
+        false
+    }
+
+    fn on_hint(&self, hint: Hint) {
+        self.hints.lock().unwrap().push(hint);
+    }
+
+    fn on_bye(&self, device_id: &str) {
+        self.byes.lock().unwrap().push(device_id.into());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dos_equipos_se_encuentran() {
+    network::include_loopback(true);
+    let port = 47_000 + u16::from(random_bytes::<1>()[0]);
+    let (id_a, id_b) = (new_id(), new_id());
+    let radar = |port, alias| Arc::new(Radar { port, alias, hints: Default::default(), byes: Default::default() });
+    let (on_a, on_b) = (radar(1111, Some("Laura")), radar(2222, None));
+    let a = DiscoveryService::start(&id_a, port, on_a.clone()).unwrap();
+    let b = DiscoveryService::start(&id_b, port, on_b.clone()).unwrap();
+    let find = |radar: &Radar, id: &str| radar.hints.lock().unwrap().iter().find(|h| h.device_id == id).cloned();
+    b.query();
+    super::comun::until("Andrés ve a Laura", || find(&on_b, &id_a).is_some()).await;
+    a.query();
+    super::comun::until("Laura ve a Andrés", || find(&on_a, &id_b).is_some()).await;
+    let laura = find(&on_b, &id_a).unwrap();
+    assert_eq!((laura.alias.as_deref(), laura.addr.port()), (Some("Laura"), 1111));
+    let andres = find(&on_a, &id_b).unwrap();
+    assert_eq!((andres.alias, andres.addr.port()), (None, 2222));
+    a.stop();
+    super::comun::until("Laura se despide", || on_b.byes.lock().unwrap().contains(&id_a)).await;
+}

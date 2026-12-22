@@ -1,0 +1,189 @@
+//! Lista de lo que se va a enviar, construida a partir de rutas locales (archivos y carpetas).
+
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, Metadata};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use chrono::{DateTime, Datelike, Utc};
+use tokio_util::sync::CancellationToken;
+
+use super::{MAX_FILES, kinds, names};
+use crate::error::{Error, Result, codes};
+use crate::hub::api::MAX_NAMES;
+use crate::info::PART_EXTENSION;
+use crate::protocol::messages::{Offer, OfferFile};
+use crate::security::base32;
+use crate::text;
+
+#[derive(Debug, Clone)]
+pub struct OutgoingFile {
+    pub id: String,
+    pub local_path: PathBuf,
+    pub relative_path: String,
+    pub size: i64,
+    pub modified: Option<SystemTime>,
+}
+
+impl OutgoingFile {
+    pub fn name(&self) -> &str {
+        self.relative_path.rsplit('/').next().unwrap_or(&self.relative_path)
+    }
+}
+
+#[derive(Debug)]
+pub struct Manifest {
+    pub offer: Offer,
+    pub files: HashMap<String, OutgoingFile>,
+}
+
+#[derive(Default)]
+struct Builder {
+    files: Vec<OutgoingFile>,
+    offered: Vec<OfferFile>,
+    empty_dirs: Vec<String>,
+    top_names: HashSet<String>,
+}
+
+impl Manifest {
+    /// Recorre el disco: hay que llamarlo fuera del hilo de la interfaz.
+    pub fn build(paths: &[PathBuf], message: Option<&str>, cancel: &CancellationToken) -> Result<Self> {
+        let mut builder = Builder::default();
+        let mut seen = HashSet::new();
+        for path in paths {
+            let full = std::path::absolute(path).map_err(Error::disk)?;
+            if !seen.insert(names::fold_case(&full.to_string_lossy(), names::IGNORES_CASE)) {
+                continue;
+            }
+            let missing = || Error::with(codes::IO, format!("No encuentro: {}", full.display()));
+            let metadata = fs::metadata(&full).map_err(|_| missing())?;
+            if metadata.is_dir() {
+                // Un disco entero ("D:\") no tiene nombre propio.
+                let name = full.file_name().map_or_else(
+                    || full.to_string_lossy().chars().filter(|c| c.is_alphanumeric()).collect(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                let name = builder.unique_top_name(if name.is_empty() { "Carpeta" } else { &name }, false);
+                builder.walk(&full, name, cancel)?;
+            } else {
+                let name = full.file_name().ok_or_else(missing)?.to_string_lossy().into_owned();
+                let name = builder.unique_top_name(&name, true);
+                builder.add_file(full, &metadata, name)?;
+            }
+        }
+        if builder.files.is_empty() && builder.empty_dirs.is_empty() {
+            return Err(Error::with(codes::IO, "No hay nada que enviar."));
+        }
+        let offer = Offer {
+            session_id: base32::random_id(),
+            total_size: builder.offered.iter().map(|f| f.size).sum(),
+            files: builder.offered,
+            dirs: (!builder.empty_dirs.is_empty()).then_some(builder.empty_dirs),
+            message: message.and_then(|m| text::clean_short(m, text::MAX_MESSAGE)),
+            resume: None,
+        };
+        Ok(Self { offer, files: builder.files.into_iter().map(|f| (f.id.clone(), f)).collect() })
+    }
+
+    /// Los primeros nombres, para el registro del servidor de la red.
+    pub fn sample_names(&self) -> Vec<String> {
+        self.offer.files.iter().take(MAX_NAMES).map(|f| f.path.clone()).collect()
+    }
+
+    /// Nombre a mostrar: el primer elemento de primer nivel.
+    pub fn first_name(&self) -> String {
+        let first = self.offer.files.first().map(|f| &f.path).or_else(|| self.offer.dirs.as_ref()?.first());
+        first.and_then(|p| p.split('/').next()).unwrap_or_default().to_owned()
+    }
+}
+
+impl Builder {
+    fn unique_top_name(&mut self, name: &str, is_file: bool) -> String {
+        let mut candidate = name.to_owned();
+        let mut n = 2;
+        while !self.top_names.insert(candidate.to_lowercase()) {
+            candidate = names::numbered(name, n, is_file);
+            n += 1;
+        }
+        candidate
+    }
+
+    fn add_file(&mut self, path: PathBuf, metadata: &Metadata, relative: String) -> Result<()> {
+        if self.files.len() >= MAX_FILES {
+            return Err(Error::with(
+                codes::TOO_LARGE,
+                format!("Son más de {MAX_FILES} archivos. Comprime la carpeta y envía el .zip."),
+            ));
+        }
+        if relative.to_lowercase().ends_with(PART_EXTENSION) {
+            return Ok(());
+        }
+        let id = (self.files.len() + 1).to_string();
+        let size = i64::try_from(metadata.len()).map_err(|_| Error::code(codes::TOO_LARGE))?;
+        self.offered.push(OfferFile {
+            file_id: id.clone(),
+            size,
+            modified: metadata.modified().ok().and_then(to_time),
+            created: metadata.created().ok().and_then(to_time),
+            mime: kinds::guess_mime(&relative).map(Into::into),
+            executable: kinds::is_dangerous(&relative),
+            path: relative.clone(),
+        });
+        self.files.push(OutgoingFile { id, local_path: path, relative_path: relative, size, modified: metadata.modified().ok() });
+        Ok(())
+    }
+
+    fn walk(&mut self, root: &Path, root_name: String, cancel: &CancellationToken) -> Result<()> {
+        let mut pending = vec![(root.to_owned(), root_name, 1)];
+        while let Some((dir, relative, depth)) = pending.pop() {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            if depth > names::MAX_DEPTH - 1 {
+                return Err(Error::with(codes::TOO_LARGE, "La carpeta tiene demasiados niveles."));
+            }
+            // Lo que no se puede leer se omite, igual que los enlaces: evita bucles y salir de la carpeta.
+            let Ok(entries) = fs::read_dir(&dir) else { continue };
+            let mut is_empty = true;
+            for entry in entries.flatten() {
+                is_empty = false;
+                let Ok(metadata) = entry.metadata() else { continue };
+                if metadata.is_symlink() || is_reparse_link(&metadata) {
+                    continue;
+                }
+                let child = format!("{relative}/{}", entry.file_name().to_string_lossy());
+                if metadata.is_dir() {
+                    pending.push((entry.path(), child, depth + 1));
+                } else {
+                    self.add_file(entry.path(), &metadata, child)?;
+                }
+            }
+            if is_empty {
+                self.empty_dirs.push(relative);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Las uniones de Windows ("junctions") no son enlaces simbólicos, pero también salen de la carpeta. Los archivos de
+/// OneDrive son puntos de análisis y sí se envían.
+fn is_reparse_link(metadata: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const DIRECTORY_REPARSE_POINT: u32 = 0x410;
+        const RECALL: u32 = 0x0040_0000 | 0x0004_0000;
+        let attributes = metadata.file_attributes();
+        attributes & DIRECTORY_REPARSE_POINT == DIRECTORY_REPARSE_POINT && attributes & RECALL == 0 && !metadata.is_dir()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
+fn to_time(time: SystemTime) -> Option<DateTime<Utc>> {
+    Some(DateTime::<Utc>::from(time)).filter(|t| (1980..=2200).contains(&t.year()))
+}

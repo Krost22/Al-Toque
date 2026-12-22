@@ -1,0 +1,110 @@
+//! Un envío entre compañeros sobrevive a un corte de red: sigue desde donde quedó, sin empezar de cero.
+
+use std::time::Duration;
+
+use altoque_core::transfer::TransferState;
+
+use crate::comun::*;
+
+const MIB: i64 = 1 << 20;
+
+/// Una pausa por escritura: el envío dura lo suficiente como para cortarlo a mitad.
+fn make_quick(sender: &TestAgent) {
+    *sender.agent.client.chunk_delay.lock() = Duration::from_millis(15);
+    *sender.agent.client.reconnect_delays.lock() = vec![Duration::from_millis(150); 12];
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sigue_desde_donde_quedo_tras_un_corte() {
+    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&laura, &andres).await;
+    make_quick(&laura);
+    let (big, small) = (laura.write("video.mp4", 40 << 20), laura.write("notas.txt", 3000));
+    let info = laura.agent.begin_send(trusted(&andres), vec![big.clone(), small.clone()], None);
+    until("va por la mitad", || info.transferred() > 12 * MIB).await;
+    andres.agent.server.drop_connections();
+    finished(&info).await;
+    assert_eq!(info.state(), TransferState::Completed, "{:?}", info.details());
+    assert!(laura.seen().states.contains(&TransferState::Reconnecting));
+    until("Andrés termina", || andres.seen().finished.len() == 1).await;
+    assert_eq!(andres.seen().finished[0].state(), TransferState::Completed);
+    assert!(andres.seen().states.contains(&TransferState::Reconnecting));
+    // Llegó entero, una sola vez y sin temporales.
+    assert_eq!(andres.inbox_names(), ["notas.txt", "video.mp4"]);
+    assert_same(&big, &andres.inbox().join("video.mp4"));
+    assert_same(&small, &andres.inbox().join("notas.txt"));
+    assert_eq!((info.files_done(), info.transferred()), (2, info.details().total_bytes));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn aguanta_varios_cortes_seguidos() {
+    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&laura, &andres).await;
+    make_quick(&laura);
+    let big = laura.write("respaldo.zip", 48 << 20);
+    let info = laura.agent.begin_send(trusted(&andres), vec![big.clone()], None);
+    for mib in [8, 20, 34] {
+        until("avanza", || info.transferred() > mib * MIB && info.state() == TransferState::Transferring).await;
+        andres.agent.server.drop_connections();
+    }
+    finished(&info).await;
+    assert_eq!(info.state(), TransferState::Completed, "{:?}", info.details());
+    assert_same(&big, &andres.inbox().join("respaldo.zip"));
+    assert_eq!(andres.inbox_names().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn si_el_emisor_no_vuelve_se_descarta_lo_recibido() {
+    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&laura, &andres).await;
+    make_quick(&laura);
+    *laura.agent.client.reconnect_delays.lock() = vec![];
+    andres.agent.server.set_park_timeout(Duration::from_secs(1));
+    let info = laura.agent.begin_send(trusted(&andres), vec![laura.write("pesado.bin", 40 << 20)], None);
+    until("va por la mitad", || info.transferred() > 8 * MIB).await;
+    // Se corta la red y Laura no reintenta.
+    andres.agent.server.drop_connections();
+    until("queda en pausa", || andres.seen().started[0].state() == TransferState::Reconnecting).await;
+    until("se da por perdido", || andres.seen().finished.len() == 1).await;
+    assert_eq!(andres.seen().finished[0].state(), TransferState::Failed);
+    until("se descarta lo recibido", || andres.inbox_names().is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelar_en_pausa_descarta_enseguida() {
+    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&laura, &andres).await;
+    make_quick(&laura);
+    *laura.agent.client.reconnect_delays.lock() = vec![Duration::from_secs(30)];
+    let info = laura.agent.begin_send(trusted(&andres), vec![laura.write("pesado.bin", 40 << 20)], None);
+    until("va por la mitad", || info.transferred() > 8 * MIB).await;
+    andres.agent.server.drop_connections();
+    until("queda en pausa", || andres.seen().started[0].state() == TransferState::Reconnecting).await;
+    andres.seen().started[0].cancel.cancel();
+    until("termina", || andres.seen().finished.len() == 1).await;
+    assert_eq!(andres.seen().finished[0].state(), TransferState::Cancelled);
+    until("se descarta lo recibido", || andres.inbox_names().is_empty()).await;
+    info.cancel.cancel();
+    finished(&info).await;
+    assert_eq!(info.state(), TransferState::Cancelled);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mandar_lo_mismo_otra_vez_no_hace_copias() {
+    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&laura, &andres).await;
+    let report = laura.write("informe.pdf", 200_000);
+    laura.write("fotos/a.jpg", 50_000);
+    laura.write("fotos/b.jpg", 60_000);
+    let both = [report.clone(), laura.source().join("fotos")];
+    for _ in 0..2 {
+        assert_eq!(laura.send(trusted(&andres), &both).await.state(), TransferState::Completed);
+        until("Andrés termina", || andres.agent.activity.active().is_empty()).await;
+    }
+    assert_eq!(andres.inbox_names(), ["fotos", "informe.pdf"]);
+    assert_eq!(names_in(&andres.inbox().join("fotos")), ["a.jpg", "b.jpg"]);
+    // Con el mismo nombre pero otro contenido, sí se guarda aparte.
+    std::fs::write(&report, [7; 1234]).unwrap();
+    assert_eq!(laura.send(trusted(&andres), &[report]).await.state(), TransferState::Completed);
+    assert_eq!(andres.inbox_names(), ["fotos", "informe (1).pdf", "informe.pdf"]);
+}

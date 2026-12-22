@@ -8,7 +8,7 @@ use altoque_core::discovery::code::{self, ConnectionCode};
 use altoque_core::discovery::{Advert, DiscoveryHandler, DiscoveryService, Hint, Packet, network};
 use altoque_core::pairing::compute_code;
 use altoque_core::paths::AppPaths;
-use altoque_core::protocol::messages::{ErrorMessage, FileResult, Offer, OfferFile, caps};
+use altoque_core::protocol::messages::{ErrorMessage, FileResult, Hello, Offer, OfferFile, caps, purposes};
 use altoque_core::protocol::{FrameReader, FrameType, FrameWriter};
 use altoque_core::security::{
     DeviceIdentity, FilePermissions, Sealer, SecretProtector, base32, default_protector, keys, random_bytes, visuals,
@@ -16,6 +16,7 @@ use altoque_core::security::{
 use altoque_core::storage::{ConflictPolicy, ContactGroup, SettingsStore, TrustStore, TrustedPeer, groups};
 use altoque_core::transfer::{ReceivePlan, kinds, names, origin};
 use altoque_core::{Agent, AgentOptions, Error, codes, info, text};
+use chrono::{DateTime, TimeDelta};
 use tempfile::tempdir;
 
 fn new_id() -> String {
@@ -354,16 +355,34 @@ fn los_anuncios_se_leen_con_rigor() {
 }
 
 #[test]
-fn el_avatar_y_el_puerto_viajan_en_las_capacidades() {
-    let with = caps::for_hello(Some("gato"), Some(45832));
+fn el_avatar_el_puerto_y_la_hora_viajan_en_las_capacidades() {
+    let now = DateTime::from_timestamp_millis(1_790_000_000_123).unwrap();
+    let with = caps::for_hello(Some("gato"), Some(45832), now);
     assert!(with.iter().any(|c| c == "burst"));
     assert_eq!(caps::avatar_of(&with).as_deref(), Some("gato"));
     assert_eq!(caps::port_of(&with), Some(45832));
     for nothing in ["port:0", "port:", "port:70000", "port:-1", "puerto:45831"] {
         assert_eq!(caps::port_of(&[nothing.into()]), None);
     }
-    assert_eq!(caps::for_hello(None, None), caps::LOCAL);
-    assert_eq!(caps::for_hello(Some("../../x"), None), caps::LOCAL);
+    assert_eq!(caps::clock_of(&with), Some(now));
+    for nothing in ["now:", "now:ayer", "now:9223372036854775807", "now"] {
+        assert_eq!(caps::clock_of(&[nothing.into()]), None);
+    }
+    for avatar in [None, Some("../../x")] {
+        let plain = caps::for_hello(avatar, None, now);
+        assert_eq!(plain[..plain.len() - 1], caps::LOCAL);
+        assert_eq!(plain.last().unwrap(), "now:1790000000123");
+    }
+    let hello = |caps| Hello {
+        v: info::PROTOCOL_VERSION,
+        purpose: purposes::LINK.into(),
+        alias: "Ana".into(),
+        os: "android".into(),
+        app_version: "0.3.0".into(),
+        caps,
+    };
+    assert_eq!(hello(with).clock_gap(now + TimeDelta::seconds(90)), TimeDelta::seconds(90));
+    assert_eq!(hello(Vec::new()).clock_gap(now), TimeDelta::zero(), "la 0.2.2 no dice qué hora tiene");
     assert!(caps::avatar_of(&["av:GATO".into()]).is_none());
     assert!(caps::avatar_of(&[format!("av:{}", "a".repeat(40))]).is_none());
     assert!(text::clean_avatar("a").is_none());

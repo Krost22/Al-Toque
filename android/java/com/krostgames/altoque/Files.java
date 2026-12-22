@@ -34,12 +34,18 @@ import java.util.Locale;
 
 /** Los archivos de las demás apps, y mostrarles los que llegan. */
 final class Files {
+    /** Un video que la otra app todavía tiene que bajar de internet se demora: pasado esto, se dice. */
+    private static final long SLOW = 1200;
+
     private Files() {}
 
     /** Abre lo que presta otra app: el nombre de cada archivo y su descriptor, que desde aquí es del programa. */
     static JSONArray take(Context context, List<Uri> uris) {
         ContentResolver from = context.getContentResolver();
         JSONArray items = new JSONArray();
+        boolean missed = false;
+        Runnable slow = () -> say(context, R.string.getting_ready);
+        Core.MAIN.postDelayed(slow, SLOW);
         for (Uri uri : uris) {
             // Con «file://», otra app podría señalar los archivos privados de esta y hacer que se envíen.
             if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
@@ -49,9 +55,18 @@ final class Files {
                 items.put(Core.json("name", name(from, uri), "fd", descriptor(from, uri, context.getCacheDir())));
             } catch (IOException | RuntimeException problem) {
                 Log.w(Core.TAG, "No se pudo abrir lo elegido", problem);
+                missed = true;
             }
         }
+        Core.MAIN.removeCallbacks(slow);
+        if (missed) {
+            Core.MAIN.post(() -> say(context, R.string.not_read));
+        }
         return items;
+    }
+
+    private static void say(Context context, int text) {
+        Toast.makeText(context, text, Toast.LENGTH_LONG).show();
     }
 
     private static int descriptor(ContentResolver from, Uri uri, File cache) throws IOException {
@@ -118,7 +133,7 @@ final class Files {
             if (uri == null) {
                 reveal(context, new File(path).getParent());
             } else if (!start(context, new Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))) {
-                Toast.makeText(context, R.string.nothing_opens, Toast.LENGTH_LONG).show();
+                say(context, R.string.nothing_opens);
             }
         }));
     }

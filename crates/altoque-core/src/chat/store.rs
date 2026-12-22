@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use aes_gcm::aead::{Aead, Payload};
 use aes_gcm::{Aes256Gcm, KeyInit};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
@@ -28,7 +28,6 @@ const MAX_SEQ: i64 = 1_000_000_000_000;
 const MAX_FILES_LISTED: usize = 20;
 const NONCE: usize = 12;
 const TAG: usize = 16;
-const MAX_CLOCK_SKEW: TimeDelta = TimeDelta::minutes(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -386,8 +385,8 @@ impl ChatStore {
             id: wire.id,
             author: peer.to_owned(),
             seq: wire.seq,
-            // Un reloj adelantado no puede dejar el mensaje "en el futuro", debajo de todo.
-            time: if wire.time > now + MAX_CLOCK_SKEW { now } else { wire.time },
+            // Un reloj adelantado no puede dejar el mensaje "en el futuro", debajo de los que vengan después.
+            time: wire.time.min(now),
             received_at: now,
             kind: ChatKind::Text,
             text: Some(text),

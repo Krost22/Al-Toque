@@ -191,7 +191,7 @@ impl TransferServer {
                     log::write(format!("Oferta descartada: {error}"));
                 }
             }
-            purposes::LINK if trusted => return self.links.accept(conn).await,
+            purposes::LINK if trusted => return self.links.accept(conn, &hello).await,
             _ => {}
         }
         conn.close().await;

@@ -233,8 +233,10 @@ button {
   text-decoration: none;
   transition: background 0.12s, transform 0.12s;
 }
-.btn:hover {
-  background: var(--sunken-hover);
+@media (hover: hover) {
+  .btn:hover {
+    background: var(--sunken-hover);
+  }
 }
 .btn:active {
   transform: scale(0.97);
@@ -243,8 +245,10 @@ button {
   background: var(--accent);
   color: #fff;
 }
-.btn.primary:hover {
-  background: var(--accent-hover);
+@media (hover: hover) {
+  .btn.primary:hover {
+    background: var(--accent-hover);
+  }
 }
 .btn.danger {
   background: var(--red-wash);
@@ -254,9 +258,11 @@ button {
   background: none;
   color: var(--soft);
 }
-.btn.quiet:hover {
-  background: var(--sunken);
-  color: var(--text);
+@media (hover: hover) {
+  .btn.quiet:hover {
+    background: var(--sunken);
+    color: var(--text);
+  }
 }
 .btn.small {
   min-height: 32px;
@@ -289,8 +295,10 @@ button {
   text-align: left;
   overflow-wrap: anywhere;
 }
-.copyable:hover {
-  background: var(--sunken-hover);
+@media (hover: hover) {
+  .copyable:hover {
+    background: var(--sunken-hover);
+  }
 }
 .spinner {
   width: 16px;
@@ -443,8 +451,10 @@ textarea {
 .choice button:has(> .icon) {
   padding: 0;
 }
-.choice button:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .choice button:hover {
+    color: var(--text);
+  }
 }
 .choice button[aria-checked='true'] {
   background: var(--surface);
@@ -570,14 +580,23 @@ textarea {
 .menu button .icon {
   color: var(--soft);
 }
-.menu button:hover,
 .menu button:focus-visible {
   background: var(--sunken);
   outline: 0;
 }
-[data-theme='dark'] .menu button:hover,
+@media (hover: hover) {
+  .menu button:hover {
+    background: var(--sunken);
+    outline: 0;
+  }
+}
 [data-theme='dark'] .menu button:focus-visible {
   background: var(--sunken-hover);
+}
+@media (hover: hover) {
+  [data-theme='dark'] .menu button:hover {
+    background: var(--sunken-hover);
+  }
 }
 .menu button.danger,
 .menu button.danger .icon {

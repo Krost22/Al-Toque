@@ -9,7 +9,7 @@ use std::net::SocketAddrV4;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -39,6 +39,8 @@ struct Link {
     peer: String,
     outgoing: bool,
     created: Instant,
+    /// Cuánto va atrasado su reloj respecto al de aquí.
+    clock_gap: TimeDelta,
     /// Si no da señales antes de este momento, se da por muerto.
     deadline: Mutex<Instant>,
     /// Hasta qué número de mis mensajes ya mandé por este enlace; `None` hasta que llegue su primer CHAT_SYNC.
@@ -47,13 +49,14 @@ struct Link {
 }
 
 impl Link {
-    fn new(conn: Arc<PeerConnection>, outgoing: bool) -> Arc<Self> {
+    fn new(conn: Arc<PeerConnection>, outgoing: bool, hello: &Hello) -> Arc<Self> {
         let now = Instant::now();
         Arc::new(Self {
             peer: conn.remote_id.clone(),
             conn,
             outgoing,
             created: now,
+            clock_gap: hello.clock_gap(Utc::now()),
             deadline: Mutex::new(now + DEAD_AFTER),
             sent_up_to: tokio::sync::Mutex::new(None),
             cancel: CancellationToken::new(),
@@ -227,7 +230,7 @@ impl LinkService {
         match greeting.await {
             Ok(hello) if hello.purpose == purposes::LINK => {
                 self.shared.peer_verified(&conn.remote_id, Some(addr), &hello);
-                let link = Link::new(Arc::new(conn), true);
+                let link = Link::new(Arc::new(conn), true, &hello);
                 Ok(self.register(&link).then_some(link))
             }
             Ok(_) | Err(Error::Closed) => Err(DialError::Incompatible),
@@ -238,11 +241,12 @@ impl LinkService {
     // ── Aceptar ─────────────────────────────────────────────────────────────────
 
     /// Un compañero de confianza abrió el enlace. Vuelve cuando el enlace termina.
-    pub async fn accept(&self, conn: Arc<PeerConnection>) {
+    pub async fn accept(&self, conn: Arc<PeerConnection>, hello: &Hello) {
+        // Antes que nada: su hora vale para cuando llegó.
+        let link = Link::new(conn.clone(), false, hello);
         if self.stop.is_cancelled() || conn.send(FrameType::Hello, &self.shared.hello(purposes::LINK)).await.is_err() {
             return;
         }
-        let link = Link::new(conn.clone(), false);
         if self.register(&link) {
             self.run(link).await;
         } else {
@@ -334,7 +338,9 @@ impl LinkService {
                     self.push_through(link).await?;
                 }
                 FrameType::ChatMessage => {
-                    self.chats.add_remote(peer, frame.parse::<ChatWire>()?)?;
+                    let wire = frame.parse::<ChatWire>()?;
+                    let time = wire.time.checked_add_signed(link.clock_gap).unwrap_or(wire.time);
+                    self.chats.add_remote(peer, ChatWire { time, ..wire })?;
                     conn.send(FrameType::ChatAck, &ChatAck { received: self.chats.their_up_to(peer) }).await?;
                 }
                 FrameType::ChatAck => self.chats.mark_delivered(peer, frame.parse::<ChatAck>()?.received),

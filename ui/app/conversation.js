@@ -173,6 +173,16 @@ export function Conversation({ peer, onBack, pinned, collapsed, onCollapse }) {
     element.scrollTop = bottom.current ? element.scrollHeight : element.scrollTop + element.scrollHeight - height.current;
     height.current = element.scrollHeight;
   }, [page]);
+  // También al girar el teléfono, cuando sale el teclado o si se estira la ventana.
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const sizes = new ResizeObserver(() => {
+      if (bottom.current) element.scrollTop = element.scrollHeight;
+    });
+    sizes.observe(element);
+    return () => sizes.disconnect();
+  }, [collapsed, !person?.trusted]);
   const scroll = event => {
     const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
     bottom.current = scrollHeight - scrollTop - clientHeight < 40;

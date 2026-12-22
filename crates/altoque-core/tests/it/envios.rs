@@ -236,6 +236,8 @@ async fn a_un_companero_se_le_manda_por_su_identidad() {
     until("llega", || info.is_finished()).await;
     assert_eq!(info.state(), TransferState::Completed);
 
+    // Se apaga de verdad: si aquí solo se olvidara dónde está, él mismo volvería a aparecer.
+    b.agent.shutdown().await;
     a.agent.shared.peers.on_bye(b.id());
     a.agent.shared.peer_cache.forget(b.id());
     let info = send("otro.pdf");

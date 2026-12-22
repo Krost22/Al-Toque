@@ -92,7 +92,11 @@ impl Shared {
             alias: s.alias.clone(),
             os: info::os_name().into(),
             app_version: info::VERSION.into(),
-            caps: caps::for_hello(s.avatar.as_deref(), Some(self.listening.load(Ordering::Relaxed)).filter(|p| *p > 0)),
+            caps: caps::for_hello(
+                s.avatar.as_deref(),
+                Some(self.listening.load(Ordering::Relaxed)).filter(|p| *p > 0),
+                Utc::now(),
+            ),
         })
     }
 

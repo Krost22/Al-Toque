@@ -356,7 +356,7 @@ Formato de trama: `[u32 longitud][u8 tipo][contenido]`. Los mensajes de control 
 
 | Mensaje | Dirección | Contenido |
 |---|---|---|
-| `HELLO` | ↔ | Versión, capacidades (reanudación, metadatos, compresión), alias, hash del avatar |
+| `HELLO` | ↔ | Versión, alias y capacidades: reanudación, metadatos, chats y reglas del servidor. Entre ellas viajan también el avatar (`av:`), el puerto en que escucha (`port:`) y qué hora tiene (`now:`), porque las versiones hasta la 0.2.2 rechazan los campos que no conocen pero ignoran las capacidades |
 | `OFFER` | emisor → receptor | `sessionId` aleatorio de 128 bits; lista de archivos (`fileId`, ruta relativa, tamaño, fechas, tipo MIME, indicador de ejecutable); tamaño total; mensaje opcional; miniaturas pequeñas opcionales |
 | `DECISION` | receptor → emisor | Aceptado, parcial o rechazado; un **token aleatorio de un solo uso por archivo aceptado**; offsets de reanudación si existen |
 | `STREAM_OPEN` | emisor → receptor | En una conexión de datos: `sessionId`, `fileId`, token y offset |

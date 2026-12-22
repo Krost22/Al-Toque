@@ -98,8 +98,10 @@
   color: var(--soft);
   font-weight: 400;
 }
-.chip:hover {
-  background: var(--sunken);
+@media (hover: hover) {
+  .chip:hover {
+    background: var(--sunken);
+  }
 }
 .chip[aria-pressed='true'] {
   border-color: var(--text);
@@ -131,9 +133,11 @@
   color: var(--text);
   font-weight: 600;
 }
-.crumbs button:hover {
-  background: var(--sunken);
-  color: var(--text);
+@media (hover: hover) {
+  .crumbs button:hover {
+    background: var(--sunken);
+    color: var(--text);
+  }
 }
 .crumbs button.over {
   background: var(--accent);
@@ -168,8 +172,10 @@
   position: absolute;
   inset: -12px;
 }
-.item:hover {
-  background: var(--sunken);
+@media (hover: hover) {
+  .item:hover {
+    background: var(--sunken);
+  }
 }
 .item.chosen {
   background: var(--accent-wash);
@@ -362,8 +368,10 @@ body:has(.chosen-bar) .toasts {
   background: var(--surface);
   transition: background 0.12s;
 }
-.store:hover {
-  background: var(--sunken);
+@media (hover: hover) {
+  .store:hover {
+    background: var(--sunken);
+  }
 }
 .store.over {
   box-shadow: inset 0 0 0 2px var(--accent);
@@ -447,8 +455,10 @@ body:has(.chosen-bar) .toasts {
   background: rgb(255 255 255 / 0.1);
   color: inherit;
 }
-.viewer .btn:not(.primary):hover {
-  background: rgb(255 255 255 / 0.2);
+@media (hover: hover) {
+  .viewer .btn:not(.primary):hover {
+    background: rgb(255 255 255 / 0.2);
+  }
 }
 .viewer-stage {
   display: grid;
@@ -520,8 +530,10 @@ body:has(.chosen-bar) .toasts {
   background: rgb(16 14 34 / 0.6);
   color: #fff;
 }
-.viewer-step:hover {
-  background: rgb(80 76 130 / 0.8);
+@media (hover: hover) {
+  .viewer-step:hover {
+    background: rgb(80 76 130 / 0.8);
+  }
 }
 .viewer-step.back {
   left: 12px;

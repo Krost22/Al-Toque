@@ -5,6 +5,8 @@
   <string name="messages">Messages</string>
   <string name="requests">Requests</string>
   <string name="you">You</string>
+  <string name="getting_ready">Waiting for the files from the other app…</string>
+  <string name="not_read">Some files couldn\'t be opened.</string>
   <string name="nothing_opens">No app on this phone can open it.</string>
   <string name="not_installed">Android couldn\'t install the new version.</string>
 </resources>

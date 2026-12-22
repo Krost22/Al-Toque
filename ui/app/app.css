@@ -61,9 +61,13 @@ blockquote {
   background: none;
   text-align: left;
 }
-.me:hover,
 .me[aria-expanded='true'] {
   background: var(--sunken);
+}
+@media (hover: hover) {
+  .me:hover {
+    background: var(--sunken);
+  }
 }
 .me-text {
   display: grid;
@@ -166,8 +170,10 @@ blockquote {
   color: var(--soft);
   font-weight: 600;
 }
-.tabs button:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .tabs button:hover {
+    color: var(--text);
+  }
 }
 .tabs button[aria-current] {
   background: var(--surface);
@@ -204,8 +210,10 @@ blockquote {
   border-radius: 18px;
   background: none;
 }
-.person-main:hover {
-  background: var(--sunken);
+@media (hover: hover) {
+  .person-main:hover {
+    background: var(--sunken);
+  }
 }
 .person-main:focus-visible {
   outline-offset: -2px;
@@ -271,8 +279,10 @@ blockquote {
   position: absolute;
   inset: -9px;
 }
-.pick:hover {
-  color: var(--soft);
+@media (hover: hover) {
+  .pick:hover {
+    color: var(--soft);
+  }
 }
 .pick[aria-checked='true'] {
   background: var(--accent);
@@ -296,8 +306,10 @@ blockquote {
   background: var(--sunken);
   color: var(--soft);
 }
-.person-main:hover .cluster {
-  background: var(--sunken-hover);
+@media (hover: hover) {
+  .person-main:hover .cluster {
+    background: var(--sunken-hover);
+  }
 }
 .target .cluster {
   background: var(--accent-wash);
@@ -307,9 +319,11 @@ blockquote {
   border: 2px dashed var(--line);
   background: none;
 }
-.person-main:hover .add-tile {
-  border-color: var(--accent);
-  color: var(--accent-text);
+@media (hover: hover) {
+  .person-main:hover .add-tile {
+    border-color: var(--accent);
+    color: var(--accent-text);
+  }
 }
 
 .nobody {
@@ -529,8 +543,10 @@ blockquote {
   padding: 0 10px;
   border-radius: 12px;
 }
-.members label:hover {
-  background: var(--sunken);
+@media (hover: hover) {
+  .members label:hover {
+    background: var(--sunken);
+  }
 }
 
 .pairing {
@@ -848,11 +864,15 @@ blockquote {
   font-weight: 560;
   text-align: left;
 }
-.attachment:hover:enabled {
-  background: var(--sunken);
+@media (hover: hover) {
+  .attachment:hover:enabled {
+    background: var(--sunken);
+  }
 }
-.mine .attachment:hover:enabled {
-  background: var(--surface);
+@media (hover: hover) {
+  .mine .attachment:hover:enabled {
+    background: var(--surface);
+  }
 }
 .attachment:disabled {
   color: var(--soft);
@@ -942,9 +962,11 @@ blockquote {
   background: var(--sunken-hover);
   color: var(--text);
 }
-.avatar-button:hover i {
-  background: var(--accent);
-  color: #fff;
+@media (hover: hover) {
+  .avatar-button:hover i {
+    background: var(--accent);
+    color: #fff;
+  }
 }
 /* Son veinticinco: cinco por cinco. */
 .avatars {
@@ -960,8 +982,10 @@ blockquote {
   border-radius: 20px;
   background: none;
 }
-.avatars button:hover {
-  background: var(--sunken);
+@media (hover: hover) {
+  .avatars button:hover {
+    background: var(--sunken);
+  }
 }
 .avatars button[aria-pressed='true'] {
   background: var(--accent-wash);
@@ -1192,8 +1216,10 @@ blockquote {
   padding: 5px 8px;
   border-radius: 11px;
 }
-.offer-file label:hover {
-  background: var(--sunken);
+@media (hover: hover) {
+  .offer-file label:hover {
+    background: var(--sunken);
+  }
 }
 .offer-file .kind-tile {
   width: 32px;
@@ -1237,9 +1263,11 @@ blockquote {
   color: var(--accent-text);
   font-weight: 600;
 }
-.link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+@media (hover: hover) {
+  .link:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 .said {
   display: grid;

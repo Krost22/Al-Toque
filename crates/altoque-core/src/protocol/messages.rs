@@ -1,6 +1,6 @@
 //! Mensajes del protocolo. Los campos desconocidos se rechazan: lo nuevo se anuncia antes como capacidad.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::text;
@@ -14,7 +14,7 @@ pub mod purposes {
 }
 
 pub mod caps {
-    use super::text;
+    use super::{DateTime, Utc, text};
 
     /// Habla el enlace permanente y sincroniza chats.
     pub const CHAT: &str = "chat";
@@ -33,11 +33,18 @@ pub mod caps {
     const AVATAR_PREFIX: &str = "av:";
     /// Y el puerto en el que escucha quien lo manda. (Las versiones en C# rechazan un HELLO con campos que no conocen).
     const PORT_PREFIX: &str = "port:";
+    /// Y qué hora tiene, en milisegundos. Los relojes no van iguales, y sin corregirlos los chats saldrían desordenados.
+    const CLOCK_PREFIX: &str = "now:";
 
-    pub fn for_hello(avatar: Option<&str>, port: Option<u16>) -> Vec<String> {
+    pub fn for_hello(avatar: Option<&str>, port: Option<u16>, now: DateTime<Utc>) -> Vec<String> {
         let avatar = avatar.and_then(text::clean_avatar).map(|a| format!("{AVATAR_PREFIX}{a}"));
         let port = port.map(|p| format!("{PORT_PREFIX}{p}"));
-        LOCAL.iter().map(ToString::to_string).chain(avatar).chain(port).collect()
+        let clock = format!("{CLOCK_PREFIX}{}", now.timestamp_millis());
+        LOCAL.iter().map(ToString::to_string).chain(avatar).chain(port).chain([clock]).collect()
+    }
+
+    pub fn clock_of(caps: &[String]) -> Option<DateTime<Utc>> {
+        caps.iter().find_map(|c| c.strip_prefix(CLOCK_PREFIX)?.parse().ok()).and_then(DateTime::from_timestamp_millis)
     }
 
     pub fn port_of(caps: &[String]) -> Option<u16> {
@@ -67,6 +74,11 @@ impl Hello {
 
     pub fn avatar(&self) -> Option<String> {
         caps::avatar_of(&self.caps)
+    }
+
+    /// Cuánto hay que sumarle a sus horas para tener las de aquí. `now`: cuándo llegó este saludo.
+    pub fn clock_gap(&self, now: DateTime<Utc>) -> TimeDelta {
+        caps::clock_of(&self.caps).map_or(TimeDelta::zero(), |theirs| now - theirs)
     }
 
     pub fn clean_alias(&self) -> Option<String> {

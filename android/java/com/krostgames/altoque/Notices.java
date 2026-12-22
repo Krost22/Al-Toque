@@ -11,13 +11,16 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Icon;
 import android.os.Bundle;
+import android.service.notification.StatusBarNotification;
 import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Los avisos. Qué dicen y qué hacen sus botones lo decide el programa (crates/altoque-android/src/notices.rs). */
 final class Notices {
@@ -30,6 +33,11 @@ final class Notices {
     private static final String NAME = "altoque_name";
     private static final String ARGS = "altoque_args";
     private static final String TEXT = "text";
+
+    /** Cuánto se ve lo respondido antes de que el aviso se vaya. */
+    private static final long ANSWER_SEEN = 1500;
+    /** Los que se están yendo porque se respondieron. */
+    private static final Set<String> answered = new HashSet<>();
 
     private Notices() {}
 
@@ -56,6 +64,7 @@ final class Notices {
 
     static void put(Context context, JSONObject notice) throws JSONException {
         String key = notice.getString("key");
+        answered.remove(key);
         String who = notice.getString("who");
         String title = notice.getString("title");
         String text = notice.getString("text");
@@ -112,7 +121,26 @@ final class Notices {
     }
 
     static void remove(Context context, String key) {
-        manager(context).cancel(key, ID);
+        if (!answered.remove(key)) {
+            manager(context).cancel(key, ID);
+        }
+    }
+
+    /**
+     * Al responder, Android espera que el aviso cambie. Si en vez de eso se quita, lo vuelve a poner y ahí se queda. Por eso se
+     * le añade la respuesta y se le pide que lo quite él.
+     */
+    private static void answer(Context context, String key, String text) {
+        for (StatusBarNotification put : manager(context).getActiveNotifications()) {
+            if (key.equals(put.getTag())) {
+                Notification.Builder again = Notification.Builder.recoverBuilder(context, put.getNotification());
+                if (again.getStyle() instanceof Notification.MessagingStyle talk) {
+                    talk.addMessage(text, System.currentTimeMillis(), (Person) null);
+                }
+                answered.add(key);
+                manager(context).notify(key, ID, again.setOnlyAlertOnce(true).setTimeoutAfter(ANSWER_SEEN).build());
+            }
+        }
     }
 
     /** Con la app a la vista, lo mismo se ve en ella. */
@@ -129,7 +157,9 @@ final class Notices {
                 JSONObject args = new JSONObject(intent.getStringExtra(ARGS));
                 Bundle written = RemoteInput.getResultsFromIntent(intent);
                 if (written != null) {
-                    args.put("text", String.valueOf(written.getCharSequence(TEXT)));
+                    String text = String.valueOf(written.getCharSequence(TEXT));
+                    args.put("text", text);
+                    answer(context, key, text);
                 }
                 Core.invoke(0, name, args.toString());
             }
@@ -137,8 +167,10 @@ final class Notices {
             Log.w(Core.TAG, "Un aviso trae datos que no se entienden", impossible);
         }
         if (key != null) {
+            if (!answered.contains(key)) {
+                remove(context, key);
+            }
             Core.invoke(0, "dismiss", Core.json("key", key).toString());
-            remove(context, key);
         }
     }
 }

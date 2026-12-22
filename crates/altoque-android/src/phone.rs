@@ -210,6 +210,8 @@ impl Phone {
         let peer = peer.filter(|id| on.agent.shared.trust.contains(id));
         let route = peer.as_ref().map_or_else(|| "/".to_owned(), |peer| format!("/chat/{peer}"));
         match (peer, text) {
+            // No se pudo leer nada de lo que compartió: la app ya lo dijo.
+            (_, None) if paths.is_empty() => {}
             (Some(peer), Some(text)) => drop(on.agent.send_chat(&peer, &text)),
             (Some(peer), None) => on.send_to(vec![Destination::Peer(peer)], paths, None),
             (None, Some(text)) => on.set_pending_text(text),
@@ -279,7 +281,7 @@ impl Phone {
             Ok(value) => (true, value),
             Err(problem) => (false, json!(problem)),
         };
-        self.run(&format!("altoqueAnswer({id},{ok},{value})"));
+        self.run(&format!("window.altoqueAnswer?.({id},{ok},{value})"));
     }
 }
 
@@ -296,7 +298,7 @@ impl Deref for Handle {
 impl Host for Handle {
     fn emit(&self, event: &str, value: Value) {
         if self.has_pages() {
-            self.run(&format!("altoqueEvent({},{value})", json!(event)));
+            self.run(&format!("window.altoqueEvent?.({},{value})", json!(event)));
         }
     }
     fn has_pages(&self) -> bool {

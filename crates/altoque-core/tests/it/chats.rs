@@ -72,6 +72,17 @@ fn los_mensajes_no_se_duplican() {
 }
 
 #[test]
+fn un_reloj_adelantado_no_desordena_la_conversacion() {
+    let (dir, peer) = (tempdir().unwrap(), new_id());
+    let store = open(dir.path(), &new_id());
+    store.add_own(&peer, "¿vienes?").unwrap();
+    let ahead = ChatWire { time: chrono::Utc::now() + chrono::TimeDelta::minutes(3), ..wire(1, "voy") };
+    assert!(store.add_remote(&peer, ahead).unwrap());
+    store.add_own(&peer, "dale").unwrap();
+    assert_eq!(texts(&store.messages(&peer)), ["¿vienes?", "voy", "dale"]);
+}
+
+#[test]
 fn borrar_la_conversacion_no_la_deja_volver() {
     let (dir, me, peer) = (tempdir().unwrap(), new_id(), new_id());
     let store = open(dir.path(), &me);

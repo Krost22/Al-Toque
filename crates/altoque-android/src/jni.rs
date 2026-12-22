@@ -85,15 +85,17 @@ fn page_bytes(path: &str, range: Option<&str>) -> Option<Vec<u8>> {
     Some(all)
 }
 
+/// Un `panic!` aquí llega a Java como excepción.
 #[jni_mangle("com.krostgames.altoque.Core")]
 pub fn start<'l>(mut env: EnvUnowned<'l>, class: JClass<'l>, given: JString<'l>) {
-    env.with_env(|env| -> Result<(), Box<dyn std::error::Error>> {
+    env.with_env(|env| -> jni::errors::Result<()> {
         log::set_echo(echo);
         std::panic::set_hook(Box::new(|info| log::write(format!("Fallo interno: {info}"))));
-        let given: Start = serde_json::from_str(&given.try_to_string(env)?)?;
+        let given: Start = serde_json::from_str(&given.try_to_string(env)?).expect("Core.begin manda lo que hace falta");
         let core = Core(env.new_global_ref(class)?);
         let _runtime = RUNTIME.enter();
-        let _ = PHONE.set(Phone::start(given, core)?);
+        let phone = Phone::start(given, core).unwrap_or_else(|error| panic!("no se pudieron abrir los datos: {error}"));
+        let _ = PHONE.set(phone);
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
@@ -124,8 +126,8 @@ pub fn page<'l>(mut env: EnvUnowned<'l>, _class: JClass<'l>, path: JString<'l>, 
 
 #[jni_mangle("com.krostgames.altoque.Core")]
 pub fn tell<'l>(mut env: EnvUnowned<'l>, _class: JClass<'l>, news: JString<'l>) {
-    env.with_env(|env| -> Result<(), Box<dyn std::error::Error>> {
-        let news = serde_json::from_str(&news.try_to_string(env)?)?;
+    env.with_env(|env| -> jni::errors::Result<()> {
+        let news = serde_json::from_str(&news.try_to_string(env)?).expect("Core.say manda algo de News");
         if let Some(phone) = PHONE.get() {
             let _runtime = RUNTIME.enter();
             phone.tell(news);

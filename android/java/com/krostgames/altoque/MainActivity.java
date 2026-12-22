@@ -1,0 +1,401 @@
+package com.krostgames.altoque;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.util.Log;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.window.OnBackInvokedDispatcher;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+
+/** La única pantalla. Muestra las mismas páginas que la app de escritorio. */
+public final class MainActivity extends Activity {
+    /** La página que se abre: «/chat/…». */
+    static final String ROUTE = "altoque_route";
+
+    /** El otro nombre de esta pantalla: como solo la propia app puede usarlo, lo que llega por él es de fiar. */
+    private static final String INSIDE = "com.krostgames.altoque.Inside";
+    private static final String HOME = "https://" + Pages.HOST + "/app/panel.html";
+    private static final int PICK = 1;
+
+    /** La que existe ahora, si hay alguna. Solo se toca desde el hilo principal. */
+    static MainActivity current;
+
+    private static boolean open;
+    private static boolean focused;
+    private static boolean awake;
+    private static boolean asked;
+
+    private FrameLayout root;
+    private WebView web;
+    /** Si la página ya escucha. */
+    private volatile boolean there;
+    /** Con qué página se empieza. */
+    private String route = "";
+
+    static boolean isOpen() {
+        return open;
+    }
+
+    /** Para abrir la app desde un aviso o un acceso directo. */
+    static Intent inside(Context context) {
+        return new Intent().setClassName(context, INSIDE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        current = this;
+        root = new FrameLayout(this);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int taken = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime();
+            Insets edges = insets.getInsets(taken);
+            view.setPadding(edges.left, edges.top, edges.right, edges.bottom);
+            return WindowInsets.CONSUMED;
+        });
+        setContentView(root);
+        getWindow().setDecorFitsSystemWindows(false);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
+        }
+        WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
+        if (saved != null) {
+            route = saved.getString(ROUTE, "");
+        } else if ((getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            handle(getIntent());
+        }
+        load();
+        keepScreenOn(awake);
+    }
+
+    private void load() {
+        web = new WebView(this);
+        web.setBackgroundColor(Color.TRANSPARENT);
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        web.addJavascriptInterface(new Bridge(), "altoque");
+        web.setWebViewClient(new Client());
+        root.addView(web);
+        web.loadUrl(address(route));
+        web.requestFocus();
+    }
+
+    private void unload() {
+        there = false;
+        Core.say("page", "there", false);
+        root.removeView(web);
+        web.destroy();
+        web = null;
+    }
+
+    private static String address(String route) {
+        return HOME + "#" + Uri.encode(route, "/");
+    }
+
+    /** Dónde está la persona, para volver ahí si Android vuelve a crear la pantalla. */
+    private String here() {
+        String at = web == null || web.getUrl() == null ? null : Uri.parse(web.getUrl()).getFragment();
+        return at == null ? route : at;
+    }
+
+    // ── La vida de la pantalla ──────────────────────────────────────────────────
+
+    @Override
+    protected void onSaveInstanceState(Bundle saved) {
+        super.onSaveInstanceState(saved);
+        saved.putString(ROUTE, here());
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        open = true;
+        Notices.clear(this);
+        if (web == null) {
+            load();
+        }
+        web.onResume();
+        seen();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        focused = true;
+        seen();
+    }
+
+    @Override
+    protected void onPause() {
+        focused = false;
+        seen();
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        // Si solo cambia el idioma o el tamaño de la letra, la pantalla vuelve enseguida.
+        open = isChangingConfigurations();
+        if (web != null) {
+            web.onPause();
+        }
+        seen();
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (current == this) {
+            current = null;
+        }
+        if (web != null) {
+            unload();
+        }
+        super.onDestroy();
+    }
+
+    private static void seen() {
+        Core.listen();
+        Core.say("seen", "open", open, "focused", focused);
+    }
+
+    /** Si la pantalla se apaga, Android puede cortar la Wi-Fi a mitad de un envío. */
+    static void keepScreenOn(boolean on) {
+        awake = on;
+        if (current == null) {
+            return;
+        }
+        if (on) {
+            current.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            current.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    /** Sin este permiso no se ve ningún aviso. Se pide cuando ya se entiende para qué es, y una sola vez por arranque. */
+    static void askToNotify() {
+        String permission = Manifest.permission.POST_NOTIFICATIONS;
+        if (Build.VERSION.SDK_INT < 33 || asked || current == null || !focused) {
+            return;
+        }
+        asked = true;
+        if (current.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            current.requestPermissions(new String[] {permission}, 0);
+        }
+    }
+
+    // ── Volver ──────────────────────────────────────────────────────────────────
+
+    private void back() {
+        if (there) {
+            run("altoqueBack()");
+        } else {
+            moveTaskToBack(true);
+        }
+    }
+
+    /** Solo en Android 11 y 12. */
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        back();
+    }
+
+    // ── Lo que llega de fuera ───────────────────────────────────────────────────
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handle(intent);
+    }
+
+    private void handle(Intent intent) {
+        String action = intent.getAction();
+        ComponentName by = intent.getComponent();
+        if (intent.getBooleanExtra("altoque_selftest", false)) {
+            Core.check(new File(getCacheDir(), "selftest").getPath(), new File(getFilesDir(), "selftest.txt").getPath());
+        } else if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            share(intent);
+        } else if (by != null && INSIDE.equals(by.getClassName())) {
+            Notices.act(this, intent);
+            if (intent.hasExtra(ROUTE)) {
+                go(intent.getStringExtra(ROUTE));
+            }
+        }
+        // Que volver a la app no lo haga otra vez.
+        setIntent(new Intent());
+    }
+
+    @SuppressWarnings("deprecation")
+    private void share(Intent intent) {
+        List<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            Uri one = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (one != null) {
+                uris.add(one);
+            }
+        } else {
+            List<Uri> many = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (many != null) {
+                uris.addAll(many);
+            }
+        }
+        CharSequence written = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        String text = written == null ? null : written.toString();
+        // Con un texto, lo adjunto es solo el dibujo que lo acompaña en el menú.
+        if (uris.isEmpty() && text == null) {
+            uris = uris(intent.getClipData());
+        }
+        String peer = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID);
+        List<Uri> shared = uris;
+        Core.ASIDE.execute(() -> Core.say("shared", "items", Files.take(this, shared), "text", text, "peer", peer));
+    }
+
+    private static List<Uri> uris(ClipData clip) {
+        List<Uri> found = new ArrayList<>();
+        for (int i = 0; clip != null && i < clip.getItemCount(); i++) {
+            if (clip.getItemAt(i).getUri() != null) {
+                found.add(clip.getItemAt(i).getUri());
+            }
+        }
+        return found;
+    }
+
+    void go(String to) {
+        if (there) {
+            run("altoqueEvent('go'," + JSONObject.quote(to) + ")");
+        } else if (web != null) {
+            web.loadUrl(address(to));
+        } else {
+            route = to;
+        }
+    }
+
+    // ── Elegir qué enviar ───────────────────────────────────────────────────────
+
+    @SuppressWarnings("deprecation")
+    void pick(JSONObject what) {
+        boolean photos = what.optBoolean("photos");
+        Intent ask;
+        if (photos && Build.VERSION.SDK_INT >= 33) {
+            ask = new Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit());
+        } else {
+            ask = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            if (photos) {
+                ask.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*"});
+            }
+        }
+        startActivityForResult(ask, PICK);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request != PICK) {
+            super.onActivityResult(request, result, data);
+            return;
+        }
+        List<Uri> picked = new ArrayList<>();
+        if (result == RESULT_OK && data != null) {
+            picked = uris(data.getClipData());
+            if (picked.isEmpty() && data.getData() != null) {
+                picked.add(data.getData());
+            }
+        }
+        List<Uri> chosen = picked;
+        Core.ASIDE.execute(() -> Core.say("picked", "items", Files.take(this, chosen)));
+    }
+
+    // ── La página ───────────────────────────────────────────────────────────────
+
+    void run(String script) {
+        if (web != null) {
+            web.evaluateJavascript(script, null);
+        }
+    }
+
+    private void paint(boolean dark) {
+        int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : bars, bars);
+        root.setBackgroundColor(getColor(dark ? R.color.dark : R.color.light));
+    }
+
+    /** Lo que la página conoce como {@code window.altoque}. Llega por otro hilo. */
+    private final class Bridge {
+        @JavascriptInterface
+        public void invoke(int id, String name, String args) {
+            if (!there) {
+                there = true;
+                Core.say("page", "there", true);
+            }
+            Core.invoke(id, name, args);
+        }
+
+        @JavascriptInterface
+        public void theme(boolean dark) {
+            runOnUiThread(() -> paint(dark));
+        }
+    }
+
+    private final class Client extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            return Pages.answer(request);
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            if (Pages.isOurs(request.getUrl())) {
+                return false;
+            }
+            Files.browse(MainActivity.this, request.getUrl().toString());
+            return true;
+        }
+
+        /** A Android le faltó memoria, o la página falló: se vuelve a cargar donde estaba. */
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            Log.w(Core.TAG, "Se cerró la página" + (detail.didCrash() ? " por un fallo." : " por falta de memoria."));
+            route = here();
+            unload();
+            if (open) {
+                load();
+            }
+            return true;
+        }
+    }
+}

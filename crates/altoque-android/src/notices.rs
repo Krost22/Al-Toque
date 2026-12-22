@@ -24,7 +24,7 @@ struct Action {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Notice {
     pub key: String,
-    /// "mensajes", "solicitudes" o "recibidos": cada uno se silencia por separado en los ajustes de Android.
+    /// "mensajes", "solicitudes" o "recibidos" (lo que terminó): cada uno se silencia por separado en los ajustes de Android.
     channel: &'static str,
     pub title: String,
     text: String,
@@ -35,6 +35,8 @@ pub struct Notice {
     who: String,
     color: String,
     actions: Vec<Action>,
+    /// Pide una respuesta: apartar el aviso no se la da, y la tarjeta sigue esperando en la app.
+    waits: bool,
 }
 
 fn action(label: &'static str, name: &'static str, args: Value) -> Action {
@@ -78,6 +80,7 @@ fn offer(session: &Session, id: &str) -> Option<Notice> {
         who: name,
         color: altoque_core::security::visuals::color_hex(&offer.peer_id),
         actions,
+        waits: true,
     })
 }
 
@@ -93,6 +96,7 @@ fn pairing(session: &Session, peer: &str) -> Option<Notice> {
         who: prompt.name,
         color: prompt.color,
         actions: Vec::new(),
+        waits: true,
     })
 }
 
@@ -108,6 +112,7 @@ fn message(session: &Session, card: Card) -> Option<Notice> {
         who: peer.display_name().to_owned(),
         color: altoque_core::security::visuals::color_hex(&card.id),
         actions: vec![reply],
+        waits: false,
         key: card.key,
     })
 }
@@ -152,6 +157,7 @@ fn transfer(session: &Session, card: Card) -> Option<Notice> {
         who: name,
         color: altoque_core::security::visuals::color_hex(&peer),
         actions,
+        waits: false,
     })
 }
 

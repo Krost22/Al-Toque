@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="under_way">Envíos en marcha</string>
+  <string name="finished">Envíos terminados</string>
+  <string name="messages">Mensajes</string>
+  <string name="requests">Solicitudes</string>
+  <string name="you">Tú</string>
+  <string name="nothing_opens">Ninguna app de este teléfono puede abrirlo.</string>
+  <string name="not_installed">Android no pudo instalar la versión nueva.</string>
+</resources>

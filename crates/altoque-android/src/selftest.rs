@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use altoque_core::discovery::Hint;
+use altoque_core::discovery::{Hint, network};
 use altoque_core::pairing::PairingOutcome;
 use altoque_core::paths::AppPaths;
 use altoque_core::security::random_bytes;
@@ -22,7 +22,10 @@ type Outcome<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
 /// Lo hace todo dentro de `dir` y cuenta cómo fue en una línea.
 pub async fn check(dir: &Path) -> String {
-    match tokio::time::timeout(LIMIT, run(dir)).await {
+    network::accept_loopback(true);
+    let outcome = tokio::time::timeout(LIMIT, run(dir)).await;
+    network::accept_loopback(false);
+    match outcome {
         Ok(Ok(said)) => format!("ALTOQUE_SELFTEST OK {said}"),
         Ok(Err(why)) => format!("ALTOQUE_SELFTEST FAIL {why}"),
         Err(_) => "ALTOQUE_SELFTEST FAIL no terminó a tiempo".to_owned(),
@@ -129,5 +132,6 @@ async fn run(dir: &Path) -> Outcome<String> {
     ana.shutdown().await;
     luis.shutdown().await;
     let _ = fs::remove_dir_all(dir);
-    Ok(format!("conexión, 3 MB en {} ms y un mensaje", took.as_millis()))
+    let nets: Vec<_> = network::interfaces(false).into_iter().map(|n| format!("{} {}/{}", n.name, n.address, n.mask)).collect();
+    Ok(format!("conexión, 3 MB en {} ms y un mensaje; red: {}", took.as_millis(), nets.join(", ")))
 }

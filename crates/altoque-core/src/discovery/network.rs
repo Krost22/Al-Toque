@@ -40,6 +40,7 @@ const VIRTUAL_PREFIXES: [&str; 16] = [
 ];
 
 static ONLY_HERE: AtomicBool = AtomicBool::new(false);
+static ALSO_HERE: AtomicBool = AtomicBool::new(false);
 
 /// Para pruebas y ensayos: todo pasa por 127.0.0.1 y nada sale de este equipo. Así Windows tampoco pregunta si el firewall
 /// deja pasar al programa, que es lo que hace con cada ejecutable nuevo que escucha en la red.
@@ -51,6 +52,11 @@ pub fn stay_here() {
 pub fn is_only_here() -> bool {
     static ASKED: LazyLock<bool> = LazyLock::new(|| std::env::var_os("ALTOQUE_SOLO_AQUI").is_some_and(|v| v == "1"));
     ONLY_HERE.load(Ordering::Relaxed) || *ASKED
+}
+
+/// Para la autoprueba del teléfono: además de la red, se aceptan conexiones de este mismo equipo.
+pub fn accept_loopback(accept: bool) {
+    ALSO_HERE.store(accept, Ordering::Relaxed);
 }
 
 /// ¿Quien llama desde esa dirección está en este mismo equipo? En los ensayos, el resto de 127.0.0.0/8 hace de otro equipo.
@@ -157,7 +163,7 @@ pub fn invalidate_cache() {
 /// ¿La dirección local de una conexión entrante pertenece a una interfaz admitida?
 pub fn is_eligible(local: Ipv4Addr, exclude_virtual: bool) -> bool {
     if local.is_loopback() {
-        return is_only_here();
+        return is_only_here() || ALSO_HERE.load(Ordering::Relaxed);
     }
     interfaces_cached(exclude_virtual).iter().any(|i| i.address == local)
 }

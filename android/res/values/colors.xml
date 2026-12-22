@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Los mismos de las páginas (ui/comun/base.css). -->
+<resources>
+  <color name="light">#F5F4FB</color>
+  <color name="dark">#17152E</color>
+  <color name="accent">#5150E6</color>
+  <color name="background">@color/light</color>
+  <bool name="is_light">true</bool>
+</resources>

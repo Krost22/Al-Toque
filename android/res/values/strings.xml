@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="under_way">Transfers under way</string>
+  <string name="finished">Finished transfers</string>
+  <string name="messages">Messages</string>
+  <string name="requests">Requests</string>
+  <string name="you">You</string>
+  <string name="nothing_opens">No app on this phone can open it.</string>
+  <string name="not_installed">Android couldn\'t install the new version.</string>
+</resources>

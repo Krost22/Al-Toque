@@ -29,6 +29,11 @@ impl Instance {
 
 pub fn attach_console() {}
 
+/// El componente que dibuja las ventanas viene con el sistema.
+pub fn ensure_webview() -> bool {
+    true
+}
+
 /// Estos sistemas no marcan las redes como públicas o privadas.
 pub fn is_public_network() -> bool {
     false

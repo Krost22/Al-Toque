@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use altoque_core::releases::Releases;
 use altoque_core::{info, ipc, log};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, PROPERTYKEY, WAIT_ABANDONED, WAIT_OBJECT_0};
@@ -42,6 +43,8 @@ const MAX_MENU_PEERS: usize = 6;
 const CLASSES: &str = r"Software\Classes";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const NO_WINDOW: u32 = 0x0800_0000;
+/// El instalador de WebView2: lo baja de Microsoft, sin pedir permisos de administrador.
+const WEBVIEW2: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
 fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain([0]).collect()
@@ -118,6 +121,53 @@ impl Drop for Instance {
 pub fn attach_console() {
     // SAFETY: sin punteros; si no hay consola, solo falla.
     let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+/// WebView2 dibuja las ventanas. Windows 11 lo trae; a un Windows 10 sin actualizar le puede faltar, y se instala aquí.
+pub fn ensure_webview() -> bool {
+    if tauri::webview_version().is_ok() {
+        return true;
+    }
+    let spanish = language().is_none_or(|l| l.starts_with("es"));
+    let text = if spanish {
+        "A este Windows le falta WebView2, un componente gratuito de Microsoft que Al Toque necesita para mostrarse.\n\n¿Instalarlo ahora?"
+    } else {
+        "This Windows is missing WebView2, a free Microsoft component that Al Toque needs to show its windows.\n\nInstall it now?"
+    };
+    let dialog = rfd::MessageDialog::new().set_title(info::NAME).set_description(text).set_buttons(rfd::MessageButtons::YesNo);
+    if dialog.show() != rfd::MessageDialogResult::Yes {
+        return false;
+    }
+    let installer = std::env::temp_dir().join("MicrosoftEdgeWebview2Setup.exe");
+    let result = Releases::default()
+        .save(WEBVIEW2, &installer)
+        .and_then(|()| Command::new(&installer).args(["/silent", "/install"]).status().map(drop));
+    let _ = std::fs::remove_file(&installer);
+    let ready = tauri::webview_version().is_ok();
+    if !ready {
+        log::write(format!("No se pudo instalar WebView2: {result:?}"));
+        // Que lo descargue la persona.
+        let _ = open(OsStr::new(WEBVIEW2));
+    }
+    ready
+}
+
+/// Lo que hay que limpiar cuando el desinstalador quita la app. Los datos de la persona se quedan.
+pub fn uninstalled() {
+    if super::is_isolated() {
+        return;
+    }
+    super::leave();
+    // Lo que guarda WebView2 de las ventanas. Sus procesos tardan un momento en soltarlo.
+    let Some(data) = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("com.krostgames.altoque")) else {
+        return;
+    };
+    for _ in 0..20 {
+        if !data.exists() || std::fs::remove_dir_all(&data).is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 // ── Red ─────────────────────────────────────────────────────────────────────────

@@ -268,7 +268,7 @@ impl Hub {
             admin: visitor.admin,
             rules: if visitor.member { self.rules() } else { Default::default() },
             stores: self.stores.all().iter().filter(|s| sees_all || !s.config().members_only).map(|s| s.info()).collect(),
-            update: self.updates.shared_version(),
+            update: self.updates.shared_version().filter(|_| visitor.member && self.config.read(|c| c.share_updates)),
         }
     }
 }

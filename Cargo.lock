@@ -59,6 +59,7 @@ dependencies = [
  "altoque-core",
  "arboard",
  "chrono",
+ "dirs",
  "global-hotkey",
  "http",
  "http-body-util",
@@ -78,6 +79,7 @@ dependencies = [
  "velopack",
  "windows",
  "windows-registry",
+ "zip 8.6.0",
 ]
 
 [[package]]

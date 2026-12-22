@@ -154,7 +154,12 @@ impl App {
             "open" => self.show_panel(""),
             "send" => self.show_panel("/elegir"),
             "copy" => self.change_settings(|s| s.copy_send_enabled = !s.copy_send_enabled),
-            "update" => self.updates.install(self),
+            // Con algo en marcha, el panel pregunta antes de cortarlo.
+            "update" if self.is_busy() => self.show_panel(""),
+            "update" => {
+                let app = self.clone();
+                self.spawn(async move { drop(app.updates.install(&app).await) });
+            }
             "quit" => self.quit(),
             _ => {
                 let Some(mode) = id.strip_prefix("mode:").and_then(parse_mode) else { return };

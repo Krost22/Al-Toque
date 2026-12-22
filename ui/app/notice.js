@@ -17,8 +17,10 @@ export async function installUpdate() {
   if (sure) await tell('install_update');
 }
 
+const NEWS = 'https://github.com/Krost22/Al-Toque/releases/latest';
+
 export function Notice({ mine }) {
-  const { merge } = people.use(), { state, version } = update.use(), [later, setLater] = useState('');
+  const { merge } = people.use(), { state, version, justUpdated } = update.use(), [later, setLater] = useState('');
   if (mine.paused) {
     return html`<${Banner} warn icon="shieldAlert" text=${t('Tu PC marca esta red como pública, así que no recibes nada.', "Your PC marks this network as public, so you're not receiving anything.")}>
       <${Button} size="small" onClick=${() => tell('allow_network')}>${t('Confío en esta red', 'I trust this network')}<//><//>`;
@@ -34,6 +36,11 @@ export function Notice({ mine }) {
       'Algo cambió la lista de compañeros por fuera de Al Toque. Por seguridad se descartó: hay que volver a conectarse.',
       'Something changed your contact list from outside Al Toque. It was discarded for safety: you need to connect again.',
     )} />`;
+  }
+  if (justUpdated) {
+    return html`<${Banner} icon="sparkles" text=${t(`Al Toque se actualizó a la ${mine.version}. Tu gente, tus chats y tus ajustes siguen aquí.`, `Al Toque was updated to ${mine.version}. Your people, chats and settings are still here.`)}>
+      <${Button} size="small" kind="quiet" onClick=${() => tell('open_link', { url: NEWS })}>${t('Ver novedades', "What's new")}<//>
+      <${Button} size="small" kind="primary" onClick=${() => tell('update_seen')}>${t('Entendido', 'Got it')}<//><//>`;
   }
   if (state === 'ready' && later !== version) {
     return html`<${Banner} icon="sparkles" text=${t(`Al Toque ${version} está lista.`, `Al Toque ${version} is ready.`)}>

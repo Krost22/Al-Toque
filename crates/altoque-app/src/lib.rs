@@ -33,14 +33,15 @@ use crate::cli::Action;
 const HANDOVER: Duration = Duration::from_secs(10);
 
 pub fn main() -> ExitCode {
+    let just_updated = updates::answer_installer();
     let arguments: Vec<_> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     match cli::parse(&arguments) {
-        Action::Run { background, restart } => run(background, restart),
+        Action::Run { background, restart } => run(background, restart, just_updated),
         other => ExitCode::from(cli::execute(other)),
     }
 }
 
-fn run(background: bool, restart: bool) -> ExitCode {
+fn run(background: bool, restart: bool, just_updated: bool) -> ExitCode {
     let Some(_instance) = system::Instance::acquire(if restart { HANDOVER } else { Duration::ZERO }) else {
         // Ya está abierta: que se muestre.
         if !background {
@@ -48,6 +49,12 @@ fn run(background: bool, restart: bool) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     };
+    if updates::finish_pending(just_updated, if background { vec!["--background"] } else { vec![] }) {
+        return ExitCode::SUCCESS;
+    }
+    if !system::ensure_webview() {
+        return ExitCode::FAILURE;
+    }
     let agent = match open_agent() {
         Ok(agent) => agent,
         Err(error) => {
@@ -125,6 +132,7 @@ fn run(background: bool, restart: bool) -> ExitCode {
             commands::store_download,
             commands::store_items,
             commands::unpin,
+            commands::update_seen,
             commands::view_photo,
             commands::watch,
         ])
@@ -168,6 +176,10 @@ fn open_agent() -> std::io::Result<Arc<Agent>> {
         folders::set_downloads(paths.config_dir.join("descargas"));
     }
     let mut options = AgentOptions::new(paths);
+    // Las copias de un ensayo se encuentran entre ellas, y no con las de otro que corra a la vez.
+    if let Some(port) = windows::rehearsal_port() {
+        options.discovery_port = Some(port);
+    }
     if !network::is_only_here() {
         options.is_public_network = Some(Arc::new(system::is_public_network));
     }

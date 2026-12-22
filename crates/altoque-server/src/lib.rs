@@ -65,7 +65,7 @@ impl Options {
             port: info::HUB_PORT,
             discovery_port: Some(info::DISCOVERY_PORT),
             local_only: false,
-            releases: releases::API.into(),
+            releases: releases::api(),
             exe: None,
         }
     }

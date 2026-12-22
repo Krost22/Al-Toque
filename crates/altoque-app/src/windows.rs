@@ -43,6 +43,10 @@ pub fn is_rehearsal() -> bool {
     cfg!(debug_assertions) && std::env::var_os("ALTOQUE_ENSAYO").is_some()
 }
 
+pub fn rehearsal_port() -> Option<u16> {
+    std::env::var("ALTOQUE_ENSAYO").ok().filter(|_| is_rehearsal())?.parse().ok()
+}
+
 #[derive(Default)]
 pub struct Windows {
     /// Crear una ventana lleva un momento: de a una, para no crear dos veces la misma.
@@ -152,7 +156,24 @@ impl App {
             waiting.iter().position(|(l, _)| l == label).map(|i| waiting.remove(i))
         };
         if let Some(((_, focus), window)) = waiting.zip(self.handle.get_webview_window(label)) {
-            present(&window, focus);
+            self.present(&window, focus);
+        }
+    }
+
+    fn present(self: &Arc<Self>, window: &WebviewWindow, focus: bool) {
+        if is_rehearsal() {
+            let (Ok(position), Ok(size)) = (window.outer_position(), window.outer_size()) else { return };
+            system::show_quietly(window, position, size);
+        } else {
+            let _ = window.unminimize();
+            let _ = window.show();
+            if focus {
+                let _ = window.set_focus();
+            }
+        }
+        if window.label() == PANEL {
+            // Mostrarla sin que tome el foco no siempre produce un suceso.
+            self.panel_changed(&window.as_ref().window());
         }
     }
 
@@ -176,7 +197,7 @@ impl App {
                 if !route.is_empty() {
                     let _ = panel.emit_to(PANEL, "go", &route);
                 }
-                present(&panel, true);
+                app.present(&panel, true);
                 return;
             }
             let settings = app.settings();
@@ -345,7 +366,7 @@ impl App {
         self.open_window(move |app| {
             let label = chat_label(&peer);
             if let Some(window) = app.handle.get_webview_window(&label) {
-                present(&window, true);
+                app.present(&window, true);
                 return;
             }
             if !app.agent.shared.trust.contains(&peer) {
@@ -393,7 +414,7 @@ impl App {
         self.open_window(move |app| {
             if let Some(old) = app.handle.get_webview_window(VIEWER) {
                 let _ = old.emit_to(VIEWER, "go", &route);
-                present(&old, true);
+                app.present(&old, true);
                 return;
             }
             if app.build(VIEWER, "viewer", &route, |b| b.fullscreen(!is_rehearsal()).skip_taskbar(true)).is_some() {
@@ -488,18 +509,5 @@ impl App {
                 });
             }
         });
-    }
-}
-
-fn present(window: &WebviewWindow, focus: bool) {
-    if is_rehearsal() {
-        let (Ok(position), Ok(size)) = (window.outer_position(), window.outer_size()) else { return };
-        system::show_quietly(window, position, size);
-        return;
-    }
-    let _ = window.unminimize();
-    let _ = window.show();
-    if focus {
-        let _ = window.set_focus();
     }
 }

@@ -40,6 +40,7 @@ host.Settings.Update(s =>
     s.WelcomeDone = true;
     s.ReceiveFolder = inbox;
     s.Avatar = "rana";
+    s.LastVersion = AppInfo.Version;
 });
 host.Pairing.PromptRequested += p =>
 {

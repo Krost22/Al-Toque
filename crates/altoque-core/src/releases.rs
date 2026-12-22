@@ -17,6 +17,11 @@ use crate::protocol::tls;
 pub const PAGE: &str = "https://github.com/Krost22/Al-Toque/releases/latest";
 pub const API: &str = "https://api.github.com/repos/Krost22/Al-Toque/releases/latest";
 
+/// Dónde se pregunta por la última versión. Al desarrollar se puede ensayar con otra dirección.
+pub fn api() -> String {
+    std::env::var("ALTOQUE_VERSIONES").ok().filter(|_| cfg!(debug_assertions)).unwrap_or_else(|| API.into())
+}
+
 /// Un archivo de una versión publicada.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Asset {
@@ -61,6 +66,11 @@ pub struct Release {
 }
 
 impl Release {
+    /// Solo se sabe que existe: falta preguntar qué trae.
+    pub fn named(version: &str) -> Self {
+        Self { tag: version.to_owned(), assets: Vec::new() }
+    }
+
     /// "0.3.0", sin la "v" de la etiqueta.
     pub fn version(&self) -> &str {
         self.tag.trim_start_matches(['v', 'V'])
@@ -104,7 +114,7 @@ pub struct Releases {
 
 impl Default for Releases {
     fn default() -> Self {
-        Self::new(API)
+        Self::new(&api())
     }
 }
 
@@ -138,6 +148,12 @@ impl Releases {
     pub fn text(&self, asset: &Asset) -> io::Result<String> {
         let mut response = self.http.get(&asset.url).call().map_err(ureq::Error::into_io)?;
         response.body_mut().with_config().limit(1 << 20).read_to_string().map_err(ureq::Error::into_io)
+    }
+
+    /// Guarda lo que haya en una dirección, sin nada con que compararlo.
+    pub fn save(&self, url: &str, target: &Path) -> io::Result<()> {
+        let mut response = self.http.get(url).call().map_err(ureq::Error::into_io)?;
+        io::copy(&mut response.body_mut().as_reader(), &mut File::create(target)?).map(drop)
     }
 
     /// Descarga un archivo y comprueba que sea el publicado. `progress` recibe los bytes que lleva; si devuelve `false`, se

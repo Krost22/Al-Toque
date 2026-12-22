@@ -27,6 +27,7 @@ const explain = code =>
     self: t('Ese código es el de este equipo.', "That's this device's own code."),
     group: t('Escribe un nombre para el grupo. Como máximo hay 30.', 'Type a name for the group. 30 at most.'),
     dangerous: t('Es un programa: confirma antes de abrirlo.', "It's a program: confirm before opening it."),
+    update: t('No se pudo descargar la versión nueva. Prueba otra vez en un momento.', "The new version couldn't be downloaded. Try again in a moment."),
   })[code] || `${capital(reason(code))}.`;
 
 /** Le pide algo al programa. Si no se puede, el error ya viene explicado y `code` dice cuál fue. */

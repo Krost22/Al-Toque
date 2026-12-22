@@ -64,7 +64,7 @@ async fn cualquiera_ve_lo_abierto_y_nada_mas() {
 #[tokio::test(flavor = "multi_thread")]
 async fn la_primera_vez_desde_otro_equipo_hace_falta_el_codigo() {
     let hub = TestHub::new();
-    let door = hub.from_outside().await;
+    let door = hub.outside().await;
     let (plain, secure) = (format!("http://{door}"), format!("https://{door}"));
     let marked = [("x-altoque", "1"), ("content-type", "application/json")];
     let setup = |base: &str, code: &str| {

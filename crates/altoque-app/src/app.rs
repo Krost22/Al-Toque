@@ -324,6 +324,11 @@ impl App {
         });
     }
 
+    /// ¿Hay algo a medias que se cortaría al cerrar?
+    pub fn is_busy(&self) -> bool {
+        self.agent.activity.active().iter().any(|t| t.direction == Direction::Send || !t.is_finished())
+    }
+
     pub fn is_running(&self, transfer: &str) -> bool {
         self.agent.activity.find(transfer).is_some()
     }
@@ -380,8 +385,8 @@ impl App {
             let _ = panel.set_always_on_top(after.keep_on_top);
         }
         self.copying.settings_changed(self);
-        if before.auto_update != after.auto_update {
-            self.updates.check(self, false);
+        if after.auto_update && !before.auto_update {
+            self.updates.check(self);
         }
         self.touch(Topic::Me);
     }
@@ -477,7 +482,7 @@ impl App {
             if let Some(then) = then {
                 then();
             } else {
-                app.updates.install_on_exit(&app);
+                app.updates.install_on_exit();
             }
             log::write(format!("{} cerrado en {} ms.", info::NAME, start.elapsed().as_millis()));
             app.handle.exit(0);

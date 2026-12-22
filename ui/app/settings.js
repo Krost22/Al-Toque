@@ -142,19 +142,20 @@ function Server() {
 }
 
 function Version({ mine }) {
-  const { state, version } = update.use();
+  const { state, version, percent, byHand } = update.use();
   const text = {
     checking: t('Buscando versiones nuevas…', 'Looking for new versions…'),
     current: t('Es la última versión.', "It's the latest version."),
-    available: t(`Ya salió la ${version}.`, `${version} is out.`),
-    downloading: t(`Descargando la ${version}…`, `Downloading ${version}…`),
+    available: byHand ? t(`Ya salió la ${version}. Esta copia se cambia a mano: descárgala e instálala encima.`, `${version} is out. This copy is updated by hand: download it and install it over this one.`)
+      : t(`Ya salió la ${version}.`, `${version} is out.`),
+    downloading: percent ? t(`Descargando la ${version}: ${percent} %`, `Downloading ${version}: ${percent}%`) : t(`Descargando la ${version}…`, `Downloading ${version}…`),
     ready: t(`La ${version} está lista: se instala al reiniciar o al salir.`, `${version} is ready: it installs on restart or on quit.`),
     failed: t('No se pudo comprobar. Revisa la conexión a internet.', "Couldn't check. Check your internet connection."),
   }[state];
   return html`<${Group} title=${t('Versión', 'Version')}>
     <${Row} label=${`Al Toque ${mine.version}`} hint=${text}>
       ${state === 'ready' ? html`<${Button} size="small" kind="primary" onClick=${installUpdate}>${t('Reiniciar', 'Restart')}<//>`
-        : state === 'available' ? html`<${Button} size="small" kind="primary" onClick=${installUpdate}>${t('Actualizar', 'Update')}<//>`
+        : state === 'available' ? html`<${Button} size="small" kind="primary" onClick=${installUpdate}>${byHand ? t('Descargar', 'Download') : t('Actualizar', 'Update')}<//>`
         : html`<${Button} size="small" busy=${state === 'checking' || state === 'downloading'} onClick=${() => void call('check_update')}>${t('Buscar', 'Check')}<//>`}<//>
     <${Switch} checked=${mine.settings.autoUpdate} onChange=${autoUpdate => save({ autoUpdate })} label=${t('Actualizar solo', 'Update by itself')} hint=${t('Descarga las versiones nuevas y las instala al salir.', 'Downloads new versions and installs them on quit.')} />
   <//>`;

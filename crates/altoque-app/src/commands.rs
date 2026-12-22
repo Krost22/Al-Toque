@@ -8,7 +8,7 @@ use std::sync::Arc;
 use altoque_core::pairing::PairingOutcome;
 use altoque_core::security::visuals;
 use altoque_core::storage::{ConflictPolicy, groups};
-use altoque_core::transfer::{Direction, Target, kinds};
+use altoque_core::transfer::{Target, kinds};
 use altoque_core::{Agent, Destination, Error, codes};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -694,12 +694,17 @@ pub async fn open_link(url: String) -> Result {
 
 #[tauri::command]
 pub fn check_update(app: Here) {
-    app.updates.check(&app, true);
+    app.updates.check(&app);
 }
 
 #[tauri::command]
-pub fn install_update(app: Here) {
-    app.updates.install(&app);
+pub async fn install_update(app: Here<'_>) -> Result {
+    app.updates.install(&app).await.map_err(|_| failure("update"))
+}
+
+#[tauri::command]
+pub fn update_seen(app: Here) {
+    app.updates.seen(&app);
 }
 
 #[tauri::command]
@@ -707,8 +712,7 @@ pub fn quit(app: Here) {
     app.quit();
 }
 
-/// ¿Hay algo a medias que se cortaría al cerrar?
 #[tauri::command]
 pub fn is_busy(app: Here) -> bool {
-    app.agent.activity.active().iter().any(|t| t.direction == Direction::Send || !t.is_finished())
+    app.is_busy()
 }

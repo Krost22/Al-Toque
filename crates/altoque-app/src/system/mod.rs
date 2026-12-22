@@ -36,6 +36,14 @@ pub fn is_isolated() -> bool {
     paths::home_override().is_some()
 }
 
+/// Quita lo que Al Toque puso en el sistema: el menú del clic derecho y el inicio con la sesión.
+pub fn leave() {
+    unintegrate();
+    if let Some(exe) = exe() {
+        set_startup(&exe, false);
+    }
+}
+
 /// El programa que hay que volver a llamar. Un AppImage corre desde una carpeta temporal: la ruta buena es la suya.
 pub fn exe() -> Option<PathBuf> {
     std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()).or_else(|| std::env::current_exe().ok())

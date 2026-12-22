@@ -14,3 +14,6 @@ TestResults/
 # Datos locales de pruebas
 *.altoque-part
 AlToque.data/
+
+# Lo genera Tauri al compilar
+crates/altoque-app/gen/schemas/

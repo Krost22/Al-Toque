@@ -99,10 +99,7 @@ pub fn execute(action: Action) -> u8 {
     match action {
         Action::Ask { request, start } => u8::from(!deliver(&request, start)),
         Action::Unintegrate => {
-            system::unintegrate();
-            if let Some(exe) = system::exe() {
-                system::set_startup(&exe, false);
-            }
+            system::leave();
             0
         }
         Action::Firewall { port, public } => u8::from(!system::firewall_setup(port, public)),

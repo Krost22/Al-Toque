@@ -220,9 +220,11 @@ impl PeerDirectory {
             .collect();
         let known: HashSet<_> = trusted.iter().map(|t| t.device_id.as_str()).collect();
         result.extend(state.live.iter().filter(|(id, _)| !known.contains(id.as_str())).filter_map(|(id, live)| {
+            // Un servidor no anuncia su nombre (las versiones anteriores lo tomarían por una persona): lo dice al conectar.
+            let hub = has(Some(live), caps::HUB);
             Some(PeerInfo {
                 device_id: id.clone(),
-                name: live.alias.clone()?,
+                name: live.alias.clone().or_else(|| hub.then(String::new))?,
                 os: live.os.clone(),
                 avatar: live.verified_avatar.clone().or_else(|| live.avatar.clone()),
                 addr: live.addr,
@@ -233,7 +235,7 @@ impl PeerDirectory {
                 busy: live.busy,
                 pairing: live.pairing,
                 accepts_requests: has(Some(live), caps::PAIR_REQUEST),
-                hub: has(Some(live), caps::HUB),
+                hub,
                 verified: state.verified.contains(id),
                 last_seen: live.last_seen,
             })

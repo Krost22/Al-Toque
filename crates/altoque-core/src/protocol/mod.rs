@@ -6,6 +6,6 @@ mod listener;
 pub mod messages;
 pub mod tls;
 
-pub use connection::{PeerConnection, Secured, dial};
+pub use connection::{PeerConnection, Secured, configure, dial};
 pub use frames::{Frame, FrameReader, FrameType, FrameWriter};
-pub use listener::{Listener, ListenerConfig};
+pub use listener::{Listener, ListenerConfig, bind};

@@ -41,7 +41,7 @@ impl Listener {
         let candidates = [preferred, preferred.saturating_add(1), preferred.saturating_add(2), 0];
         let listener = candidates
             .iter()
-            .find_map(|port| bind(*port).ok())
+            .find_map(|port| bind(Ipv4Addr::UNSPECIFIED.into(), *port).ok())
             .ok_or_else(|| io::Error::other("no hay puerto TCP disponible"))?;
         let port = listener.local_addr()?.port();
         let stop = CancellationToken::new();
@@ -58,15 +58,19 @@ impl Drop for Listener {
     }
 }
 
-fn bind(port: u16) -> io::Result<TcpListener> {
-    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
+/// Con `::` atiende IPv6 e IPv4 a la vez.
+pub fn bind(ip: IpAddr, port: u16) -> io::Result<TcpListener> {
+    let socket = Socket::new(Domain::for_address((ip, port).into()), Type::STREAM, Some(Protocol::TCP))?;
+    if ip.is_ipv6() {
+        socket.set_only_v6(false)?;
+    }
     #[cfg(windows)]
     exclusive(&socket)?;
     #[cfg(not(windows))]
     socket.set_reuse_address(true)?;
     socket.set_nonblocking(true)?;
-    socket.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)).into())?;
-    socket.listen(64)?;
+    socket.bind(&SocketAddr::from((ip, port)).into())?;
+    socket.listen(128)?;
     TcpListener::from_std(socket.into())
 }
 

@@ -1,0 +1,83 @@
+//! Miniaturas de las imágenes, guardadas para no rehacerlas.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use altoque_core::secure_file;
+use altoque_core::security::sha256;
+use altoque_core::transfer::kinds;
+use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Limits};
+use tokio::sync::Semaphore;
+
+const SIDE: u32 = 360;
+const MAX_BYTES: i64 = 80 << 20;
+const KEEP: Duration = Duration::from_secs(60 * 24 * 3600);
+
+pub fn is_supported(name: &str, size: i64) -> bool {
+    size <= MAX_BYTES && matches!(kinds::extension(name).as_str(), "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp")
+}
+
+pub struct Thumbs {
+    dir: PathBuf,
+    /// Abrir fotos grandes gasta memoria y procesador: de a dos.
+    turns: Semaphore,
+}
+
+impl Thumbs {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir, turns: Semaphore::new(2) }
+    }
+
+    /// El archivo con la miniatura; se crea la primera vez.
+    pub async fn get(&self, source: &Path) -> io::Result<PathBuf> {
+        let meta = fs::metadata(source)?;
+        let version = format!("{}|{}|{:?}", source.display(), meta.len(), meta.modified()?);
+        let thumb = self.dir.join(format!("{}.jpg", &hex::encode(sha256(version.as_bytes()))[..32]));
+        if thumb.is_file() {
+            return Ok(thumb);
+        }
+        let _turn = self.turns.acquire().await.map_err(io::Error::other)?;
+        let (source, target) = (source.to_owned(), thumb.clone());
+        tokio::task::spawn_blocking(move || create(&source, &target)).await.map_err(io::Error::other)??;
+        Ok(thumb)
+    }
+
+    /// Borra las que nadie pide hace tiempo (o de archivos que ya no están).
+    pub fn tidy(&self) {
+        let old = SystemTime::now() - KEEP;
+        for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            if entry.metadata().and_then(|m| m.modified()).is_ok_and(|m| m < old) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+fn create(source: &Path, target: &Path) -> io::Result<()> {
+    let mut limits = Limits::default();
+    // Una imagen chica en disco puede ocupar gigas al abrirla.
+    limits.max_alloc = Some(400 << 20);
+    limits.max_image_width = Some(30_000);
+    limits.max_image_height = Some(30_000);
+    let mut reader = ImageReader::open(source)?.with_guessed_format()?;
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(io::Error::other)?;
+    let orientation = decoder.orientation().map_err(io::Error::other)?;
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(io::Error::other)?.thumbnail(SIDE, SIDE);
+    picture.apply_orientation(orientation);
+
+    // JPEG no tiene transparencia: lo transparente queda sobre blanco.
+    let rgba = picture.to_rgba8();
+    let rgb = image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0;
+        let blend = |c: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a))) / 255) as u8;
+        image::Rgb([blend(r), blend(g), blend(b)])
+    });
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 82)
+        .write_image(&rgb, rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
+        .map_err(io::Error::other)?;
+    secure_file::write(target, &bytes)
+}

@@ -1,3 +1,4 @@
 max_width = 130
 use_small_heuristics = "Max"
+short_array_element_width_threshold = 20
 newline_style = "Unix"

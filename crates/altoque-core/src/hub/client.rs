@@ -15,7 +15,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use super::Rules;
-use super::api::{self, HubEvent, HubInfo, JoinNonce, JoinRequest, Membership, StoreInfo, TransferReport};
+use super::api::{self, HubEvent, HubInfo, JoinNonce, JoinRequest, Membership, Profile, StoreInfo, TransferReport};
 use super::http::{EventStream, HubAddr, HubHttp};
 use crate::bus::Event;
 use crate::error::{Error, Result, codes};
@@ -57,6 +57,8 @@ pub struct HubView {
     pub short_code: String,
     pub online: bool,
     pub membership: Membership,
+    /// Este equipo puede administrarlo desde la app.
+    pub admin: bool,
     /// Mientras espera: el código que quien administra tiene que ver igual.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
@@ -147,6 +149,7 @@ impl HubClient {
                     short_code: visuals::short_code(id),
                     online: info.is_some(),
                     membership,
+                    admin: info.is_some_and(|i| i.admin),
                     code: mine.filter(|_| membership == Membership::Pending).map(|s| s.code.clone()),
                     stores: info.map(|i| i.stores.clone()).unwrap_or_default(),
                     rules: mine.map(|s| s.rules.clone()).unwrap_or_default(),
@@ -177,13 +180,7 @@ impl HubClient {
     pub async fn join(self: &Arc<Self>, id: &str) -> Result<String> {
         let hub = self.address(id)?;
         let own = random_bytes::<32>();
-        let request = self.shared.settings.read(|s| JoinRequest {
-            commit: hex::encode(sha256(&own)),
-            alias: s.alias.clone(),
-            os: info::os_name().into(),
-            avatar: s.avatar.clone(),
-            version: info::VERSION.into(),
-        });
+        let request = JoinRequest { commit: hex::encode(sha256(&own)), profile: self.profile() };
         let reply: JoinNonce = self.http.post_json(&hub, api::PATH_JOIN, &request).await?;
         let mut theirs = [0; 32];
         hex::decode_to_slice(&reply.nonce, &mut theirs).map_err(|_| Error::protocol("respuesta inválida del servidor"))?;
@@ -206,6 +203,15 @@ impl HubClient {
         self.shared.set_rules(Rules::default());
         self.apply(id, info);
         Ok(code)
+    }
+
+    fn profile(&self) -> Profile {
+        self.shared.settings.read(|s| Profile {
+            alias: s.alias.clone(),
+            os: info::os_name().into(),
+            avatar: s.avatar.clone(),
+            version: info::VERSION.into(),
+        })
     }
 
     /// Deja el servidor (o retira la solicitud): sus reglas ya no se aplican y no recibe más actividad.
@@ -287,6 +293,7 @@ impl HubClient {
         self.apply(id, info);
         self.flush.notify_one();
         let mut progress = tokio::time::interval(PROGRESS_INTERVAL);
+        let mut presented = None;
         let mut next = Box::pin(events.pull::<HubEvent>(EVENTS_TIMEOUT));
         loop {
             tokio::select! {
@@ -302,6 +309,11 @@ impl HubClient {
                 }
                 () = self.flush.notified(), if self.is_member_of(id) => self.send_queue(&hub).await?,
                 _ = progress.tick(), if self.is_member_of(id) => {
+                    let profile = self.profile();
+                    if presented.as_ref() != Some(&profile) {
+                        self.http.post(&hub, api::PATH_PROFILE, &profile).await?;
+                        presented = Some(profile);
+                    }
                     let reports = self.active_reports();
                     if !reports.is_empty() {
                         self.http.post(&hub, api::PATH_ACTIVITY, &reports).await?;

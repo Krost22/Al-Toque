@@ -16,6 +16,7 @@ pub mod log;
 pub mod pairing;
 pub mod paths;
 pub mod protocol;
+pub mod releases;
 pub mod secure_file;
 pub mod security;
 mod shared;

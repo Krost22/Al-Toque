@@ -43,6 +43,7 @@ tokio = { version = "1.55.0", features = ["rt-multi-thread", "net", "io-util", "
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7.20", features = ["rt"] }
 unicode-normalization = "0.1.26"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier", "win-system-proxy"] }
 zeroize = "1.9.2"
 
 [target."cfg(windows)".dependencies]

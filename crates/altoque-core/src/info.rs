@@ -14,6 +14,9 @@ pub const ALPN: &[u8] = b"altoque/1";
 /// Puerto TCP de sesiones por defecto (no registrado en IANA).
 pub const DEFAULT_TCP_PORT: u16 = 45831;
 
+/// Puerto TCP de la versión servidor: lo usan los equipos y también los navegadores.
+pub const HUB_PORT: u16 = 45833;
+
 /// Puerto UDP de descubrimiento (no registrado en IANA).
 pub const DISCOVERY_PORT: u16 = 45832;
 

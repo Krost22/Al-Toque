@@ -62,7 +62,8 @@ pub async fn receive(tcp: TcpStream, identity: &DeviceIdentity, alpn: &[&[u8]], 
     Some(Secured { stream: stream.into(), remote_key: seen.take()?, alpn: negotiated })
 }
 
-fn configure(tcp: &TcpStream) {
+/// Sin esperas para juntar datos, y con señales de vida para notar los cortes.
+pub fn configure(tcp: &TcpStream) {
     let _ = tcp.set_nodelay(true);
     let keepalive = TcpKeepalive::new().with_time(Duration::from_secs(15)).with_interval(Duration::from_secs(5));
     #[cfg(not(windows))]

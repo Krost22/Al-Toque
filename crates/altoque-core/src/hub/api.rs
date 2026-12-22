@@ -14,6 +14,7 @@ pub const PATH_EVENTS: &str = "/api/events";
 pub const PATH_JOIN: &str = "/api/join";
 pub const PATH_JOIN_REVEAL: &str = "/api/join/reveal";
 pub const PATH_LEAVE: &str = "/api/leave";
+pub const PATH_PROFILE: &str = "/api/profile";
 pub const PATH_ACTIVITY: &str = "/api/activity";
 pub const PATH_STORES: &str = "/api/stores";
 pub const PATH_UPDATES: &str = "/api/updates";
@@ -42,6 +43,9 @@ pub struct HubInfo {
     pub name: String,
     pub version: String,
     pub membership: Membership,
+    /// Este equipo puede administrar el servidor desde la app.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// Solo para los equipos unidos.
     pub rules: Rules,
     pub stores: Vec<StoreInfo>,
@@ -147,16 +151,23 @@ pub struct SelectedFile {
     pub modified: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Cómo se presenta un equipo. Viaja al pedir unirse y, ya unido, cada vez que cambia.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct JoinRequest {
-    /// SHA-256 del número que se revela después: así nadie en medio puede elegir el suyo para que los códigos coincidan.
-    pub commit: String,
+pub struct Profile {
     pub alias: String,
     pub os: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
     pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinRequest {
+    /// SHA-256 del número que se revela después: así nadie en medio puede elegir el suyo para que los códigos coincidan.
+    pub commit: String,
+    pub profile: Profile,
 }
 
 /// Respuesta a [`JoinRequest`], y también lo que se manda a `/api/join/reveal`.

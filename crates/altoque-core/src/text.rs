@@ -1,6 +1,7 @@
 //! Limpieza de los textos cortos que viajan por la red.
 
 use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 pub const MAX_ALIAS: usize = 40;
 pub const MAX_MESSAGE: usize = 500;
@@ -32,6 +33,11 @@ pub fn clean_short(text: &str, max: usize) -> Option<String> {
     }
     let trimmed = out.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Para buscar sin que importen las mayúsculas ni las tildes.
+pub fn fold(text: &str) -> String {
+    text.nfd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).collect()
 }
 
 pub fn clean_alias(alias: &str) -> Option<String> {

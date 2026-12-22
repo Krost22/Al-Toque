@@ -30,6 +30,11 @@ static PROVIDER: LazyLock<Arc<CryptoProvider>> = LazyLock::new(|| {
     Arc::new(provider)
 });
 
+/// El cifrado que usa toda la aplicación.
+pub fn provider() -> Arc<CryptoProvider> {
+    PROVIDER.clone()
+}
+
 /// Comprueba la clave del otro lado y la recuerda: es su identidad.
 struct PinnedKeys {
     accept: AcceptKey,

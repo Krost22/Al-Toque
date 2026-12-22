@@ -1,19 +1,14 @@
 # Compilación
+target/
 bin/
 obj/
-artifacts/
-target/
-publish/
-*.user
-*.suo
 .vs/
 .idea/
-*.DotSettings.user
-TestResults/
+
+# Lo genera Tauri al compilar
+crates/altoque-app/gen/schemas/
 
 # Datos locales de pruebas
 *.altoque-part
 AlToque.data/
-
-# Lo genera Tauri al compilar
-crates/altoque-app/gen/schemas/
+/legado/

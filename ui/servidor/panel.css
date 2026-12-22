@@ -77,8 +77,10 @@ html {
 .tabs .tab-settings > span {
   display: none;
 }
-.tabs a:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .tabs a:hover {
+    color: var(--text);
+  }
 }
 .tabs a[aria-current] {
   color: var(--text);
@@ -243,8 +245,10 @@ section > h2 + .soft {
     transform: scaleY(0);
   }
 }
-.pendant:hover {
-  z-index: 3;
+@media (hover: hover) {
+  .pendant:hover {
+    z-index: 3;
+  }
 }
 .pendant-thread {
   position: absolute;
@@ -388,8 +392,10 @@ section > h2 + .soft {
   border-radius: 14px;
   background: none;
 }
-.faces button:hover {
-  background: var(--sunken);
+@media (hover: hover) {
+  .faces button:hover {
+    background: var(--sunken);
+  }
 }
 .faces button > span:last-child {
   max-width: 100%;
@@ -431,8 +437,10 @@ section > h2 + .soft {
   padding: 0 12px;
   border-radius: 16px;
 }
-.row:hover {
-  background: var(--sunken);
+@media (hover: hover) {
+  .row:hover {
+    background: var(--sunken);
+  }
 }
 .row.focus {
   background: var(--accent-wash);
@@ -502,8 +510,10 @@ section > h2 + .soft {
   background: none;
   text-align: left;
 }
-.record > button:hover {
-  background: var(--sunken);
+@media (hover: hover) {
+  .record > button:hover {
+    background: var(--sunken);
+  }
 }
 .record b,
 .record .grow .soft {
@@ -660,8 +670,10 @@ h1 + .setting {
   background: none;
   text-align: left;
 }
-.picker button:not(.btn):hover {
-  background: var(--sunken);
+@media (hover: hover) {
+  .picker button:not(.btn):hover {
+    background: var(--sunken);
+  }
 }
 .picker button:not(.btn) .icon:last-child {
   margin-left: auto;

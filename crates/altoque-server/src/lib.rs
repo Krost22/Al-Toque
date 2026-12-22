@@ -109,7 +109,7 @@ impl Hub {
             devices: Arc::new(Devices::load(paths.config_dir.join("equipos.json"), events.clone())?),
             activity: ActivityLog::load(paths.config_dir.join("actividad.jsonl"), events.clone()),
             stores: Stores::new(&paths.config_dir, events.clone())?,
-            auth: Auth::default(),
+            auth: Auth::new(paths.config_dir.join("sesiones.json"))?,
             updates: Updates::new(&releases, paths.config_dir.join("actualizaciones"), exe),
             stop: CancellationToken::new(),
             restart: Notify::new(),
@@ -123,6 +123,10 @@ impl Hub {
             paths,
         });
         hub.stores.sync(&hub.config.read(|c| c.stores.clone()));
+        // Se olvidó la contraseña con el servidor cerrado: quien había entrado con ella ya no administra.
+        if hub.config.read(|c| c.password.is_none()) {
+            hub.auth.close_all();
+        }
         log::write(format!(
             "{} Servidor {} · equipo {}",
             info::NAME,

@@ -27,7 +27,8 @@ pub use platform::*;
 pub enum Fallen {
     /// Solo la página: basta con volver a cargarla.
     Page,
-    /// Todo: hay que hacer la ventana de nuevo.
+    /// Todo: hay que hacer la ventana de nuevo. En Linux y macOS nunca cae más que la página.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Whole,
 }
 

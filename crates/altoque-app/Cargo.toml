@@ -13,10 +13,6 @@ name = "altoque_app"
 name = "AlToque"
 path = "src/main.rs"
 
-[features]
-# Solo para los paquetes de Linux: el programa carga la app desde `libaltoque_app.so` y avisa si falta WebKitGTK.
-launcher = []
-
 [build-dependencies]
 tauri-build = { version = "2", default-features = false }
 
@@ -38,7 +34,6 @@ velopack = { version = "1.2.161", features = ["public-utils"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dirs = "7.0.0"
-libc = "0.2"
 # La misma versión que usa tauri.
 webkit2gtk = "3.1"
 
@@ -68,4 +63,4 @@ windows-registry = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSWindow", "NSResponder", "NSView"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSLocale", "NSString"] }

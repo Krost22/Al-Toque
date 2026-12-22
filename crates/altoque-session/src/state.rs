@@ -232,12 +232,15 @@ pub fn message(session: &Session, peer: &str, m: ChatMessage) -> Message {
             .files
             .unwrap_or_default()
             .into_iter()
-            .map(|f| FileName {
-                kind: kinds::categorize(&f.name).family(),
-                dangerous: kinds::is_dangerous(&f.name),
-                here: f.path.as_ref().is_some_and(|p| !lent::is_borrowed(Path::new(p))),
-                seen: f.path.is_some() && kinds::categorize(&f.name).family() == "image",
-                name: f.name,
+            .map(|f| {
+                let kind = if f.folder { "folder" } else { kinds::categorize(&f.name).family() };
+                FileName {
+                    kind,
+                    dangerous: kinds::is_dangerous(&f.name),
+                    here: f.path.as_ref().is_some_and(|p| !lent::is_borrowed(Path::new(p))),
+                    seen: f.path.is_some() && kind == "image",
+                    name: f.name,
+                }
             })
             .collect(),
         id: m.id,
@@ -300,18 +303,29 @@ pub struct Recent {
     character: String,
     color: Option<String>,
     names: Vec<String>,
+    /// Todo iba en una sola carpeta: se nombra ella, y no «Fotos y 119 más».
+    one_folder: bool,
     file_count: i32,
     total_bytes: i64,
     result: String,
     error: Option<String>,
     error_detail: Option<String>,
-    kind: &'static str,
     can_retry: bool,
     can_open: bool,
 }
 
 pub fn recent_id(entry: &HistoryEntry) -> String {
     entry.time.timestamp_nanos_opt().unwrap_or_default().to_string()
+}
+
+fn is_one_folder(entry: &HistoryEntry) -> bool {
+    let first = entry.sample_names.first().map(String::as_str);
+    entry.file_count > 1
+        && match (&entry.paths, &entry.folder) {
+            (Some(sources), _) => sources.len() == 1,
+            (None, Some(folder)) => Path::new(folder).file_name().and_then(|n| n.to_str()) == first,
+            (None, None) => false,
+        }
 }
 
 pub fn recent(session: &Session, most: usize) -> Vec<Recent> {
@@ -328,7 +342,7 @@ pub fn recent(session: &Session, most: usize) -> Vec<Recent> {
                 character: visuals::avatar(e.avatar.as_deref(), &e.peer_id).to_owned(),
                 color: (!e.peer_id.is_empty()).then(|| visuals::color_hex(&e.peer_id)),
                 peer_name: known.map_or_else(|| e.peer_name.clone(), |t| t.display_name().to_owned()),
-                kind: e.sample_names.first().map_or("other", |n| kinds::categorize(n).family()),
+                one_folder: is_one_folder(&e),
                 can_retry: mine && !e.peer_id.is_empty() && e.paths.iter().flatten().any(|p| !lent::is_gone(Path::new(p))),
                 can_open: !mine
                     && matches!(e.result.as_str(), "ok" | "partial")
@@ -408,4 +422,25 @@ fn hub(view: HubView) -> Value {
     let mut value = serde_json::to_value(view).unwrap_or_default();
     value["color"] = color.into();
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn una_carpeta_se_nombra_ella_sola() {
+        let entry = |file_count, paths: Option<&[&str]>, folder: Option<&str>| HistoryEntry {
+            file_count,
+            sample_names: vec!["Fotos".into()],
+            paths: paths.map(|p| p.iter().map(|p| (*p).to_owned()).collect()),
+            folder: folder.map(str::to_owned),
+            ..HistoryEntry::default()
+        };
+        assert!(is_one_folder(&entry(120, Some(&["/casa/Fotos"]), None)));
+        assert!(!is_one_folder(&entry(4, Some(&["/casa/Fotos", "/casa/informe.pdf"]), None)));
+        assert!(is_one_folder(&entry(120, None, Some("/descargas/Al Toque/Fotos"))));
+        assert!(!is_one_folder(&entry(4, None, Some("/descargas/Al Toque"))));
+        assert!(!is_one_folder(&entry(1, Some(&["/casa/Fotos"]), None)));
+    }
 }

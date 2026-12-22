@@ -216,12 +216,20 @@ impl App {
         let (app, label) = (self.clone(), label.to_owned());
         self.spawn(async move {
             tokio::time::sleep(PATIENCE).await;
-            app.page_ready(&label);
+            app.show_waiting(&label);
         });
     }
 
     /// La página de esa ventana ya se dibujó.
     pub fn page_ready(self: &Arc<Self>, label: &str) {
+        if label == PANEL {
+            log::write("La interfaz está lista.");
+        }
+        self.show_waiting(label);
+    }
+
+    /// La muestra si se pidió abrirla y todavía no se había hecho.
+    fn show_waiting(self: &Arc<Self>, label: &str) {
         let waiting = {
             let mut waiting = self.windows.waiting.lock();
             waiting.iter().position(|(l, _)| l == label).map(|i| waiting.remove(i))
@@ -352,7 +360,8 @@ impl App {
                     if app.handle.get_webview_window(CORNER).is_none() {
                         app.build(CORNER, "corner", "", |b| {
                             b.inner_size(CORNER_WIDTH, 120.0)
-                                .resizable(false)
+                                // GTK no deja achicar una ventana que la persona no puede cambiar de tamaño.
+                                .resizable(cfg!(target_os = "linux"))
                                 .always_on_top(true)
                                 .skip_taskbar(true)
                                 .focused(false)

@@ -42,7 +42,7 @@ function Panel({ onSignOut }) {
   }, [hub?.name, asking]);
   if (!hub) return null;
   return html`<header class="bar">
-      <a class="brand" href="#/"><img src="/comun/logo.svg" width="32" height="32" alt="" /><span class="ellipsis">${hub.name}</span></a>
+      <a class="brand" href="#/"><img src="/servidor/logo.svg" width="32" height="32" alt="" /><span class="ellipsis">${hub.name}</span></a>
       <nav class="tabs" aria-label=${t('Secciones', 'Sections')}>${pages().map(
         ([key, icon, text]) => html`<a href=${`#/${key}`} aria-current=${key === page ? 'page' : undefined} class=${key === 'ajustes' && 'tab-settings'} aria-label=${key === 'ajustes' ? text : undefined}>
           <${Icon} name=${icon} size="22" /><span>${text}</span>${key === 'equipos' && asking > 0 && html`<b class="count num">${asking}</b>`}</a>`,

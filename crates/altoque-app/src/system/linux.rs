@@ -13,6 +13,10 @@ use super::{Fallen, MenuPeer, Sound};
 mod unix;
 pub use unix::*;
 
+pub fn language() -> Option<String> {
+    ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().filter_map(|name| std::env::var(name).ok()).find(|v| !v.is_empty())
+}
+
 /// Cada escritorio tiene su propio menú contextual: en Linux se envía arrastrando o con `AlToque send`.
 pub fn integrate(_exe: &Path, _peers: &[MenuPeer], _spanish: bool) {}
 

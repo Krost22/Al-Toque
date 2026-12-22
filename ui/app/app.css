@@ -118,7 +118,8 @@ blockquote {
   flex: none;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  /* El icono, la primera línea del texto y los botones, a la misma altura. */
+  align-items: baseline;
   gap: 10px;
   margin: 2px 16px 12px;
   padding: 12px 12px 12px 14px;
@@ -128,8 +129,8 @@ blockquote {
   line-height: 1.4;
 }
 .banner > .icon {
-  align-self: start;
-  margin-top: 1px;
+  position: relative;
+  top: 4px;
   color: var(--accent-text);
 }
 .banner > p {

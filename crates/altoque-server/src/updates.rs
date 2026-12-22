@@ -79,10 +79,10 @@ fn is_shareable(asset: &Asset) -> bool {
             .any(|suffix| name.ends_with(suffix))
 }
 
-/// "AlToque-Servidor-0.3.0-win-x64.exe"
+/// "AlToque-Servidor-win-x64.exe". No lleva la versión para que el enlace de descarga sea siempre el mismo.
 fn own_asset(release: &Release) -> Option<&Asset> {
     let suffix = if cfg!(windows) { ".exe" } else { "" };
-    release.asset(&format!("AlToque-Servidor-{}-{}{suffix}", release.version(), platform()))
+    release.asset(&format!("AlToque-Servidor-{}{suffix}", platform()))
 }
 
 impl Updates {

@@ -140,7 +140,9 @@ impl TestHub {
 
     // ── Navegador ───────────────────────────────────────────────────────────────
 
-    /// Una puerta al servidor por la que todo parece venir de otro equipo: reenvía desde 127.0.0.2, sin salir de este.
+    /// Una puerta al servidor por la que todo parece venir de otro equipo: reenvía desde 127.0.0.2, sin salir de este. En
+    /// macOS esa dirección no existe.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub async fn outside(&self) -> String {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let (door, hub) = (listener.local_addr().unwrap(), self.hub.port());

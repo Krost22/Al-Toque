@@ -291,4 +291,14 @@ async fn los_archivos_quedan_en_los_dos_chats() {
     assert_eq!(sent[0].files.as_ref().unwrap()[0].name, "plano.pdf");
     assert_eq!((received[0].text.as_deref(), received[0].author.as_str()), (Some("el plano"), a.id()));
     assert!(Path::new(received[0].files.as_ref().unwrap()[0].path.as_ref().unwrap()).is_file());
+
+    // Una carpeta es una sola cosa para quien la envía; quien la recibe tiene sus archivos a mano.
+    a.write("Fotos/dos.jpg", 100);
+    let folder = a.write("Fotos/uno.jpg", 100).parent().unwrap().to_path_buf();
+    finished(&a.agent.begin_send(trusted(&b), vec![folder], None)).await;
+    let last = |t: &TestAgent, peer: &str| t.agent.chats.messages(peer).into_iter().filter(done).nth(1);
+    until("la carpeta queda en los dos", || last(&a, b.id()).is_some() && last(&b, a.id()).is_some()).await;
+    let names = |m: Option<ChatMessage>| m.unwrap().files.unwrap().into_iter().map(|f| (f.name, f.folder)).collect::<Vec<_>>();
+    assert_eq!(names(last(&a, b.id())), [("Fotos".to_owned(), true)]);
+    assert_eq!(names(last(&b, a.id())), [("dos.jpg".to_owned(), false), ("uno.jpg".to_owned(), false)]);
 }

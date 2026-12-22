@@ -55,6 +55,7 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/stores", post(create_store))
         .route("/stores/order", post(order_stores))
         .route("/stores/{id}", post(edit_store).delete(remove_store))
+        .route("/stores/{id}/check", post(check_upload))
         .route("/stores/{id}/files/{*path}", put(upload).layer(DefaultBodyLimit::disable()))
         .route("/stores/{id}/folder", post(create_folder))
         .route("/stores/{id}/move", post(move_items))
@@ -477,6 +478,38 @@ struct UploadQuery {
     modified: Option<u64>,
 }
 
+/// Dónde queda lo que se sube, si se puede recibir.
+fn may_upload(store: &Store, path: &str, conflict: Conflict, size: Option<u64>) -> Result<PathBuf> {
+    let target = files::locate(&store.root, path)?;
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    if !index::is_allowed(&store.config().only, &name) {
+        return Err(Failure::bad("kind", name));
+    }
+    if conflict == Conflict::Ask && target.symlink_metadata().is_ok() {
+        return Err(Failure::conflict());
+    }
+    if let (Some(size), Some(free)) = (size, crate::free_bytes(&store.root))
+        && size > free
+    {
+        return Err(Failure::new(StatusCode::INSUFFICIENT_STORAGE, "diskFull"));
+    }
+    Ok(target)
+}
+
+#[derive(Deserialize)]
+struct Check {
+    path: String,
+    size: u64,
+    #[serde(default)]
+    conflict: Conflict,
+}
+
+/// Lo que no es pequeño se pregunta antes de mandarlo: negarse con el archivo en camino corta la conexión, y el navegador
+/// contaría un corte en vez del motivo.
+async fn check_upload(State(hub): Shared, _: Admin, Path(id): Path<String>, Json(new): Json<Check>) -> Result<()> {
+    may_upload(&*find(&hub, &id)?, &new.path, new.conflict, Some(new.size)).map(drop)
+}
+
 /// El cuerpo de la petición es el archivo tal cual.
 async fn upload(
     State(hub): Shared,
@@ -487,20 +520,7 @@ async fn upload(
     body: axum::body::Body,
 ) -> Result<Json<Value>> {
     let store = find(&hub, &id)?;
-    let target = files::locate(&store.root, &path)?;
-    let name = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    if !index::is_allowed(&store.config().only, &name) {
-        return Err(Failure::bad("kind", name));
-    }
-    if query.conflict == Conflict::Ask && target.symlink_metadata().is_ok() {
-        return Err(Failure::conflict());
-    }
-    let length = headers.get(header::CONTENT_LENGTH).and_then(|l| l.to_str().ok()?.parse::<u64>().ok());
-    if let (Some(length), Some(free)) = (length, crate::free_bytes(&store.root))
-        && length > free
-    {
-        return Err(Failure::new(StatusCode::INSUFFICIENT_STORAGE, "diskFull"));
-    }
+    let target = may_upload(&store, &path, query.conflict, super::length_of(&headers))?;
     let mut upload = Upload::create(&target).await?;
     let mut writer = tokio::io::BufWriter::with_capacity(1 << 20, &mut upload.file);
     let mut body = body.into_data_stream();

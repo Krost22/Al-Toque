@@ -84,11 +84,18 @@ pub struct ChatFile {
     /// Ruta local: la de origen al enviar, la recibida al recibir.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// Se envió una carpeta entera: cuenta como una cosa, aunque lleve muchos archivos.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub folder: bool,
 }
 
 impl ChatFile {
     fn at(path: &str) -> Self {
-        Self { name: file_name(path), path: Some(path.to_owned()) }
+        Self { name: file_name(path), path: Some(path.to_owned()), folder: false }
+    }
+
+    fn lost(name: String) -> Self {
+        Self { name, ..Self::default() }
     }
 }
 
@@ -442,9 +449,13 @@ impl ChatStore {
             if mine { &details.sources } else { &details.completed }.iter().map(|p| p.to_string_lossy()).collect();
         // En orden de nombre: los dos lados ven lo mismo, sin importar qué archivo terminó de llegar primero.
         paths.sort_by_cached_key(|p| file_name(p).to_lowercase());
-        let mut files: Vec<_> = paths.iter().take(MAX_FILES_LISTED).map(|p| ChatFile::at(p)).collect();
+        let mut files: Vec<_> = paths
+            .iter()
+            .take(MAX_FILES_LISTED)
+            .map(|p| ChatFile { folder: mine && Path::new(&**p).is_dir(), ..ChatFile::at(p) })
+            .collect();
         if files.is_empty() && !details.first_name.is_empty() {
-            files.push(ChatFile { name: details.first_name, path: None });
+            files.push(ChatFile::lost(details.first_name));
         }
         let id = format!("t{}", info.id);
         let folder = details.folder.map(|f| f.to_string_lossy().into_owned());
@@ -509,7 +520,7 @@ impl ChatStore {
                 }
                 let paths = e.paths.or_else(|| e.first_file.map(|f| vec![f])).unwrap_or_default();
                 let files = if paths.is_empty() {
-                    e.sample_names.into_iter().map(|name| ChatFile { name, path: None }).collect()
+                    e.sample_names.into_iter().map(ChatFile::lost).collect()
                 } else {
                     paths.iter().take(MAX_FILES_LISTED).map(|p| ChatFile::at(p)).collect()
                 };

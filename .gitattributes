@@ -1,0 +1,3 @@
+# Los guiones de Linux y macOS (y el APK, que se arma con uno) no funcionan con finales de línea de Windows.
+*.sh text eol=lf
+*.py text eol=lf

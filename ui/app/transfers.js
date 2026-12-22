@@ -39,7 +39,7 @@ export function status(transfer) {
       if (fromStore) return t('Descargado', 'Downloaded');
       return mine
         ? one ? t(`${who} lo recibió`, `${who} got it`) : t(`${who} los recibió`, `${who} got them`)
-        : t(`Te lo mandó ${who}`, `From ${who}`);
+        : t(`${one ? 'Te lo' : 'Te los'} mandó ${who}`, `From ${who}`);
     case 'partiallyCompleted':
       return t(`Llegaron ${count(filesDone)} de ${count(fileCount)}`, `${count(filesDone)} of ${count(fileCount)} arrived`);
     case 'declined':

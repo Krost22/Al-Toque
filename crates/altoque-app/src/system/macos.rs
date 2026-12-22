@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use altoque_core::log;
 use objc2_app_kit::{NSPasteboard, NSWindow};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSLocale, NSString};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 
 use super::{Fallen, MenuPeer, Sound};
@@ -14,6 +14,11 @@ use super::{Fallen, MenuPeer, Sound};
 #[path = "unix.rs"]
 mod unix;
 pub use unix::*;
+
+/// El idioma que la persona eligió en Ajustes del Sistema: a una app abierta desde el Dock no le llega por el entorno.
+pub fn language() -> Option<String> {
+    NSLocale::preferredLanguages().firstObject().map(|language| language.to_string())
+}
 
 pub fn integrate(_exe: &Path, _peers: &[MenuPeer], _spanish: bool) {}
 

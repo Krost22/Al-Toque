@@ -131,14 +131,14 @@ const trouble = result =>
   })[result];
 
 export function RecentRow({ entry }) {
-  const { id, mine, peerName, names, fileCount, totalBytes, result, error, errorDetail, time, canRetry, canOpen } = entry;
-  const title = fileCount > 1 && names[0] ? t(`${names[0]} y ${count(fileCount - 1)} más`, `${names[0]} and ${count(fileCount - 1)} more`) : names[0] || files(fileCount);
+  const { id, mine, peerName, names, oneFolder, fileCount, totalBytes, result, error, errorDetail, time, canRetry, canOpen } = entry;
+  const title = fileCount > 1 && names[0] && !oneFolder ? t(`${names[0]} y ${count(fileCount - 1)} más`, `${names[0]} and ${count(fileCount - 1)} more`) : names[0] || files(fileCount);
   const wrong = trouble(result), why = error && (result === 'failed' || result === 'partial' || error === 'E_STOPPED') && reason(error, errorDetail);
   return html`<li class="recent">
     <${Face} person=${{ character: entry.character, color: entry.color, name: peerName }} size="34" />
     <div class="recent-text">
       <span class="ellipsis" title=${names.join('\n')}>${title}</span>
-      <span class="hint ellipsis">${mine ? t(`Para ${peerName}`, `To ${peerName}`) : t(`De ${peerName}`, `From ${peerName}`)}, ${wrong ? html`<em>${wrong}</em>` : bytes(totalBytes)}, ${ago(time)}</span>
+      <span class="hint">${mine ? t(`Para ${peerName}`, `To ${peerName}`) : t(`De ${peerName}`, `From ${peerName}`)}, ${oneFolder && `${files(fileCount)}, `}${wrong ? html`<em>${wrong}</em>` : bytes(totalBytes)}, ${ago(time)}</span>
       ${why && html`<span class="hint">${capital(why)}</span>`}
     </div>
     ${canOpen && html`<${Button} icon="folder" kind="quiet" size="small" aria-label=${t('Ver en la carpeta', 'Show in folder')} title=${t('Ver en la carpeta', 'Show in folder')}

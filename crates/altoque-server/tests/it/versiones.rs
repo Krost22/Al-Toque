@@ -15,6 +15,8 @@ use serde_json::json;
 
 use crate::comun::*;
 use crate::servidor::TestHub;
+#[cfg(unix)]
+use crate::servidor::cookie;
 
 /// GitHub de mentira: una versión con esos archivos. Cuenta cuántas veces se descargó cada cosa.
 struct GitHub {
@@ -63,7 +65,7 @@ async fn github(version: &str, files: Vec<(String, Vec<u8>)>, tampered: bool) ->
 async fn reparte_una_sola_descarga_a_toda_la_red() {
     let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 241) as u8).collect();
     let name = "AlToque-9.0.0-win-x64-full.nupkg";
-    let own = "AlToque-Servidor-9.0.0-win-x64.exe";
+    let own = "AlToque-Servidor-win-x64.exe";
     let github = github("9.0.0", vec![(name.into(), data.clone()), (own.into(), b"servidor".to_vec())], false).await;
     let hub = TestHub::updating(&github.url, None);
     hub.hub.updates.check(&hub.hub).await;
@@ -96,8 +98,7 @@ async fn lo_que_no_es_lo_publicado_no_se_reparte_ni_se_instala() {
     let exe = exe.path().join("servidor.exe");
     std::fs::write(&exe, "viejo").unwrap();
     let name = "AlToque-9.0.0-linux-x64-portable.tar.gz";
-    let own = own_name("9.0.0");
-    let github = github("9.0.0", vec![(name.into(), vec![1; 5000]), (own, vec![2; 5000])], true).await;
+    let github = github("9.0.0", vec![(name.into(), vec![1; 5000]), (own_name(), vec![2; 5000])], true).await;
     let hub = TestHub::updating(&github.url, Some(exe.clone()));
     hub.hub.updates.check_now(&hub.hub).await;
     assert_eq!(std::fs::read_to_string(&exe).unwrap(), "viejo");
@@ -113,14 +114,14 @@ async fn lo_que_no_es_lo_publicado_no_se_reparte_ni_se_instala() {
     assert_eq!(std::fs::read_dir(hub.dir().join("datos/actualizaciones")).unwrap().count(), 0);
 }
 
-fn own_name(version: &str) -> String {
-    format!("AlToque-Servidor-{version}-{}{}", platform(), if cfg!(windows) { ".exe" } else { "" })
+fn own_name() -> String {
+    format!("AlToque-Servidor-{}{}", platform(), if cfg!(windows) { ".exe" } else { "" })
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn se_actualiza_solo() {
     let new = std::fs::read(env!("CARGO_BIN_EXE_altoque-servidor")).unwrap();
-    let github = github("9.0.0", vec![(own_name("9.0.0"), new.clone())], false).await;
+    let github = github("9.0.0", vec![(own_name(), new.clone())], false).await;
     let dir = tempfile::tempdir().unwrap();
     let exe = dir.path().join("altoque-servidor.exe");
     std::fs::write(&exe, "viejo").unwrap();
@@ -132,4 +133,37 @@ async fn se_actualiza_solo() {
     tokio::time::timeout(Duration::from_secs(5), hub.hub.restart.notified()).await.expect("pide reiniciarse");
     assert!(std::fs::read(&exe).unwrap() == new);
     assert_eq!(names_in(dir.path()), ["altoque-servidor.anterior.exe", "altoque-servidor.exe"]);
+}
+
+/// Con el programa de verdad: se cambia por la versión nueva y abre esa, no la que acaba de apartar.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn despues_de_actualizarse_abre_la_nueva() {
+    // La «versión nueva» es un guion que anota con qué lo abrieron.
+    let new = "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 9.0.0; else echo \"$@\" > \"$0.abierto\"; fi\n";
+    let github = github("9.0.0", vec![(own_name(), new.into())], false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("altoque-servidor");
+    std::fs::copy(env!("CARGO_BIN_EXE_altoque-servidor"), &exe).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let arguments =
+        ["--datos", dir.path().join("datos").to_str().unwrap(), "--puerto", &port.to_string(), "--solo-aqui"].map(str::to_owned);
+    let mut running = std::process::Command::new(&exe)
+        .args(&arguments)
+        .env("ALTOQUE_VERSIONES", &github.url)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    until("atiende", || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()).await;
+
+    let browser = TestHub::new();
+    let ask = |path: &str, cookie: &str, body: &str| {
+        let headers = [("x-altoque", "1"), ("content-type", "application/json"), ("cookie", cookie)];
+        browser.request(http::Method::POST, &format!("http://127.0.0.1:{port}{path}"), &headers, body.into())
+    };
+    let session = cookie(&ask("/api/admin/setup", "", r#"{"name":"Oficina","password":"una clave larga"}"#));
+    ask("/api/admin/update", &session, "{}");
+    let opened = dir.path().join("altoque-servidor.abierto");
+    until("abre la nueva", || std::fs::read_to_string(&opened).is_ok_and(|said| said.trim() == arguments.join(" "))).await;
+    assert!(running.wait().unwrap().success());
 }

@@ -16,7 +16,7 @@ export const kindName = kind =>
   })[kind];
 
 export const kindIcon = kind =>
-  ({ document: 'fileText', image: 'image', video: 'video', audio: 'music', archive: 'archive', program: 'program' })[kind] || 'file';
+  ({ document: 'fileText', image: 'image', video: 'video', audio: 'music', archive: 'archive', program: 'program', folder: 'folder' })[kind] || 'file';
 
 export const extension = name => (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '');
 

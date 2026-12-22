@@ -55,6 +55,7 @@
   --archive: #a0750f;
   --program: #128793;
   --other: #77739a;
+  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235e5a80' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6l6-6'/%3E%3C/svg%3E");
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -90,6 +91,7 @@
   --archive: #e2b84f;
   --program: #4fcbd6;
   --other: #a5a1ca;
+  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b9b4dc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6l6-6'/%3E%3C/svg%3E");
 }
 
 *,
@@ -331,6 +333,14 @@ textarea {
   background: var(--surface);
   color: var(--text);
   font-size: 15px;
+}
+/* Sin esto, Linux y macOS lo dibujan a su manera. */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 36px;
+  background: var(--surface) var(--arrow) no-repeat right 11px center / 16px;
+  text-overflow: ellipsis;
 }
 input::placeholder,
 textarea::placeholder {

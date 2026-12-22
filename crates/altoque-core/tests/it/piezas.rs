@@ -2,7 +2,8 @@
 
 use std::net::SocketAddrV4;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use altoque_core::discovery::code::{self, ConnectionCode};
 use altoque_core::discovery::{Advert, DiscoveryHandler, DiscoveryService, Hint, Packet, network};
@@ -565,13 +566,25 @@ fn lo_recibido_lleva_la_marca_de_internet() {
 struct Radar {
     port: u16,
     alias: Option<&'static str>,
+    hidden: AtomicBool,
     hints: std::sync::Mutex<Vec<Hint>>,
     byes: std::sync::Mutex<Vec<String>>,
 }
 
+impl Radar {
+    fn new(port: u16, alias: Option<&'static str>) -> Arc<Self> {
+        Arc::new(Self { port, alias, hidden: Default::default(), hints: Default::default(), byes: Default::default() })
+    }
+
+    fn find(&self, id: &str) -> Option<Hint> {
+        self.hints.lock().unwrap().iter().find(|h| h.device_id == id).cloned()
+    }
+}
+
 impl DiscoveryHandler for Radar {
     fn advert(&self) -> Option<Advert> {
-        Some(Advert { port: self.port, alias: self.alias.map(Into::into), ..Advert::default() })
+        let shown = !self.hidden.load(Ordering::Relaxed);
+        shown.then(|| Advert { port: self.port, alias: self.alias.map(Into::into), ..Advert::default() })
     }
 
     fn exclude_virtual(&self) -> bool {
@@ -592,21 +605,38 @@ async fn dos_equipos_se_encuentran() {
     network::stay_here();
     let port = 47_000 + u16::from(random_bytes::<1>()[0]);
     let (id_a, id_b) = (new_id(), new_id());
-    let radar = |port, alias| Arc::new(Radar { port, alias, hints: Default::default(), byes: Default::default() });
-    let (on_a, on_b) = (radar(1111, Some("Laura")), radar(2222, None));
+    let (on_a, on_b) = (Radar::new(1111, Some("Laura")), Radar::new(2222, None));
     let a = DiscoveryService::start(&id_a, port, on_a.clone()).unwrap();
     let b = DiscoveryService::start(&id_b, port, on_b.clone()).unwrap();
-    let find = |radar: &Radar, id: &str| radar.hints.lock().unwrap().iter().find(|h| h.device_id == id).cloned();
     b.query();
-    super::comun::until("Andrés ve a Laura", || find(&on_b, &id_a).is_some()).await;
+    super::comun::until("Andrés ve a Laura", || on_b.find(&id_a).is_some()).await;
     a.query();
-    super::comun::until("Laura ve a Andrés", || find(&on_a, &id_b).is_some()).await;
-    let laura = find(&on_b, &id_a).unwrap();
+    super::comun::until("Laura ve a Andrés", || on_a.find(&id_b).is_some()).await;
+    let laura = on_b.find(&id_a).unwrap();
     assert_eq!((laura.alias.as_deref(), laura.addr.port()), (Some("Laura"), 1111));
-    let andres = find(&on_a, &id_b).unwrap();
+    let andres = on_a.find(&id_b).unwrap();
     assert_eq!((andres.alias, andres.addr.port()), (None, 2222));
     a.stop();
     super::comun::until("Laura se despide", || on_b.byes.lock().unwrap().contains(&id_a)).await;
+}
+
+/// El servidor y la app pueden estar en la misma computadora y en el mismo puerto: quien llega después también oye las
+/// respuestas a lo que pregunta, sin esperar a que los demás vuelvan a anunciarse.
+#[tokio::test(flavor = "multi_thread")]
+async fn dos_programas_comparten_el_puerto() {
+    network::stay_here();
+    let port = 47_600 + u16::from(random_bytes::<1>()[0]);
+    let (id_a, id_b) = (new_id(), new_id());
+    let (first, second) = (Radar::new(1111, None), Radar::new(2222, None));
+    first.hidden.store(true, Ordering::Relaxed);
+    let _first = DiscoveryService::start(&id_a, port, first.clone()).unwrap();
+    // Mientras se anuncia al empezar no se le ve, y no vuelve a hacerlo antes de 30 s: solo queda que conteste.
+    tokio::time::sleep(Duration::from_millis(4500)).await;
+    first.hidden.store(false, Ordering::Relaxed);
+    let _second = DiscoveryService::start(&id_b, port, second.clone()).unwrap();
+    let started = Instant::now();
+    super::comun::until("contesta", || second.find(&id_a).is_some()).await;
+    assert!(started.elapsed() < Duration::from_secs(20), "tardó {:?}", started.elapsed());
 }
 
 /// Al cerrar la app los demás dejan de verla enseguida: se despide antes de dejar de escuchar.
@@ -614,7 +644,7 @@ async fn dos_equipos_se_encuentran() {
 async fn al_cerrar_se_despide() {
     network::stay_here();
     let port = 47_300 + u16::from(random_bytes::<1>()[0]);
-    let radar = Arc::new(Radar { port: 3333, alias: None, hints: Default::default(), byes: Default::default() });
+    let radar = Radar::new(3333, None);
     let _watching = DiscoveryService::start(&new_id(), port, radar.clone()).unwrap();
     let dir = tempdir().unwrap();
     let options = AgentOptions {

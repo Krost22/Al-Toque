@@ -33,7 +33,7 @@ pub fn main() -> ExitCode {
     ExitCode::from(start())
 }
 
-/// La entrada cuando la app va en su propia biblioteca: así son los paquetes de Linux (ver `launcher.rs`).
+/// La entrada cuando la app va en su propia biblioteca: así son los paquetes de Linux (ver `altoque-launcher`).
 #[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
 pub extern "C" fn altoque_main() -> std::ffi::c_int {

@@ -1,13 +1,17 @@
 //! Quién puede administrar. En el navegador, con contraseña; desde la app, los equipos a los que se les dio permiso.
 
 use std::collections::HashMap;
+use std::io;
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use altoque_core::discovery::network;
+use altoque_core::log;
 use altoque_core::security::{base32, random_bytes, same_bytes, sha256};
 use axum::extract::FromRequestParts;
+use chrono::Utc;
 use http::request::Parts;
 use http::{HeaderMap, Method, StatusCode, header};
 use parking_lot::Mutex;
@@ -17,12 +21,13 @@ use tokio::sync::Semaphore;
 
 use super::Caller;
 use crate::Hub;
-use crate::config::Password;
+use crate::config::{Password, Saved};
 use crate::failure::{Failure, Result};
 
 const COOKIE: &str = "altoque";
+const DAY: i64 = 24 * 3600;
 /// Se renueva mientras se use el panel.
-const SESSION: Duration = Duration::from_secs(7 * 24 * 3600);
+const SESSION: i64 = 7 * DAY;
 const ROUNDS: u32 = 600_000;
 pub const MIN_PASSWORD: usize = 8;
 const FREE_ATTEMPTS: u32 = 5;
@@ -35,8 +40,9 @@ struct Attempts {
 }
 
 pub struct Auth {
-    /// Por el SHA-256 de su ficha, con cuándo vence.
-    sessions: Mutex<HashMap<[u8; 32], Instant>>,
+    /// Por el SHA-256 de su ficha, con el segundo en que vence. Se guardan porque el servidor se reinicia solo al
+    /// actualizarse, y quien lo administra no tiene por qué notarlo.
+    sessions: Saved<HashMap<String, i64>>,
     attempts: Mutex<HashMap<IpAddr, Attempts>>,
     /// Comprobar una contraseña cuesta procesador a propósito: de a dos.
     turns: Semaphore,
@@ -44,16 +50,8 @@ pub struct Auth {
     pub setup_code: String,
 }
 
-impl Default for Auth {
-    fn default() -> Self {
-        let text = base32::encode(&random_bytes::<5>()).to_uppercase();
-        Self {
-            sessions: Mutex::default(),
-            attempts: Mutex::default(),
-            turns: Semaphore::new(2),
-            setup_code: format!("{}-{}", &text[..4], &text[4..]),
-        }
-    }
+fn fingerprint(token: &str) -> String {
+    hex::encode(sha256(token.as_bytes()))
 }
 
 fn derive(password: &str, salt: &[u8], rounds: u32) -> [u8; 32] {
@@ -66,6 +64,21 @@ pub fn hash_password(password: &str) -> Password {
 }
 
 impl Auth {
+    pub fn new(sessions: PathBuf) -> io::Result<Self> {
+        let text = base32::encode(&random_bytes::<5>()).to_uppercase();
+        // Si el archivo se dañó, basta con volver a entrar.
+        let sessions = Saved::load(sessions.clone()).or_else(|_| {
+            std::fs::remove_file(&sessions)?;
+            Saved::load(sessions)
+        })?;
+        Ok(Self {
+            sessions,
+            attempts: Mutex::default(),
+            turns: Semaphore::new(2),
+            setup_code: format!("{}-{}", &text[..4], &text[4..]),
+        })
+    }
+
     /// ¿Cuántos segundos tiene que esperar esa dirección para volver a probar?
     fn check_wait(&self, ip: IpAddr) -> Result<()> {
         let attempts = self.attempts.lock();
@@ -120,38 +133,56 @@ impl Auth {
     /// Abre una sesión. Devuelve la cabecera con su cookie.
     pub fn open(&self, secure: bool) -> String {
         let token = hex::encode(random_bytes::<32>());
-        let mut sessions = self.sessions.lock();
-        sessions.retain(|_, until| *until > Instant::now());
-        sessions.insert(sha256(token.as_bytes()), Instant::now() + SESSION);
-        cookie(&token, SESSION.as_secs(), secure)
+        let now = Utc::now().timestamp();
+        self.sessions.touch(|all| {
+            all.retain(|_, until| *until > now);
+            all.insert(fingerprint(&token), now + SESSION);
+        });
+        self.keep_sessions();
+        cookie(&token, SESSION, secure)
     }
 
     pub fn close(&self, headers: &HeaderMap, secure: bool) -> String {
-        if let Some(token) = token(headers) {
-            self.sessions.lock().remove(&sha256(token.as_bytes()));
+        let closed = token(headers).and_then(|token| self.sessions.touch(|all| all.remove(&fingerprint(token))));
+        if closed.is_some() {
+            self.keep_sessions();
         }
         cookie("", 0, secure)
     }
 
     /// Cierra todas (cambió la contraseña).
     pub fn close_all(&self) {
-        self.sessions.lock().clear();
+        if !self.sessions.touch(std::mem::take).is_empty() {
+            self.keep_sessions();
+        }
+    }
+
+    fn keep_sessions(&self) {
+        if let Err(error) = self.sessions.save() {
+            log::write(format!("No se pudieron guardar las sesiones del panel: {error}"));
+        }
     }
 
     fn is_open(&self, headers: &HeaderMap) -> bool {
         let Some(token) = token(headers) else { return false };
-        let mut sessions = self.sessions.lock();
-        match sessions.get_mut(&sha256(token.as_bytes())).filter(|until| **until > Instant::now()) {
-            Some(until) => {
-                *until = Instant::now() + SESSION;
-                true
+        let (key, now) = (fingerprint(token), Utc::now().timestamp());
+        let renewed = self.sessions.touch(|all| {
+            let until = all.get_mut(&key).filter(|until| **until > now)?;
+            // Una vez al día alcanza, y así no se escribe en el disco con cada clic.
+            let due = now + SESSION - *until > DAY;
+            if due {
+                *until = now + SESSION;
             }
-            None => false,
+            Some(due)
+        });
+        if renewed == Some(true) {
+            self.keep_sessions();
         }
+        renewed.is_some()
     }
 }
 
-fn cookie(token: &str, seconds: u64, secure: bool) -> String {
+fn cookie(token: &str, seconds: i64, secure: bool) -> String {
     let secure = if secure { "; Secure" } else { "" };
     format!("{COOKIE}={token}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Strict{secure}")
 }

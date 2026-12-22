@@ -13,6 +13,10 @@ name = "altoque_server"
 name = "altoque-servidor"
 path = "src/main.rs"
 
+# La misma que usa tauri para la versión personal.
+[target."cfg(windows)".build-dependencies]
+tauri-winres = "0.3.7"
+
 [dependencies]
 altoque-core = { path = "../altoque-core", features = ["thumbs"] }
 axum = { version = "0.8.9", default-features = false, features = ["form", "http1", "json", "query", "tokio"] }

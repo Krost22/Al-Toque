@@ -48,6 +48,11 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> Saved<T> {
     pub fn touch<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
         change(&mut self.value.lock())
     }
+
+    /// Guarda lo que se haya cambiado con `touch`.
+    pub fn save(&self) -> io::Result<()> {
+        self.update(|_| ())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

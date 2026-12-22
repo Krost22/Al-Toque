@@ -24,7 +24,7 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use http::{HeaderValue, header};
+use http::{HeaderMap, HeaderValue, header};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -37,9 +37,12 @@ use tokio_rustls::rustls::server::Acceptor;
 use tower::ServiceExt;
 
 use crate::Hub;
+use crate::failure::Failure;
 
 const HANDSHAKE: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 4096;
+/// Hasta este tamaño, una petición se recibe entera antes de decidir nada.
+const SMALL: usize = 64 << 10;
 /// Primer byte de una conexión TLS.
 const TLS_HANDSHAKE: u8 = 0x16;
 
@@ -71,6 +74,21 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .with_state(hub)
 }
 
+fn length_of(headers: &HeaderMap) -> Option<u64> {
+    headers.get(header::CONTENT_LENGTH)?.to_str().ok()?.parse().ok()
+}
+
+/// Si se contesta que no con el cuerpo todavía en camino, la conexión se corta y quien pregunta no llega a leer el motivo. Lo
+/// pequeño se espera; lo grande pregunta antes de mandarse (`admin::check_upload`).
+async fn settle(request: Request) -> Option<Request> {
+    if !length_of(request.headers()).is_some_and(|length| (1..=SMALL as u64).contains(&length)) {
+        return Some(request);
+    }
+    let (parts, body) = request.into_parts();
+    let body = timeout(HANDSHAKE, axum::body::to_bytes(body, SMALL)).await.ok()?.ok()?;
+    Some(Request::from_parts(parts, Body::from(body)))
+}
+
 /// Revisa de dónde vienen las peticiones del navegador y pone las cabeceras de seguridad comunes.
 async fn guard(State(hub): State<Arc<Hub>>, request: Request, next: Next) -> Response {
     if matches!(request.extensions().get(), Some(Caller::Browser { .. }))
@@ -78,6 +96,7 @@ async fn guard(State(hub): State<Arc<Hub>>, request: Request, next: Next) -> Res
     {
         return failure.into_response();
     }
+    let Some(request) = settle(request).await else { return Failure::bad("interrupted", "").into_response() };
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));

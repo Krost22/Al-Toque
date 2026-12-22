@@ -7,6 +7,8 @@ import { html, shared, t, useState } from '/comun/core.js';
 import { Problem, post, problemOf } from './api.js';
 
 const AT_ONCE = 3;
+/** Desde este tamaño se pregunta antes de mandar: el servidor no puede decir que no a mitad de un archivo sin cortar la conexión. */
+const ASK_FIRST = 64 * 1024;
 
 /** Lo que se está subiendo: { where, total, bytes, sent, done, failed, skipped, stopped }. */
 const batch = shared(null);
@@ -54,10 +56,12 @@ export async function dropped(event) {
 
 // ── Subir ───────────────────────────────────────────────────────────────────────
 
-function send(task, conflict) {
+async function send(task, conflict) {
+  const { store, folder, file } = task, path = [folder, task.path].filter(Boolean).join('/');
+  if (file.size > ASK_FIRST) await post(`/api/admin/stores/${store.id}/check`, { path, size: file.size, conflict });
+  if (batch.get()?.stopped) throw new Problem('stopped');
   return new Promise((resolve, reject) => {
-    const request = new XMLHttpRequest(), { store, folder, file, path } = task;
-    const target = [folder, path].filter(Boolean).join('/').split('/').map(encodeURIComponent).join('/');
+    const request = new XMLHttpRequest(), target = path.split('/').map(encodeURIComponent).join('/');
     request.open('PUT', `/api/admin/stores/${store.id}/files/${target}?conflict=${conflict}&modified=${file.lastModified}`);
     request.setRequestHeader('x-altoque', '1');
     request.upload.onprogress = event => {

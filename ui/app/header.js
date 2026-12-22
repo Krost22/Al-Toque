@@ -13,9 +13,9 @@ import { go } from './route.js';
 export function receiving(mine) {
   if (mine.paused) return ['alert', t('En pausa: la red es pública', 'Paused: this network is public')];
   if (mine.mode === 'nobody') return ['off', t('No recibes de nadie', 'Nobody can send to you')];
-  if (mine.mode === 'contacts') return ['on', t('Te pueden enviar tus compañeros', 'Your contacts can send to you')];
+  if (mine.mode === 'contacts') return ['on', t('Recibes de tus compañeros', 'Your contacts can send to you')];
   const left = (new Date(mine.everyoneUntil) - Date.now()) / 1000;
-  return ['open', mine.everyoneUntil && left > 0 ? t(`Te puede enviar cualquiera por ${duration(left)}`, `Anyone can send to you for ${duration(left)}`) : t('Te puede enviar cualquiera', 'Anyone can send to you')];
+  return ['open', mine.everyoneUntil && left > 0 ? t(`Recibes de todos por ${duration(left)}`, `Anyone can send for ${duration(left)}`) : t('Recibes de todos', 'Anyone can send to you')];
 }
 
 export function chooseMode(anchor, mine) {

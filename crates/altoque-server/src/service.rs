@@ -10,7 +10,7 @@ pub use windows::{data_dir, install, opened_by_double_click, run, uninstall};
 /// Solo Windows abre los servicios de una forma especial; en los demás es el mismo programa de siempre.
 #[cfg(not(windows))]
 pub fn run(port: Option<u16>) -> Result<(), String> {
-    super::console(data_dir(), port)
+    super::console(data_dir(), port, false)
 }
 
 #[cfg(not(windows))]
@@ -349,7 +349,7 @@ mod windows {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use altoque_core::info;
 
@@ -379,7 +379,7 @@ mod linux {
             .and_then(|()| std::fs::create_dir_all(DATA))
             .map_err(|e| e.to_string())?;
         let own = std::env::current_exe().map_err(|e| e.to_string())?;
-        if own != PathBuf::from(PROGRAM) {
+        if own != Path::new(PROGRAM) {
             let _ = std::fs::remove_file(PROGRAM);
             std::fs::copy(&own, PROGRAM).map_err(|e| format!("No se pudo copiar el programa: {e}"))?;
         }

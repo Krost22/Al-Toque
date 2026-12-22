@@ -1,13 +1,17 @@
 //! El panel y los almacenes desde un navegador, y todo lo que no se puede hacer.
 
 use std::io::Read;
+use std::net::Ipv4Addr;
+use std::time::Duration;
 
 use altoque_core::hub::Rules;
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 use crate::comun::until;
-use crate::servidor::{TestHub, cookie};
+use crate::servidor::TestHub;
 
 fn names(page: &Value) -> Vec<&str> {
     page["items"].as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap()).collect()
@@ -87,7 +91,7 @@ async fn la_primera_vez_desde_otro_equipo_hace_falta_el_codigo() {
     assert!(done.header("set-cookie").contains("; Secure") && done.header("set-cookie").contains("HttpOnly"));
     assert_eq!(setup(&secure, &code).json()["error"], "configured");
     // La sesión vale por HTTPS; por HTTP desde la red, no.
-    let cookie = cookie(&done);
+    let cookie = crate::servidor::cookie(&done);
     let overview = |base: &str| hub.request(Method::GET, &format!("{base}/api/admin/overview"), &[("cookie", &cookie)], vec![]);
     assert_eq!(overview(&secure).json()["name"], "Casa");
     assert_eq!(overview(&plain).status, StatusCode::UNAUTHORIZED);
@@ -194,6 +198,36 @@ async fn subir_ordenar_y_borrar_desde_el_panel() {
     assert_eq!(std::fs::read_dir(hub.dir().join("datos/almacenes-quitados")).unwrap().count(), 1);
 }
 
+/// Una petición puede llegar a pedazos. Aunque se le diga que no, quien la manda tiene que poder leer por qué y seguir.
+#[tokio::test(flavor = "multi_thread")]
+async fn decir_que_no_no_corta_la_conexion() {
+    let hub = TestHub::new();
+    let session = hub.claim();
+    let (id, port) = (hub.store("Planos", false, &["a.txt"]).await, hub.hub.port());
+    let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+    for _ in 0..3 {
+        let target = format!("PUT /api/admin/stores/{id}/files/a.txt?conflict=ask HTTP/1.1\r\nhost: localhost:{port}");
+        let headers = format!("x-altoque: 1\r\ncookie: {}\r\ncontent-length: 3", session.cookie);
+        socket.write_all(format!("{target}\r\n{headers}\r\n\r\n").as_bytes()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        socket.write_all(b"uno").await.unwrap();
+        let mut reply = Vec::new();
+        while !reply.ends_with(b"}") {
+            assert!(socket.read_buf(&mut reply).await.unwrap() > 0, "se cortó: {}", String::from_utf8_lossy(&reply));
+        }
+        assert!(reply.starts_with(b"HTTP/1.1 409"), "{}", String::from_utf8_lossy(&reply));
+    }
+
+    // Lo grande se pregunta antes de mandarlo.
+    let check =
+        |path: &str, size: u64| session.post(&format!("/api/admin/stores/{id}/check"), &json!({ "path": path, "size": size }));
+    assert_eq!(check("b.txt", 5).status, StatusCode::OK);
+    assert_eq!(check("a.txt", 5).json()["error"], "exists");
+    assert_eq!(check("b.txt", 1 << 60).json()["error"], "diskFull");
+    assert_eq!(check("../b.txt", 5).status, StatusCode::BAD_REQUEST);
+    assert!(!hub.root(&id).join("b.txt").exists());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn las_subidas_que_corto_un_apagon_se_limpian() {
     let mut hub = TestHub::new();
@@ -273,7 +307,30 @@ async fn ajustes_y_reglas_quedan_guardados() {
         ..Rules::default()
     };
     assert_eq!(config.rules, expected);
-    // Las sesiones no sobreviven a un reinicio.
+    // Al reiniciarse (también lo hace para actualizarse) no hay que volver a entrar…
+    let overview = |hub: &TestHub| hub.request(Method::GET, &hub.url("/api/admin/overview"), &[("cookie", &cookie)], vec![]);
+    assert_eq!(overview(&hub).status, StatusCode::OK);
+    // …salvo que mientras tanto se haya olvidado la contraseña.
+    hub.hub.config.update(|c| c.password = None).unwrap();
+    hub.restart().await;
+    assert_eq!(overview(&hub).status, StatusCode::UNAUTHORIZED);
+    assert_eq!(std::fs::read_to_string(hub.dir().join("datos/sesiones.json")).unwrap().trim(), "{}");
+}
+
+/// En el disco no queda nada con lo que se pueda entrar, y salir del panel vale para siempre.
+#[tokio::test(flavor = "multi_thread")]
+async fn las_sesiones_se_guardan_sin_la_ficha() {
+    let mut hub = TestHub::new();
+    let session = hub.claim();
+    let cookie = session.cookie.clone();
+    let token = cookie.split_once('=').unwrap().1.to_owned();
+    let saved = std::fs::read_to_string(hub.dir().join("datos/sesiones.json")).unwrap();
+    assert!(saved.len() > 64 && !saved.contains(&token), "{saved}");
+    session.done("/api/admin/logout", &json!({}));
+    hub.restart().await;
     let overview = hub.request(Method::GET, &hub.url("/api/admin/overview"), &[("cookie", &cookie)], vec![]);
     assert_eq!(overview.status, StatusCode::UNAUTHORIZED);
+    // Un archivo dañado no impide abrir el servidor.
+    std::fs::write(hub.dir().join("datos/sesiones.json"), "{ esto no es").unwrap();
+    hub.restart().await;
 }

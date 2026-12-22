@@ -43,7 +43,7 @@ function Page() {
   const [page, id, path] = where, store = page === 'ver' ? hub.stores.find(s => s.id === id) : only;
   return html`<div class="public">
     <header class="bar">
-      <a class="brand" href="#/"><img src="/comun/logo.svg" width="32" height="32" alt="" /><span>${hub.name}</span></a>
+      <a class="brand" href="#/"><img src="/servidor/logo.svg" width="32" height="32" alt="" /><span>${hub.name}</span></a>
       <a class="btn small" href=${APP} target="_blank" rel="noreferrer"><${Icon} name="download" size="16" />${t('Bajar la app', 'Get the app')}</a>
     </header>
     <main class="page">

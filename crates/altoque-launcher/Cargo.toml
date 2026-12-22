@@ -1,0 +1,10 @@
+[package]
+name = "altoque-launcher"
+description = "Al Toque en Linux: abre la app, o explica qué le falta al sistema para poder abrirla"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

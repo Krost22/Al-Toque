@@ -58,7 +58,9 @@ function Files({ peer, message, running }) {
   const { id, mine, names, fileCount, totalBytes, result } = message;
   const pictures = names.length > 0 && names.length === fileCount && fileCount <= 20 && names.every(f => f.kind === 'image') && (!result || result === 'ok');
   const open = (index, folder) => openCarefully(sure => call('open_chat_file', { peer, message: id, index, folder, sure }), names[index].name);
-  const wrong = RESULT()[result], first = names.findIndex(file => file.here), rest = fileCount - Math.min(3, names.length);
+  // Con carpetas, lo que no cabe se cuenta por cosas enviadas; cuántos archivos eran se dice abajo.
+  const folders = names.some(f => f.kind === 'folder'), rest = (folders ? names.length : fileCount) - Math.min(3, names.length);
+  const wrong = RESULT()[result], first = names.findIndex(file => file.here);
   return html`
     ${pictures && html`<${Photos} peer=${peer} message=${message} />`}
     ${(!pictures || !names.some(file => file.seen)) && html`<ul class="attached">
@@ -71,7 +73,7 @@ function Files({ peer, message, running }) {
             state=${running.state === 'transferring' ? 'run' : running.state === 'reconnecting' ? 'pause' : 'wait'} />
           <span class="hint grow num">${pace(running).join(', ') || status(running)}</span>
           <${Button} icon="close" kind="quiet" size="small" aria-label=${t('Cancelar', 'Cancel')} onClick=${() => cancel(running)} /></div>`
-      : html`<p class="attached-foot hint"><span class=${cls('grow', wrong && 'wrong')}>${wrong ?? bytes(totalBytes)}</span>
+      : html`<p class="attached-foot hint"><span class=${cls('grow', wrong && 'wrong')}>${wrong ?? (folders ? `${files(fileCount)}, ${bytes(totalBytes)}` : bytes(totalBytes))}</span>
           ${first >= 0 && html`<${Button} icon="folder" kind="quiet" size="small" aria-label=${t('Ver en la carpeta', 'Show in folder')} title=${t('Ver en la carpeta', 'Show in folder')}
             onClick=${() => open(first, true)} />`}</p>`}`;
 }

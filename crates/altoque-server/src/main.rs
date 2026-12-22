@@ -125,7 +125,9 @@ async fn serve(
     stop: impl Future<Output = ()>,
 ) -> Result<bool, String> {
     let paths = AppPaths::create(data, false).map_err(|e| format!("No se puede usar la carpeta {}: {e}", data.display()))?;
-    let exe = std::env::current_exe().ok().filter(|_| !cfg!(debug_assertions));
+    // Al desarrollar no se cambia a sí mismo, salvo que se esté ensayando justo eso.
+    let updates_itself = !cfg!(debug_assertions) || std::env::var_os("ALTOQUE_VERSIONES").is_some();
+    let exe = std::env::current_exe().ok().filter(|_| updates_itself);
     let options = Options { port: port.unwrap_or(info::HUB_PORT), exe, local_only, ..Options::new(paths) };
     let port = options.port;
     let hub = Hub::new(options).map_err(|e| format!("No se pudo abrir el servidor: {e}"))?;
@@ -146,10 +148,12 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 
 /// En una ventana, hasta Ctrl+C.
 fn console(data: PathBuf, port: Option<u16>, local_only: bool) -> Result<(), String> {
+    // Ahora y no al final: después de actualizarse, Linux contesta con la ruta del programa viejo.
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     log::set_echo(|line| println!("  {line}"));
     let ready = |hub: &Arc<Hub>| {
         println!("\n  Panel en este equipo:  http://localhost:{}/admin", hub.port());
-        for address in hub.addresses() {
+        for address in hub.addresses().iter().filter(|_| !local_only) {
             println!("  En la red:             {address}");
         }
         if hub.config.read(|c| c.password.is_none()) {
@@ -161,7 +165,7 @@ fn console(data: PathBuf, port: Option<u16>, local_only: bool) -> Result<(), Str
         println!("  Ctrl+C para cerrarlo.\n");
     };
     let restart = runtime()?.block_on(serve(&data, port, local_only, ready, quit_signal()))?;
-    if restart { reopen() } else { Ok(()) }
+    if restart { reopen(&exe) } else { Ok(()) }
 }
 
 async fn quit_signal() {
@@ -180,8 +184,8 @@ async fn quit_signal() {
 }
 
 /// Abre la versión recién instalada con los mismos argumentos.
-fn reopen() -> Result<(), String> {
-    let mut command = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+fn reopen(exe: &Path) -> Result<(), String> {
+    let mut command = std::process::Command::new(exe);
     command.args(std::env::args_os().skip(1));
     #[cfg(unix)]
     {

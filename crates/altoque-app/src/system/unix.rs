@@ -54,7 +54,3 @@ pub fn launch(program: &str, arguments: &[&OsStr]) -> io::Result<()> {
     std::thread::spawn(move || child.wait());
     Ok(())
 }
-
-pub fn language() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().filter_map(|name| std::env::var(name).ok()).find(|v| !v.is_empty())
-}

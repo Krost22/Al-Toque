@@ -15,6 +15,8 @@
   },
   "bundle": {
     "active": false,
+    "publisher": "KrostGames",
+    "copyright": "© 2026 KrostGames • Eduardo Mogollon Salcedo",
     "icon": [
       "icons/icon.ico",
       "icons/icon.png"

@@ -3,7 +3,7 @@
 //! El motor lo actualiza desde varias tareas; la interfaz lo muestrea unas veces por segundo y recibe un suceso en cada
 //! cambio de estado.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 use std::time::Instant;
@@ -15,6 +15,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::bus::{Bus, Event};
 use crate::error::{Code, codes};
+use crate::protocol::Frame;
+use crate::protocol::messages::Farewell;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -193,6 +195,19 @@ impl TransferInfo {
         self.state().is_finished()
     }
 
+    /// Lo que se le dice al otro equipo al cancelar.
+    pub fn farewell(&self) -> Farewell {
+        let reason = if self.details().stopped_by_hub { codes::STOPPED } else { codes::CANCELLED };
+        Farewell { reason: Some(reason.into()) }
+    }
+
+    /// Canceló el otro equipo. El aviso del servidor de la red puede llegarle antes a él que a este.
+    pub fn heard_cancel(&self, frame: &Frame) {
+        if frame.parse::<Farewell>().is_ok_and(|f| f.reason.as_deref() == Some(codes::STOPPED)) {
+            self.edit(|d| d.stopped_by_hub = true);
+        }
+    }
+
     /// Cambia el estado, salvo que ya haya terminado: el primer final es el que vale.
     pub fn set_state(self: &Arc<Self>, state: TransferState, error: Option<Code>, detail: Option<String>) {
         {
@@ -241,6 +256,25 @@ impl TransferInfo {
         if ok { &self.done } else { &self.failed }.fetch_add(1, Ordering::Relaxed);
         if let Some(path) = path {
             self.details.lock().completed.push(path);
+        }
+    }
+
+    /// Si lo que llegó ya estaba igual, quedó con su nombre de siempre y no con el que se le había reservado
+    /// ("fotos (1)"): es el que se muestra y el que se abre.
+    pub fn settle_names(&self, root: &Path) {
+        let d = self.details();
+        let reserved = root.join(&d.first_name);
+        if reserved.symlink_metadata().is_ok() {
+            return;
+        }
+        let first = d.completed.first().and_then(|p| p.strip_prefix(root).ok()?.components().next());
+        if let Some(name) = first.map(|c| c.as_os_str().to_string_lossy().into_owned()) {
+            self.edit(|d| {
+                if d.folder.as_ref() == Some(&reserved) {
+                    d.folder = Some(root.join(&name));
+                }
+                d.first_name = name;
+            });
         }
     }
 

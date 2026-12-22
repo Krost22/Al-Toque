@@ -16,7 +16,7 @@ use tauri::Manager;
 use crate::app::App;
 use crate::corner::Card;
 use crate::state::Topic;
-use crate::{system, windows};
+use crate::{rehearsal, system};
 
 /// Más largo que esto no entra en un mensaje: va como archivo de texto.
 const MAX_TEXT: usize = 8000;
@@ -73,6 +73,11 @@ impl Copied {
 
 /// Lo copiado ahora: archivos, texto o una imagen, en ese orden (copiar un archivo también deja su nombre como texto).
 fn read_clipboard(app: &App) -> Option<Copied> {
+    if rehearsal::is_on() {
+        let (files, text) = rehearsal::copied();
+        let text = Some(text).filter(|t| !t.trim().is_empty()).map(Copied::Text);
+        return Some(files).filter(|f| !f.is_empty()).map(Copied::Files).or(text);
+    }
     let mut clipboard = Clipboard::new().ok()?;
     if let Ok(files) = clipboard.get().file_list()
         && !files.is_empty()
@@ -201,10 +206,11 @@ impl App {
 
     /// Lo pegado en una conversación con Ctrl+V que no es texto: archivos o una imagen. Falso si no había nada de eso.
     pub fn paste_into(self: &Arc<Self>, peer: &str) -> bool {
-        let Ok(mut clipboard) = Clipboard::new() else { return false };
-        let files = clipboard.get().file_list().ok().filter(|f| !f.is_empty());
-        let paths = files.or_else(|| save_picture(self, &mut clipboard).map(|file| vec![file]));
-        let Some(paths) = paths else { return false };
+        let paths = match read_clipboard(self) {
+            Some(Copied::Files(paths)) => paths,
+            Some(Copied::Picture(file)) => vec![file],
+            _ => return false,
+        };
         self.send_to(vec![Destination::Peer(peer.to_owned())], paths, None);
         true
     }
@@ -214,7 +220,11 @@ impl App {
 /// dentro de Al Toque.
 async fn watch(app: Arc<App>, turn: u64) {
     let counts = system::clipboard_count().is_some();
-    let look = || if counts { system::clipboard_count() } else { content_mark() };
+    let look = || match () {
+        () if rehearsal::is_on() => rehearsal::copied_mark(),
+        () if counts => system::clipboard_count(),
+        () => content_mark(),
+    };
     let mut last = look();
     loop {
         tokio::time::sleep(if counts { POLL } else { SLOW_POLL }).await;
@@ -261,7 +271,7 @@ mod hotkey {
     use global_hotkey::hotkey::{Code, HotKey, Modifiers};
     use global_hotkey::{Error, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
-    use super::{App, windows};
+    use super::{App, rehearsal};
 
     thread_local! {
         static MANAGER: RefCell<Option<GlobalHotKeyManager>> = const { RefCell::new(None) };
@@ -277,7 +287,7 @@ mod hotkey {
 
     /// Lo activa o lo suelta y avisa si no se pudo. En Wayland ningún programa puede escuchar teclas de otros.
     pub fn set(app: &Arc<App>, on: bool, done: impl FnOnce(Option<&'static str>) + Send + 'static) {
-        if windows::is_rehearsal() {
+        if rehearsal::is_on() {
             return done(None);
         }
         let key = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyC);

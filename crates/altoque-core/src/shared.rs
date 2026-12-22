@@ -167,7 +167,7 @@ impl Shared {
     /// La clave de ese equipo quedó comprobada por TLS.
     pub fn peer_verified(&self, device_id: &str, reachable_at: Option<SocketAddrV4>, hello: &Hello) {
         let avatar = hello.avatar();
-        self.peers.mark_verified(device_id, reachable_at, hello.clean_alias(), hello.clean_os(), avatar.clone());
+        self.peers.mark_verified(device_id, reachable_at, hello);
         // El avatar de un compañero de confianza se recuerda para mostrarlo aunque no esté conectado.
         if avatar.is_some() && self.trust.find(device_id).is_some_and(|t| t.avatar != avatar) {
             let _ = self.trust.update(device_id, |t| t.avatar = avatar);

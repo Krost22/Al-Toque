@@ -248,6 +248,9 @@ impl Devices {
     }
 
     pub fn edit(&self, id: &str, label: Option<String>, admin: Option<bool>) -> io::Result<()> {
+        if self.saved.read(|all| !all.contains_key(id)) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         self.saved.update(|all| {
             if let Some(device) = all.get_mut(id) {
                 if let Some(label) = label {

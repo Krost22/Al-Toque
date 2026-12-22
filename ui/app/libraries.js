@@ -71,9 +71,10 @@ export function Library({ hub: id, store: storeId, path }) {
   const hub = hubs.use().find(h => h.id === id), store = hub?.stores.find(s => s.id === storeId), from = useMemo(() => source(id), [id]);
   const to = place => go('almacen', id, storeId, ...place.split('/')), back = () => go('almacenes');
   return html`<${PageHead} title=${store?.name ?? ''} onBack=${path ? () => to(path.split('/').slice(0, -1).join('/')) : back} />
-    <main class="scroll library"><${Moving} />
+    <main class="scroll library">
       ${store
         ? html`<${Browser} untitled source=${from} store=${store} path=${path} version=${Date.parse(store.updated) || 0} onPath=${to} />`
         : html`<div class="empty tall"><${Chasqui} state="error" size="120" /><p>${t('Este almacén ya no está disponible.', 'This library is no longer available.')}</p><${Button} onClick=${back}>${t('Volver', 'Back')}<//></div>`}
-    </main>`;
+    </main>
+    <${Moving} />`;
 }

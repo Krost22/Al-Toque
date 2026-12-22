@@ -195,6 +195,17 @@ async fn subir_ordenar_y_borrar_desde_el_panel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn las_subidas_que_corto_un_apagon_se_limpian() {
+    let mut hub = TestHub::new();
+    let id = hub.store("Planos", false, &["Obra/a.txt"]).await;
+    let left = hub.root(&id).join("Obra/.0a1b2c3d4e5f.altoque-part");
+    std::fs::write(&left, b"a medias").unwrap();
+    hub.restart().await;
+    until("se limpia", || !left.exists()).await;
+    hub.until_files(&id, 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn compartir_una_carpeta_que_ya_existe() {
     let hub = TestHub::new();
     let session = hub.claim();

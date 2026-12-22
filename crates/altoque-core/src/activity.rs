@@ -80,6 +80,8 @@ impl Activity {
             first_file: d.completed.first().filter(|_| d.completed.len() == 1).map(text),
             paths: (sent && d.sources.len() <= MAX_PATHS).then(|| d.sources.iter().map(text).collect()),
             avatar: d.peer_avatar,
+            broken_rule: d.error_detail.filter(|_| d.error.as_deref() == Some(codes::RULES)),
+            error: if d.stopped_by_hub { Some(codes::STOPPED.into()) } else { d.error.map(String::from) },
         });
         self.shared.bus.emit(Event::History);
     }

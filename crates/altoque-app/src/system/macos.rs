@@ -9,7 +9,7 @@ use objc2_app_kit::{NSPasteboard, NSWindow};
 use objc2_foundation::NSString;
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 
-use super::{MenuPeer, Sound};
+use super::{Fallen, MenuPeer, Sound};
 
 #[path = "unix.rs"]
 mod unix;
@@ -98,3 +98,6 @@ pub fn hide_quietly(window: &WebviewWindow) {
 }
 
 pub fn round_corners(_window: &WebviewWindow) {}
+
+/// En macOS avisa la aplicación entera, no cada ventana (ver `lib.rs`).
+pub fn watch_webview(_window: &WebviewWindow, _fallen: impl Fn(Fallen) + Send + 'static) {}

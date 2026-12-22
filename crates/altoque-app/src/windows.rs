@@ -1,10 +1,10 @@
 //! Las ventanas: el panel, la esquina de avisos, los chats fijados y el visor de fotos. Se crean cuando hacen falta: mientras
 //! nadie mira, la app es solo el núcleo y el ícono de la bandeja.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use altoque_core::log;
 use altoque_core::storage::{MAX_PINNED, PinnedChat};
@@ -18,7 +18,8 @@ use tauri::{
 use crate::app::App;
 use crate::corner::Card;
 use crate::state::Topic;
-use crate::{pages, system};
+use crate::system::{self, Fallen};
+use crate::{pages, rehearsal};
 
 pub const PANEL: &str = "panel";
 pub const CORNER: &str = "corner";
@@ -34,18 +35,13 @@ const CORNER_WIDTH: f64 = 384.0;
 const MARGIN: f64 = 14.0;
 /// Si una página no avisa que se dibujó, la ventana se muestra igual.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// Cuántas veces se intenta crear una ventana, y cuánto se espera entre una y otra.
+const BUILD_TRIES: usize = 12;
+const BUILD_WAIT: Duration = Duration::from_millis(400);
+/// Si el visor web se cae más veces que esto en un minuto, no se insiste: la ventana vuelve cuando la persona la pida.
+const MAX_FALLS: usize = 3;
 /// La esquina vacía se conserva un rato: suele haber otra tarjeta enseguida.
 const CORNER_IDLE: Duration = Duration::from_secs(120);
-
-/// Para las pruebas con la app de verdad: las ventanas existen, pero fuera de la pantalla y sin tocar el foco de quien esté
-/// usando el equipo (solo en compilaciones de desarrollo).
-pub fn is_rehearsal() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("ALTOQUE_ENSAYO").is_some()
-}
-
-pub fn rehearsal_port() -> Option<u16> {
-    std::env::var("ALTOQUE_ENSAYO").ok().filter(|_| is_rehearsal())?.parse().ok()
-}
 
 #[derive(Default)]
 pub struct Windows {
@@ -60,21 +56,24 @@ pub struct Windows {
     corner_turn: AtomicU64,
     collapsed: Mutex<HashSet<String>>,
     percent: AtomicU64,
+    /// Cuándo se cayó el visor web de cada ventana.
+    falls: Mutex<HashMap<String, Vec<Instant>>>,
 }
 
 fn away(position: PhysicalPosition<i32>) -> PhysicalPosition<i32> {
-    if is_rehearsal() { PhysicalPosition::new(position.x - 30_000, position.y) } else { position }
+    if rehearsal::is_on() { PhysicalPosition::new(position.x - 30_000, position.y) } else { position }
 }
 
-/// La esquina de abajo a la derecha, junto a la bandeja.
+/// La esquina de abajo a la derecha, junto a la bandeja. En macOS el ícono vive arriba: la de arriba a la derecha.
 fn corner_of(monitor: &Monitor, size: PhysicalSize<u32>) -> PhysicalPosition<i32> {
     let (area, margin) = (monitor.work_area(), (MARGIN * monitor.scale_factor()) as i32);
     let right = area.position.x + area.size.width as i32 - size.width as i32 - margin;
-    let bottom = area.position.y + area.size.height as i32 - size.height as i32 - margin;
-    PhysicalPosition::new(right.max(area.position.x), bottom.max(area.position.y))
+    let y = if cfg!(target_os = "macos") { margin } else { area.size.height as i32 - size.height as i32 - margin };
+    PhysicalPosition::new(right.max(area.position.x), area.position.y + y.max(0))
 }
 
 type Place = (PhysicalPosition<i32>, PhysicalSize<u32>);
+type Builder<'a> = WebviewWindowBuilder<'a, Wry, AppHandle>;
 
 fn overlap((a, first): Place, (b, second): Place) -> bool {
     let meet = |from: i32, length: u32, other: i32, extent: u32| from < other + extent as i32 && other < from + length as i32;
@@ -96,8 +95,31 @@ impl App {
         label: &str,
         page: &str,
         route: &str,
-        shape: impl FnOnce(WebviewWindowBuilder<'_, Wry, AppHandle>) -> WebviewWindowBuilder<'_, Wry, AppHandle>,
+        shape: impl Fn(Builder) -> Builder,
     ) -> Option<WebviewWindow> {
+        // Si la app se acaba de cerrar de golpe, el visor web anterior tarda un momento en soltar sus archivos.
+        for _ in 0..BUILD_TRIES {
+            match self.try_build(label, page, route, &shape) {
+                Ok(window) => {
+                    system::round_corners(&window);
+                    let (app, label) = (self.clone(), label.to_owned());
+                    system::watch_webview(&window, move |fallen| app.recover(&label, fallen));
+                    return Some(window);
+                }
+                Err(error) => log::write(format!("No se pudo abrir la ventana «{label}»: {error}")),
+            }
+            std::thread::sleep(BUILD_WAIT);
+        }
+        None
+    }
+
+    fn try_build(
+        &self,
+        label: &str,
+        page: &str,
+        route: &str,
+        shape: impl Fn(Builder) -> Builder,
+    ) -> tauri::Result<WebviewWindow> {
         let builder = WebviewWindowBuilder::new(&self.handle, label, pages::url(page, route))
             .title("Al Toque")
             .visible(false)
@@ -116,19 +138,53 @@ impl App {
             builder
         };
         let mut builder = shape(builder);
-        if is_rehearsal() {
+        if rehearsal::is_on() {
             builder = builder.skip_taskbar(true).focused(false);
         }
-        match builder.build() {
-            Ok(window) => {
-                system::round_corners(&window);
-                Some(window)
-            }
-            Err(error) => {
-                log::write(format!("No se pudo abrir la ventana «{label}»: {error}"));
-                None
-            }
+        builder.build()
+    }
+
+    /// Se cayó el visor web y la ventana quedó en blanco: vuelve a estar como estaba.
+    pub fn recover(self: &Arc<Self>, label: &str, fallen: Fallen) {
+        let again = {
+            let mut falls = self.windows.falls.lock();
+            let mine = falls.entry(label.to_owned()).or_default();
+            mine.retain(|at| at.elapsed() < Duration::from_secs(60));
+            mine.push(Instant::now());
+            mine.len() <= MAX_FALLS
+        };
+        log::write(format!("Se cayó el visor web de «{label}» ({fallen:?}){}", if again { "." } else { " demasiadas veces." }));
+        let Some(window) = self.handle.get_webview_window(label) else { return };
+        if fallen == Fallen::Page && again {
+            let _ = window.reload();
+            return;
         }
+        let focused = window.is_focused().unwrap_or(false);
+        let route = self.watched(label).map(|peer| format!("/chat/{peer}")).unwrap_or_default();
+        let wanted = again && (label != PANEL || self.is_panel_open());
+        if label == CORNER {
+            self.windows.corner_height.lock().take();
+        }
+        let _ = window.destroy();
+        if !wanted {
+            return;
+        }
+        let label = label.to_owned();
+        self.open_window(move |app| {
+            // Hasta que la anterior no termine de irse no puede haber otra con el mismo nombre.
+            for _ in 0..100 {
+                if app.handle.get_webview_window(&label).is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            match label.as_str() {
+                PANEL => app.open_panel(&route, focused),
+                CORNER => app.refresh_corner(),
+                // Los chats fijados vuelven; una foto abierta en grande, no.
+                _ => drop(label.strip_prefix(CHAT).map(|peer| app.open_chat_window(peer))),
+            }
+        });
     }
 
     /// Hay que llamarlo fuera del hilo de la interfaz: espera a que la ventana exista.
@@ -161,7 +217,7 @@ impl App {
     }
 
     fn present(self: &Arc<Self>, window: &WebviewWindow, focus: bool) {
-        if is_rehearsal() {
+        if rehearsal::is_on() {
             let (Ok(position), Ok(size)) = (window.outer_position(), window.outer_size()) else { return };
             system::show_quietly(window, position, size);
         } else {
@@ -190,6 +246,10 @@ impl App {
 
     /// Muestra el panel. `route` es la página que se pide (vacía: donde estaba).
     pub fn show_panel(self: &Arc<Self>, route: &str) {
+        self.open_panel(route, true);
+    }
+
+    fn open_panel(self: &Arc<Self>, route: &str, focus: bool) {
         let route = route.to_owned();
         self.agent.query();
         self.open_window(move |app| {
@@ -197,7 +257,7 @@ impl App {
                 if !route.is_empty() {
                     let _ = panel.emit_to(PANEL, "go", &route);
                 }
-                app.present(&panel, true);
+                app.present(&panel, focus);
                 return;
             }
             let settings = app.settings();
@@ -210,7 +270,7 @@ impl App {
             });
             let Some(panel) = panel else { return };
             app.place(&panel, width, height, None);
-            app.show_when_ready(PANEL, true);
+            app.show_when_ready(PANEL, focus);
         });
     }
 
@@ -417,7 +477,7 @@ impl App {
                 app.present(&old, true);
                 return;
             }
-            if app.build(VIEWER, "viewer", &route, |b| b.fullscreen(!is_rehearsal()).skip_taskbar(true)).is_some() {
+            if app.build(VIEWER, "viewer", &route, |b| b.fullscreen(!rehearsal::is_on()).skip_taskbar(true)).is_some() {
                 app.show_when_ready(VIEWER, true);
             }
         });

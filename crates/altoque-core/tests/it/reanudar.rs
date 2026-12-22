@@ -103,8 +103,46 @@ async fn mandar_lo_mismo_otra_vez_no_hace_copias() {
     }
     assert_eq!(andres.inbox_names(), ["fotos", "informe.pdf"]);
     assert_eq!(names_in(&andres.inbox().join("fotos")), ["a.jpg", "b.jpg"]);
+    // Lo que se muestra y se abre es lo que hay, no el nombre que se había reservado.
+    laura.send(trusted(&andres), &[laura.source().join("fotos")]).await;
+    until("Andrés termina", || andres.seen().finished.len() == 3).await;
+    let repeated = andres.seen().finished[2].details();
+    assert_eq!((repeated.first_name.as_str(), repeated.folder), ("fotos", Some(andres.inbox().join("fotos"))));
     // Con el mismo nombre pero otro contenido, sí se guarda aparte.
     std::fs::write(&report, [7; 1234]).unwrap();
     assert_eq!(laura.send(trusted(&andres), &[report]).await.state(), TransferState::Completed);
     assert_eq!(andres.inbox_names(), ["fotos", "informe (1).pdf", "informe.pdf"]);
+}
+
+/// Como si a Andrés se le hubiera ido la luz a mitad de una recepción: el temporal queda en la carpeta.
+fn leave_behind(who: &TestAgent, relative: &str) -> std::path::PathBuf {
+    let path = who.inbox().join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, [0; 5000]).unwrap();
+    path
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lo_que_dejo_un_cierre_brusco_no_estorba() {
+    let (laura, mut andres) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&laura, &andres).await;
+    // El mismo archivo otra vez: llega con su nombre y el resto se va.
+    leave_behind(&andres, "video.mp4.k3v9xq2m1a.altoque-part");
+    let video = laura.write("video.mp4", 300_000);
+    assert_eq!(laura.send(trusted(&andres), &[video]).await.state(), TransferState::Completed);
+    assert_eq!(andres.inbox_names(), ["video.mp4"]);
+    // Lo que alguien está escribiendo en este momento se respeta.
+    let busy = andres.inbox().join("foto.jpg.k3v9xq2m1a.altoque-part");
+    let writing = std::fs::File::options().write(true).create_new(true).open(&busy).unwrap();
+    altoque_core::transfer::reserve(&writing);
+    let photo = laura.write("foto.jpg", 20_000);
+    assert_eq!(laura.send(trusted(&andres), &[photo]).await.state(), TransferState::Completed);
+    assert_eq!(andres.inbox_names(), ["foto (1).jpg", "foto.jpg.k3v9xq2m1a.altoque-part", "video.mp4"]);
+    // Al arrancar se limpia lo abandonado, también dentro de las carpetas. Solo eso.
+    let inside = leave_behind(&andres, "Obra/planos/plano.dwg.zz81mq2m1a.altoque-part");
+    let theirs = leave_behind(&andres, "Obra/planos/notas.part");
+    andres.restart(None).await;
+    until("se limpia", || !inside.exists()).await;
+    assert!(theirs.exists() && busy.exists());
+    drop(writing);
 }

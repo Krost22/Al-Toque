@@ -11,6 +11,11 @@ use std::time::Duration;
 use altoque_core::releases::Releases;
 use altoque_core::{info, ipc, log};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+};
+use webview2_com::ProcessFailedEventHandler;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, PROPERTYKEY, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
@@ -37,7 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, w};
 use windows_registry::CURRENT_USER;
 
-use super::{MenuPeer, Sound};
+use super::{Fallen, MenuPeer, Sound};
 
 const MAX_MENU_PEERS: usize = 6;
 const CLASSES: &str = r"Software\Classes";
@@ -463,6 +468,31 @@ pub fn round_corners(window: &WebviewWindow) {
     let _ = unsafe {
         DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const round).cast(), size_of_val(&round) as u32)
     };
+}
+
+/// Avisa si se cae el visor web de esa ventana.
+pub fn watch_webview(window: &WebviewWindow, fallen: impl Fn(Fallen) + Send + 'static) {
+    let _ = window.with_webview(move |webview| {
+        let handler = ProcessFailedEventHandler::create(Box::new(move |_, details| {
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            if let Some(details) = details {
+                // SAFETY: el sistema escribe el valor durante la llamada.
+                unsafe { details.ProcessFailedKind(&mut kind)? };
+            }
+            match kind {
+                COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => fallen(Fallen::Whole),
+                COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => fallen(Fallen::Page),
+                // De los demás se recupera solo.
+                _ => {}
+            }
+            Ok(())
+        }));
+        // SAFETY: tauri llama en el hilo de la interfaz, el único que puede usar el visor.
+        let watched = unsafe { webview.controller().CoreWebView2().and_then(|w| w.add_ProcessFailed(&handler, &mut 0)) };
+        if let Err(error) = watched {
+            log::write(format!("No se podrá saber si se cae el visor web: {error}"));
+        }
+    });
 }
 
 /// El idioma de Windows, por ejemplo "es-PE".

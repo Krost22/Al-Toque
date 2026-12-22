@@ -19,6 +19,7 @@ use tokio::sync::broadcast::{Receiver, error::RecvError};
 use crate::copying::Copying;
 use crate::corner::{Card, Corner};
 use crate::people::Prompts;
+use crate::rehearsal;
 use crate::sending::Sending;
 use crate::state::{self, Topic};
 use crate::system::{self, MenuPeer, Sound};
@@ -126,7 +127,7 @@ impl App {
     }
 
     pub fn play(&self, sound: Sound) {
-        if self.agent.shared.settings.read(|s| s.sounds) {
+        if self.agent.shared.settings.read(|s| s.sounds) && !rehearsal::is_on() {
             system::play(sound);
         }
     }
@@ -347,6 +348,11 @@ impl App {
     }
 
     // ── Lo que mira la persona ──────────────────────────────────────────────────
+
+    /// La conversación que muestra esa ventana, si tiene el foco.
+    pub fn watched(&self, window: &str) -> Option<String> {
+        self.watching.lock().get(window).cloned()
+    }
 
     /// Una ventana con el foco muestra (o deja de mostrar) una conversación.
     pub fn watch(&self, window: &str, peer: Option<String>) {

@@ -35,6 +35,12 @@ pub struct HistoryEntry {
     pub paths: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// Por qué no llegó ("E_…").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Qué regla del servidor lo impidió, si fue eso.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broken_rule: Option<String>,
 }
 
 impl Default for HistoryEntry {
@@ -52,6 +58,8 @@ impl Default for HistoryEntry {
             first_file: None,
             paths: None,
             avatar: None,
+            error: None,
+            broken_rule: None,
         }
     }
 }

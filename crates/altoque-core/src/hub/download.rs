@@ -148,6 +148,7 @@ impl HubClient {
         while let Some(done) = workers.join_next().await {
             done.map_err(|e| Error::with(codes::IO, e.to_string()))??;
         }
+        info.settle_names(&plan.root);
         Ok(())
     }
 }

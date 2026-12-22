@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use altoque_core::hub::api::StoreInfo;
 use altoque_core::thumbs::Thumbs;
-use altoque_core::{log, secure_file};
+use altoque_core::{log, secure_file, transfer};
 use chrono::{DateTime, Utc};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::{Mutex, RwLock};
@@ -72,7 +72,10 @@ impl Store {
             _watcher: watcher,
         });
         let weak = Arc::downgrade(&store);
+        let root = store.root.clone();
         tokio::spawn(stop.run_until_cancelled_owned(async move {
+            // Subidas que quedaron a medias si el servidor se apagó de golpe.
+            let _ = tokio::task::spawn_blocking(move || transfer::sweep(&root)).await;
             loop {
                 let Some(store) = weak.upgrade() else { return };
                 let started = Instant::now();

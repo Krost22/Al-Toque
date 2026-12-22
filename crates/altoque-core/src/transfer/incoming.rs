@@ -1,6 +1,7 @@
 //! Un archivo en recepción: se escribe como `.altoque-part`, se verifica su SHA-256 y solo entonces se renombra a su
 //! nombre final, con la marca de origen ya aplicada. Las operaciones nunca siguen enlaces ni salen del destino.
 
+use std::collections::{HashSet, VecDeque};
 use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -16,12 +17,18 @@ use super::plan::PlannedFile;
 use super::{names, origin};
 use crate::error::{Error, Result, codes};
 use crate::info::PART_EXTENSION;
+use crate::log;
 use crate::protocol::messages::FileEnd;
 use crate::security::same_bytes;
 use crate::storage::ConflictPolicy;
 
 /// Un renombrado final a la vez en todo el proceso: dos que terminan juntos con el mismo nombre no se pisan.
 static FINALIZE: Mutex<()> = Mutex::new(());
+
+/// Entre crear un temporal y reservarlo, nadie debe tomarlo por abandonado.
+static CREATING: Mutex<()> = Mutex::new(());
+
+const SWEEP_LIMIT: usize = 20_000;
 
 fn is_link(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_symlink())
@@ -52,18 +59,75 @@ fn partial_path(final_path: &Path, tag: &str) -> PathBuf {
     final_path.with_file_name(name)
 }
 
-/// ¿Alguien está recibiendo ahora (o dejó a medias) un archivo con ese nombre final?
-pub fn has_partial(final_path: &Path) -> bool {
-    let (Some(dir), Some(name)) = (final_path.parent(), final_path.file_name()) else { return false };
-    let prefix = format!("{}.", name.to_string_lossy().to_lowercase());
-    fs::read_dir(dir).is_ok_and(|entries| {
-        entries.flatten().any(|e| {
-            let name = e.file_name().to_string_lossy().to_lowercase();
-            // "foto.jpg.<etiqueta>.altoque-part": lo que queda en medio es la etiqueta de la sesión.
-            let tag = name.strip_prefix(&prefix).and_then(|rest| rest.strip_suffix(PART_EXTENSION));
-            tag.is_some_and(|t| !t.contains('.')) || name == format!("{prefix}{}", &PART_EXTENSION[1..])
-        })
-    })
+/// Marca un temporal como ocupado mientras siga abierto: así se distingue lo que alguien está escribiendo de lo que dejó
+/// a medias un cierre brusco. En Windows basta con tenerlo abierto. La 0.2.2 los marca igual.
+pub fn reserve(file: &File) {
+    // Donde no se puede (algunas unidades de red) se sigue sin marca.
+    #[cfg(unix)]
+    let _ = file.try_lock();
+    #[cfg(windows)]
+    let _ = file;
+}
+
+fn create_temporary(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+    let _creating = CREATING.lock();
+    options.open(path).inspect(reserve)
+}
+
+/// Borra un temporal si nadie lo está escribiendo: se fue la luz o se cerró la app a la fuerza.
+fn discard_abandoned(path: &Path) -> bool {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    let _creating = CREATING.lock();
+    let abandoned = !is_link(path) && options.open(path).is_ok_and(|file| cfg!(windows) || file.try_lock().is_ok());
+    abandoned && fs::remove_file(path).is_ok()
+}
+
+/// El nombre final y la etiqueta de un temporal: "foto.jpg.<etiqueta>.altoque-part".
+fn split_temporary(name: &str) -> Option<(&str, &str)> {
+    let (name, tag) = name.strip_suffix(PART_EXTENSION)?.rsplit_once('.')?;
+    (!tag.is_empty() && tag.len() <= 16 && tag.bytes().all(|b| b.is_ascii_alphanumeric())).then_some((name, tag))
+}
+
+/// Los nombres (en minúsculas) de lo que se está recibiendo ahora en una carpeta. De paso borra lo abandonado.
+pub fn names_in_use(dir: &Path) -> HashSet<String> {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    let used = entries.filter_map(|entry| {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        let (name, _) = split_temporary(&name)?;
+        (!discard_abandoned(&entry.path())).then(|| name.to_owned())
+    });
+    used.collect()
+}
+
+/// Borra los temporales abandonados de una carpeta y de lo que hay dentro. Mira un número razonable de elementos: puede
+/// que alguien haya elegido una carpeta enorme.
+pub fn sweep(root: &Path) {
+    let mut pending = VecDeque::from([root.to_owned()]);
+    let mut left = SWEEP_LIMIT;
+    while let Some(dir) = pending.pop_front() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if left == 0 {
+                return;
+            }
+            left -= 1;
+            // `file_type` no sigue enlaces.
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                pending.push_back(entry.path());
+            } else if split_temporary(&entry.file_name().to_string_lossy()).is_some() && discard_abandoned(&entry.path()) {
+                log::write("Se borró lo que quedó de una recepción a medias.");
+            }
+        }
+    }
 }
 
 pub struct IncomingFile {
@@ -95,13 +159,7 @@ impl IncomingFile {
         }
         // Restos de un intento anterior de esta misma sesión.
         let _ = fs::remove_file(&partial);
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(windows)]
-        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
-        let file = options.open(&partial).map_err(Error::disk)?;
+        let file = create_temporary(&partial).map_err(Error::disk)?;
         let size = plan.offer.size;
         let this = Self {
             plan,

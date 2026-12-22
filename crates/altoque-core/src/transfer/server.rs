@@ -39,7 +39,10 @@ const FOREVER: Duration = Duration::from_secs(86_400);
 /// Cuánto espera una recepción en pausa a que el emisor vuelva (cambio de red, suspensión breve).
 const PARK_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_ACTIVE_SESSIONS: usize = 3;
+/// Un desconocido no puede llenar la pantalla de solicitudes.
 const MAX_OFFERS_PER_MINUTE: usize = 5;
+/// Un compañero puede mandar muchas cosas seguidas; esto solo frena a un programa que se volvió loco.
+const MAX_FROM_CONTACT: usize = 60;
 /// Archivos que se terminan de guardar a la vez por conexión: con miles de archivos chicos, el disco no frena a la red.
 const PARALLEL_SAVES: usize = 8;
 
@@ -132,7 +135,7 @@ impl TransferServer {
             () = session.info.cancel.cancelled() => {}
         }
         if let Some(control) = session.control() {
-            control.try_send(FrameType::Cancel, &Farewell { reason: Some(codes::CANCELLED.into()) }).await;
+            control.try_send(FrameType::Cancel, &session.info.farewell()).await;
         }
         session.fail(codes::CANCELLED, None);
         self.finish(&session);
@@ -212,7 +215,13 @@ impl TransferServer {
             }
         }
         let peer_id = conn.remote_id.clone();
-        if !self.check_rate(&peer_id) || !self.check_rate(&format!("ip:{}", conn.remote_addr.ip())) {
+        let allowed = if trusted {
+            self.check_rate(&peer_id, MAX_FROM_CONTACT)
+        } else {
+            let by_address = format!("ip:{}", conn.remote_addr.ip());
+            self.check_rate(&peer_id, MAX_OFFERS_PER_MINUTE) && self.check_rate(&by_address, MAX_OFFERS_PER_MINUTE)
+        };
+        if !allowed {
             return decline(conn, &offer, codes::RATE_LIMITED, None).await;
         }
 
@@ -477,7 +486,9 @@ impl TransferServer {
             return;
         }
         if session.phase() == ReceiveState::Completed {
-            remove_empty_renamed_folders(&session.plan());
+            let plan = session.plan();
+            remove_empty_renamed_folders(&plan);
+            session.info.settle_names(&plan.root);
         }
         self.sessions.lock().remove(&session.id);
         self.activity.finished(&session.info);
@@ -506,7 +517,7 @@ impl TransferServer {
         }
     }
 
-    fn check_rate(&self, key: &str) -> bool {
+    fn check_rate(&self, key: &str, most: usize) -> bool {
         let mut times = self.offer_times.lock();
         if times.len() > 1024 {
             times.clear();
@@ -515,7 +526,7 @@ impl TransferServer {
         while queue.front().is_some_and(|t| t.elapsed() > Duration::from_secs(60)) {
             queue.pop_front();
         }
-        let allowed = queue.len() < MAX_OFFERS_PER_MINUTE;
+        let allowed = queue.len() < most;
         if allowed {
             queue.push_back(Instant::now());
         }
@@ -568,7 +579,10 @@ async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send
 /// Lee el canal de control mientras dura la sesión. Solo admite CANCEL o BYE.
 async fn read_control(conn: Arc<PeerConnection>, session: Arc<ReceiveSession>) -> Gone {
     match conn.read_or_end(FOREVER).await {
-        Ok(Some(Frame { kind: FrameType::Cancel, .. })) => Gone::Cancel,
+        Ok(Some(frame)) if frame.kind == FrameType::Cancel => {
+            session.info.heard_cancel(&frame);
+            Gone::Cancel
+        }
         Ok(Some(Frame { kind: FrameType::Bye, .. })) => Gone::Bye,
         Ok(Some(_)) | Err(Error::Protocol(_)) => {
             session.fail(codes::PROTOCOL, Some("Mensaje inesperado en el canal de control.".into()));

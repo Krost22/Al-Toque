@@ -77,6 +77,8 @@ dependencies = [
  "tokio",
  "tokio-util",
  "velopack",
+ "webkit2gtk",
+ "webview2-com",
  "windows",
  "windows-registry",
  "zip 8.6.0",

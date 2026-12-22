@@ -1,9 +1,13 @@
 //! Lo que depende del sistema operativo: menú del clic derecho, inicio con la sesión, firewall, sonidos y ventanas que
 //! aparecen sin quitarle el foco a nadie.
 
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use altoque_core::paths;
+
+use crate::rehearsal;
 
 #[cfg(windows)]
 #[path = "windows.rs"]
@@ -24,6 +28,15 @@ pub enum Sound {
     Error,
 }
 
+/// Qué se cayó del visor web que dibuja una ventana. Lo tumban la falta de memoria o los programas que dibujan encima de otros.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fallen {
+    /// Solo la página: basta con volver a cargarla.
+    Page,
+    /// Todo: hay que hacer la ventana de nuevo.
+    Whole,
+}
+
 /// Compañero que aparece en el menú del clic derecho.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuPeer {
@@ -34,6 +47,16 @@ pub struct MenuPeer {
 /// Con una carpeta de datos pedida a mano (desarrollo y pruebas) no se toca nada del sistema del usuario.
 pub fn is_isolated() -> bool {
     paths::home_override().is_some()
+}
+
+/// Abre un archivo, una carpeta o una dirección con el programa que le toque.
+pub fn open(target: &OsStr) -> io::Result<()> {
+    if rehearsal::is_on() { rehearsal::note(target) } else { platform::open(target) }
+}
+
+/// Muestra un archivo seleccionado en su carpeta, o abre la carpeta.
+pub fn reveal(path: &Path) -> io::Result<()> {
+    if rehearsal::is_on() { rehearsal::note(path) } else { platform::reveal(path) }
 }
 
 /// Quita lo que Al Toque puso en el sistema: el menú del clic derecho y el inicio con la sesión.

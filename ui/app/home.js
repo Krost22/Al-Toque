@@ -2,7 +2,8 @@
 
 import { cls, html, memo, t, useEffect, useRef, useState } from '/comun/core.js';
 import { Chasqui } from '/comun/chasqui.js';
-import { ago, bytes, count, files, some } from '/comun/format.js';
+import { reason } from '/comun/errors.js';
+import { ago, bytes, capital, count, files, some } from '/comun/format.js';
 import { Icon } from '/comun/icons.js';
 import { Button, ask, openMenu } from '/comun/widgets.js';
 import { call, hubs, me, people, pending, recent, tell, transfers } from './bridge.js';
@@ -127,14 +128,15 @@ const trouble = result =>
   })[result];
 
 export function RecentRow({ entry }) {
-  const { id, mine, peerName, names, fileCount, totalBytes, result, time, canRetry, canOpen } = entry;
+  const { id, mine, peerName, names, fileCount, totalBytes, result, error, errorDetail, time, canRetry, canOpen } = entry;
   const title = fileCount > 1 && names[0] ? t(`${names[0]} y ${count(fileCount - 1)} más`, `${names[0]} and ${count(fileCount - 1)} more`) : names[0] || files(fileCount);
-  const wrong = trouble(result);
+  const wrong = trouble(result), why = error && (result === 'failed' || result === 'partial' || error === 'E_STOPPED') && reason(error, errorDetail);
   return html`<li class="recent">
     <${Face} person=${{ character: entry.character, color: entry.color, name: peerName }} size="34" />
     <div class="recent-text">
       <span class="ellipsis" title=${names.join('\n')}>${title}</span>
       <span class="hint ellipsis">${mine ? t(`Para ${peerName}`, `To ${peerName}`) : t(`De ${peerName}`, `From ${peerName}`)}, ${wrong ? html`<em>${wrong}</em>` : bytes(totalBytes)}, ${ago(time)}</span>
+      ${why && html`<span class="hint">${capital(why)}</span>`}
     </div>
     ${canOpen && html`<${Button} icon="folder" kind="quiet" size="small" aria-label=${t('Ver en la carpeta', 'Show in folder')} title=${t('Ver en la carpeta', 'Show in folder')}
       onClick=${() => tell('reveal_recent', { id })} />`}
@@ -231,9 +233,9 @@ export function Home({ tab, asked }) {
       ([key, text]) => html`<button type="button" key=${key} aria-current=${key === tab ? 'page' : undefined} onClick=${() => go(key)}>${text}</button>`,
     )}</nav>`}
     <main class="scroll">
-      <${Moving} />
       ${tab && !waiting ? html`<${StoreList} />` : html`<${People} ...${shared} onConnect=${() => setConnecting(true)} />`}
     </main>
+    <${Moving} />
     ${(!tab || waiting) && html`<${Bottom} ...${shared} message=${message} setMessage=${setMessage} />`}
     ${connecting && html`<${Connect} onClose=${() => setConnecting(false)} />`}`;
 }

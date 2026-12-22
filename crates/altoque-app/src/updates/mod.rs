@@ -23,8 +23,7 @@ use velopack::{UpdateCheck, UpdateManager, VelopackApp, VelopackAsset};
 
 use crate::app::App;
 use crate::state::Topic;
-use crate::system;
-use crate::windows::is_rehearsal;
+use crate::{rehearsal, system};
 use portable::Portable;
 use source::Source;
 
@@ -91,7 +90,7 @@ impl Ready {
                 // Espera a que este programa termine y recién entonces cambia los archivos.
                 let (restart, arguments) = (reopen.is_some(), reopen.unwrap_or_default());
                 // Al salir no hace falta mostrar cómo avanza.
-                let silent = !restart || is_rehearsal();
+                let silent = !restart || rehearsal::is_on();
                 manager.wait_exit_then_apply_updates(*asset, silent, restart, arguments).map_err(io::Error::other)
             }
             Self::Folder(portable) => {

@@ -195,6 +195,8 @@ impl Agent {
     }
 
     async fn background(self: Arc<Self>) {
+        let received = self.shared.settings.read(|s| s.receive_folder.clone());
+        tokio::task::spawn_blocking(move || crate::transfer::sweep(&received));
         self.check_public_network().await;
         let mut addresses = network::address_snapshot();
         let mut poll = tokio::time::interval(NETWORK_POLL);

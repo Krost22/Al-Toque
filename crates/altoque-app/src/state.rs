@@ -2,6 +2,7 @@
 //! nunca se queda con la mitad de una noticia.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use altoque_core::chat::{ChatKind, ChatMessage, ChatSummary};
 use altoque_core::discovery::PeerInfo;
@@ -295,6 +296,8 @@ pub struct Recent {
     file_count: i32,
     total_bytes: i64,
     result: String,
+    error: Option<String>,
+    error_detail: Option<String>,
     kind: &'static str,
     can_retry: bool,
     can_open: bool,
@@ -320,13 +323,17 @@ pub fn recent(app: &App, most: usize) -> Vec<Recent> {
                 peer_name: known.map_or_else(|| e.peer_name.clone(), |t| t.display_name().to_owned()),
                 kind: e.sample_names.first().map_or("other", |n| kinds::categorize(n).family()),
                 can_retry: mine && !e.peer_id.is_empty() && e.paths.as_ref().is_some_and(|p| !p.is_empty()),
-                can_open: !mine && (e.first_file.is_some() || e.folder.is_some()),
+                can_open: !mine
+                    && matches!(e.result.as_str(), "ok" | "partial")
+                    && e.first_file.as_ref().or(e.folder.as_ref()).is_some_and(|there| Path::new(there).exists()),
                 time: e.time,
                 peer_id: e.peer_id,
                 names: e.sample_names,
                 file_count: e.file_count,
                 total_bytes: e.total_bytes,
                 result: e.result,
+                error: e.error,
+                error_detail: e.broken_rule,
             }
         })
         .collect()

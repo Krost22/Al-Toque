@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use altoque_core::secure_file;
-use altoque_core::transfer::names;
+use altoque_core::transfer::{self, names};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -194,8 +194,9 @@ impl Upload {
         tokio::fs::create_dir_all(dir).await?;
         let tag = hex::encode(rand::random::<[u8; 6]>());
         let partial = dir.join(format!(".{tag}{}", altoque_core::info::PART_EXTENSION));
-        let file = tokio::fs::File::options().write(true).create_new(true).open(&partial).await?;
-        Ok(Self { partial, file, done: false })
+        let file = tokio::fs::File::options().write(true).create_new(true).open(&partial).await?.into_std().await;
+        transfer::reserve(&file);
+        Ok(Self { partial, file: file.into(), done: false })
     }
 
     /// Lo escribe en disco, le pone su fecha y lo deja con su nombre.

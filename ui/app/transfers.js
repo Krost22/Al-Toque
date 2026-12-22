@@ -20,7 +20,7 @@ const cordState = ({ state, finished }) =>
 
 /** Qué está pasando, en una frase corta. */
 export function status(transfer) {
-  const { state, peerName: who, error, filesDone, fileCount, fromStore } = transfer;
+  const { state, peerName: who, error, errorDetail, filesDone, fileCount, fromStore } = transfer;
   const mine = transfer.direction === 'send', one = fileCount === 1;
   if (transfer.stoppedByHub) return t('Lo detuvo quien administra el servidor', "The server's admin stopped it");
   switch (state) {
@@ -47,7 +47,7 @@ export function status(transfer) {
     case 'cancelled':
       return t('Cancelado', 'Cancelled');
     default:
-      return mine ? t(`No le llegó a ${who}: ${reason(error)}`, `${who} didn't get it: ${reason(error)}`) : t(`No llegó: ${reason(error)}`, `It didn't arrive: ${reason(error)}`);
+      return mine ? t(`No le llegó a ${who}: ${reason(error, errorDetail)}`, `${who} didn't get it: ${reason(error, errorDetail)}`) : t(`No llegó: ${reason(error, errorDetail)}`, `It didn't arrive: ${reason(error, errorDetail)}`);
   }
 }
 
@@ -149,7 +149,7 @@ export function grouped(list) {
 export const AnyRow = ({ group, onHide }) =>
   group.length > 1 ? html`<${BatchRow} batch=${group} onHide=${onHide} />` : html`<${TransferRow} transfer=${group[0]} onHide=${onHide} />`;
 
-/** Solo lo que está en marcha: al terminar pasa a «Lo último». */
+/** Solo lo que está en marcha: al terminar pasa a «Lo último». Va abajo, en su sitio: arriba movería a las personas bajo el cursor. */
 export function Moving() {
   const running = grouped(transfers.use()).filter(([, group]) => group.some(one => !one.finished));
   return running.length > 0 && html`<section class="moving">${running.map(([key, group]) => html`<${AnyRow} key=${key} group=${group} />`)}</section>`;

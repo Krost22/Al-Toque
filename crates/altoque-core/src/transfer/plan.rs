@@ -206,10 +206,8 @@ fn plan_renames<'a>(root: &Path, tops: impl Iterator<Item = (&'a str, bool)>, ig
     let mut seen = HashSet::new();
     let tops: Vec<_> = tops.filter(|(name, _)| seen.insert(fold(name))).collect();
     let mut taken = seen;
-    let on_disk = |name: &str| {
-        let path = root.join(name);
-        path.symlink_metadata().is_ok() || incoming::has_partial(&path)
-    };
+    let receiving = incoming::names_in_use(root);
+    let on_disk = |name: &str| root.join(name).symlink_metadata().is_ok() || receiving.contains(&name.to_lowercase());
     let mut renames = HashMap::new();
     for (name, is_file) in tops {
         if on_disk(name)

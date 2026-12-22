@@ -10,8 +10,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{Emitter, Wry};
 
 use crate::app::App;
+use crate::rehearsal;
 use crate::state::parse_mode;
-use crate::windows;
 
 #[derive(Default)]
 pub struct Tray {
@@ -42,7 +42,7 @@ fn picture(look: &Look) -> Image<'static> {
 
 impl Tray {
     pub fn install(&self, app: &Arc<App>) {
-        if windows::is_rehearsal() {
+        if rehearsal::is_on() {
             return;
         }
         let (clicks, choices) = (app.clone(), app.clone());

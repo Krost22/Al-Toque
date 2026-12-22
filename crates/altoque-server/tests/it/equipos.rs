@@ -11,6 +11,8 @@ use altoque_core::transfer::TransferState;
 use altoque_core::{Agent, AgentOptions};
 use altoque_server::activity::ActivityQuery;
 use altoque_server::events::Signal;
+use http::StatusCode;
+use serde_json::json;
 
 use crate::comun::*;
 use crate::servidor::TestHub;
@@ -164,6 +166,27 @@ async fn la_actividad_la_cuentan_los_dos_extremos() {
     let search = |q: &str| hub.hub.activity.query(&ActivityQuery { q: q.into(), limit: 10, ..ActivityQuery::default() }).total;
     assert_eq!((search("andres contrato"), search("andres factura")), (1, 0));
     assert!(hub.hub.activity.csv(&ActivityQuery::default()).contains("Laura,Andrés,1,5000,ok,Contrato.pdf"));
+    // Desde una fecha, como la pide el panel.
+    let session = hub.claim();
+    let since = |hours: i64| {
+        let at = (chrono::Utc::now() + chrono::Duration::hours(hours)).format("%Y-%m-%dT%H:%M:%S%.3fZ");
+        session.get(&format!("/api/admin/activity?since={at}")).json()["total"].clone()
+    };
+    assert_eq!((since(-1), since(1)), (1.into(), 0.into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dar_y_quitar_el_permiso_de_administrar_llega_al_equipo() {
+    let hub = TestHub::new();
+    let laura = TestAgent::new("Laura");
+    hub.join(&laura).await;
+    let session = hub.claim();
+    for admin in [true, false] {
+        session.done(&format!("/api/admin/devices/{}", laura.id()), &json!({ "admin": admin }));
+        until("se entera", || hub.view(&laura).is_some_and(|v| v.admin == admin)).await;
+    }
+    let missing = session.post("/api/admin/devices/no-existe", &json!({ "admin": true }));
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test(flavor = "multi_thread")]

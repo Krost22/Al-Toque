@@ -8,6 +8,7 @@ mod copying;
 mod corner;
 mod pages;
 mod people;
+mod rehearsal;
 mod sending;
 mod state;
 mod system;
@@ -66,7 +67,14 @@ fn run(background: bool, restart: bool, just_updated: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let built = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        if let Some(app) = webview.try_state::<Arc<App>>() {
+            app.recover(webview.label(), system::Fallen::Page);
+        }
+    });
+    let built = builder
         .register_asynchronous_uri_scheme_protocol(pages::SCHEME, |context, request, responder| {
             let app = context.app_handle().try_state::<Arc<App>>().map(|app| app.inner().clone());
             tauri::async_runtime::spawn(async move { responder.respond(pages::serve(app, request).await) });
@@ -168,7 +176,7 @@ fn run(background: bool, restart: bool, just_updated: bool) -> ExitCode {
 }
 
 fn open_agent() -> std::io::Result<Arc<Agent>> {
-    if windows::is_rehearsal() {
+    if rehearsal::is_on() {
         network::stay_here();
     }
     let paths = AppPaths::resolve()?;
@@ -176,8 +184,7 @@ fn open_agent() -> std::io::Result<Arc<Agent>> {
         folders::set_downloads(paths.config_dir.join("descargas"));
     }
     let mut options = AgentOptions::new(paths);
-    // Las copias de un ensayo se encuentran entre ellas, y no con las de otro que corra a la vez.
-    if let Some(port) = windows::rehearsal_port() {
+    if let Some(port) = rehearsal::port() {
         options.discovery_port = Some(port);
     }
     if !network::is_only_here() {

@@ -13,7 +13,7 @@ mod server;
 mod session;
 
 pub use client::{Relocate, Target, TransferClient};
-pub use incoming::IncomingFile;
+pub use incoming::{IncomingFile, reserve, sweep};
 pub use info::{Details, Direction, TransferInfo, TransferSnapshot, TransferState};
 pub use kinds::Category;
 pub use manifest::{Manifest, OutgoingFile};

@@ -30,6 +30,8 @@ pub mod codes {
 
     /// Una regla del servidor de la red no permite ese envío.
     pub const RULES: &str = "E_RULES";
+    /// Lo detuvo quien administra el servidor de la red. Viaja como motivo de una cancelación.
+    pub const STOPPED: &str = "E_STOPPED";
     /// Eso ya no está en el servidor.
     pub const GONE: &str = "E_GONE";
 }

@@ -151,7 +151,7 @@ impl TransferClient {
             }
             Err(Error::Cancelled) => {
                 if let Some(conn) = &control {
-                    conn.try_send(FrameType::Cancel, &Farewell { reason: Some(codes::CANCELLED.into()) }).await;
+                    conn.try_send(FrameType::Cancel, &info.farewell()).await;
                 }
                 (TransferState::Cancelled, Some(Error::Cancelled))
             }
@@ -335,7 +335,7 @@ impl TransferClient {
             let conn = self.connect(target, Some(control.remote_key.clone())).await?;
             running.spawn(send_files(conn, queue.clone(), progress.clone(), *self.chunk_delay.lock()));
         }
-        let watch = watch_control(control);
+        let watch = watch_control(control, &progress.info);
         tokio::pin!(watch);
         let mut watching = true;
         let mut failure = None;
@@ -409,10 +409,13 @@ async fn read_decision(conn: &PeerConnection, offer: &Offer) -> Result<Decision>
 }
 
 /// Vigila el canal de control durante la transferencia: `None` si el receptor se despidió bien.
-async fn watch_control(control: &PeerConnection) -> Option<Error> {
+async fn watch_control(control: &PeerConnection, info: &TransferInfo) -> Option<Error> {
     match control.read_or_end(FOREVER).await {
         Ok(Some(Frame { kind: FrameType::Bye, .. })) => None,
-        Ok(Some(Frame { kind: FrameType::Cancel, .. })) => Some(Error::code(codes::CANCELLED)),
+        Ok(Some(frame)) if frame.kind == FrameType::Cancel => {
+            info.heard_cancel(&frame);
+            Some(Error::code(codes::CANCELLED))
+        }
         Ok(Some(frame)) if frame.kind == FrameType::Error => Some(remote_error(&frame)),
         Ok(Some(_)) => Some(Error::protocol("mensaje inesperado")),
         Ok(None) => Some(Error::Closed),

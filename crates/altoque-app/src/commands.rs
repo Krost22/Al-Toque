@@ -19,7 +19,7 @@ use tokio::task::spawn_blocking;
 use crate::app::App;
 use crate::people::outcome_name;
 use crate::state::{self, Message, Recent, Topic, parse_mode};
-use crate::system;
+use crate::{rehearsal, system};
 
 type Here<'a> = State<'a, Arc<App>>;
 
@@ -85,20 +85,35 @@ pub fn set_pending(app: Here, paths: Vec<PathBuf>) {
     app.set_pending(paths);
 }
 
-/// Abre el diálogo del sistema. Con `to`, lo elegido sale directo hacia esas personas. Falso si no se eligió nada.
+/// El diálogo del sistema para elegir archivos o carpetas. Vacío si se cierra sin elegir.
+async fn pick(window: &WebviewWindow, title: &str, folders: bool) -> Vec<PathBuf> {
+    if rehearsal::is_on() {
+        return rehearsal::chosen();
+    }
+    let dialog = rfd::AsyncFileDialog::new().set_parent(window).set_title(title);
+    let chosen = if folders { dialog.pick_folders().await } else { dialog.pick_files().await };
+    chosen.unwrap_or_default().into_iter().map(|f| f.path().to_owned()).collect()
+}
+
+/// El diálogo para elegir dónde guardar algo.
+async fn pick_place(window: &WebviewWindow, title: &str, start: Option<PathBuf>) -> Option<PathBuf> {
+    if rehearsal::is_on() {
+        return rehearsal::chosen().into_iter().next();
+    }
+    let dialog = rfd::AsyncFileDialog::new().set_parent(window).set_title(title);
+    let dialog = start.into_iter().fold(dialog, |dialog, folder| dialog.set_directory(folder));
+    dialog.pick_folder().await.map(|folder| folder.path().to_owned())
+}
+
+/// Elige qué enviar. Con `to`, lo elegido sale directo hacia esas personas. Falso si no se eligió nada.
 #[tauri::command]
 pub async fn choose(app: Here<'_>, window: WebviewWindow, folder: bool, to: Option<Vec<String>>) -> Result<bool> {
-    let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
-    let chosen: Vec<PathBuf> = if folder {
-        let title = app.t("Elige las carpetas que quieres enviar", "Choose the folders to send");
-        dialog.set_title(title).pick_folders().await
+    let title = if folder {
+        app.t("Elige las carpetas que quieres enviar", "Choose the folders to send")
     } else {
-        dialog.set_title(app.t("Elige lo que quieres enviar", "Choose what to send")).pick_files().await
-    }
-    .unwrap_or_default()
-    .into_iter()
-    .map(|f| f.path().to_owned())
-    .collect();
+        app.t("Elige lo que quieres enviar", "Choose what to send")
+    };
+    let chosen = pick(&window, title, folder).await;
     let some = !chosen.is_empty();
     match to {
         Some(people) => app.send_to(people.into_iter().map(Destination::Peer).collect(), chosen, None),
@@ -226,8 +241,8 @@ pub fn answer_offer(app: Here, id: String, answer: Answer) {
 #[tauri::command]
 pub async fn choose_offer_folder(app: Here<'_>, window: WebviewWindow, id: String) -> Result {
     let title = app.t("¿Dónde lo guardo?", "Where should it go?");
-    if let Some(folder) = rfd::AsyncFileDialog::new().set_parent(&window).set_title(title).pick_folder().await {
-        app.set_offer_folder(&id, folder.path().to_owned());
+    if let Some(folder) = pick_place(&window, title, None).await {
+        app.set_offer_folder(&id, folder);
     }
     Ok(())
 }
@@ -572,9 +587,8 @@ pub async fn allow_firewall(app: Here<'_>) -> Result<bool> {
 #[tauri::command]
 pub async fn choose_receive_folder(app: Here<'_>, window: WebviewWindow) -> Result {
     let title = app.t("¿Dónde guardo lo que recibas?", "Where should received files go?");
-    let dialog = rfd::AsyncFileDialog::new().set_parent(&window).set_title(title);
-    if let Some(folder) = dialog.set_directory(app.settings().receive_folder).pick_folder().await {
-        app.change_settings(|s| s.receive_folder = folder.path().to_owned());
+    if let Some(folder) = pick_place(&window, title, Some(app.settings().receive_folder)).await {
+        app.change_settings(|s| s.receive_folder = folder);
     }
     Ok(())
 }

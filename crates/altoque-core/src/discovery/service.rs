@@ -220,7 +220,8 @@ impl Filter {
             *entry = (Instant::now(), 0);
         }
         entry.1 += 1;
-        entry.1 <= RATE_MAX
+        // En un ensayo todas las copias comparten dirección.
+        entry.1 <= if network::is_only_here() { 20 * RATE_MAX } else { RATE_MAX }
     }
 
     fn is_new(&mut self, packet: &Packet) -> bool {

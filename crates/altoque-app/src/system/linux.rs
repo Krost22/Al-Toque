@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use altoque_core::log;
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 
-use super::{MenuPeer, Sound};
+use super::{Fallen, MenuPeer, Sound};
 
 #[path = "unix.rs"]
 mod unix;
@@ -71,3 +71,11 @@ pub fn hide_quietly(window: &WebviewWindow) {
 }
 
 pub fn round_corners(_window: &WebviewWindow) {}
+
+/// Avisa si se cae el visor web de esa ventana.
+pub fn watch_webview(window: &WebviewWindow, fallen: impl Fn(Fallen) + Send + 'static) {
+    use webkit2gtk::WebViewExt;
+    let _ = window.with_webview(move |webview| {
+        webview.inner().connect_web_process_terminated(move |_, _| fallen(Fallen::Page));
+    });
+}

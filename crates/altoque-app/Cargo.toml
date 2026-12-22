@@ -40,8 +40,12 @@ velopack = { version = "1.2.161", features = ["public-utils"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dirs = "7.0.0"
+# La misma versión que usa tauri.
+webkit2gtk = "3.1"
 
 [target."cfg(windows)".dependencies]
+# La misma versión que usa tauri.
+webview2-com = "0.39"
 # La misma versión que usa velopack.
 zip = { version = "8.6", default-features = false, features = ["deflate"] }
 windows = { version = "0.62.2", features = [

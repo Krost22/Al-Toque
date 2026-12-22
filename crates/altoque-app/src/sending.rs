@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use altoque_core::security::base32;
 use altoque_core::storage::HistoryEntry;
-use altoque_core::transfer::{MAX_FILES, TransferInfo};
+use altoque_core::transfer::{Direction, MAX_FILES, TransferInfo};
 use altoque_core::{Destination, log};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -173,6 +173,14 @@ impl App {
         let there: Vec<_> = paths.into_iter().filter(|p| p.symlink_metadata().is_ok()).collect();
         if there.is_empty() {
             return false;
+        }
+        // Un doble clic no lo manda dos veces.
+        let going = |t: &Arc<TransferInfo>| {
+            let d = t.details();
+            t.direction == Direction::Send && d.peer_id.as_deref() == Some(peer) && d.sources == there
+        };
+        if self.agent.activity.active().iter().any(going) {
+            return true;
         }
         log::write(format!("Se reintenta un envío ({} elementos).", there.len()));
         self.send_to(vec![Destination::Peer(peer.to_owned())], there, message);

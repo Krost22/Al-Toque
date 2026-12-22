@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use super::Hint;
 use crate::bus::{Bus, Event};
-use crate::protocol::messages::caps;
+use crate::protocol::messages::{Hello, caps};
 use crate::storage::{PeerCache, PeerCacheEntry, TrustStore};
 
 const OFFLINE_AFTER: Duration = Duration::from_secs(140);
@@ -138,14 +138,7 @@ impl PeerDirectory {
 
     /// La clave se comprobó por TLS en una conexión real. `reachable_at` es el punto de escucha del compañero (solo se
     /// conoce en conexiones salientes).
-    pub fn mark_verified(
-        &self,
-        id: &str,
-        reachable_at: Option<SocketAddrV4>,
-        alias: Option<String>,
-        os: Option<String>,
-        avatar: Option<String>,
-    ) {
+    pub fn mark_verified(&self, id: &str, reachable_at: Option<SocketAddrV4>, hello: &Hello) {
         {
             let mut state = self.state.lock();
             state.verified.insert(id.to_owned());
@@ -154,9 +147,13 @@ impl PeerDirectory {
             }
             if let Some(peer) = state.live.get_mut(id) {
                 peer.addr = reachable_at.or(peer.addr);
-                peer.alias = peer.alias.take().or(alias);
-                peer.os = peer.os.take().or(os);
-                peer.verified_avatar = avatar.or(peer.verified_avatar.take());
+                peer.alias = peer.alias.take().or_else(|| hello.clean_alias());
+                peer.os = peer.os.take().or_else(|| hello.clean_os());
+                peer.verified_avatar = hello.avatar().or(peer.verified_avatar.take());
+                // Un servidor al que se llega por su dirección no se anunció: sin esto parecería una persona.
+                if hello.has(caps::HUB) && !peer.caps.iter().any(|c| c == caps::HUB) {
+                    peer.caps.push(caps::HUB.into());
+                }
                 peer.last_seen = Utc::now();
             }
         }

@@ -4,8 +4,8 @@ import { html, t } from '/comun/core.js';
 import { Button, Sheet, ask, fail, prompt } from '/comun/widgets.js';
 import { call, tell } from './bridge.js';
 
-/** Abre el diálogo del sistema. Con `to` (una lista), lo elegido sale directo; si no, queda esperando a quién. */
-export const choose = (folder, to) => tell('choose', { folder, to });
+/** Abre el diálogo del sistema para elegir «files», «folders» o «photos». Con `to` (una lista) sale directo; si no, espera a quién. */
+export const choose = (what, to) => tell('choose', { what, to });
 
 export const change = (person, what) => tell('change_contact', { peer: person.deviceId, change: what });
 

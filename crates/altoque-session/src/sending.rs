@@ -7,18 +7,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use altoque_core::security::base32;
 use altoque_core::storage::HistoryEntry;
-use altoque_core::transfer::{Direction, MAX_FILES, TransferInfo};
+use altoque_core::transfer::{Direction, MAX_FILES, TransferInfo, lent};
 use altoque_core::{Destination, log};
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use crate::app::App;
+use crate::session::Session;
 use crate::state::{Topic, recent_id};
 
-/// Archivos elegidos que todavía no tienen a quién ir.
+/// Lo elegido que todavía no tiene a quién ir: archivos, o un texto que comparte otra app.
 #[derive(Clone)]
-struct Pending {
-    paths: Vec<PathBuf>,
+pub(crate) struct Pending {
+    pub paths: Vec<PathBuf>,
+    pub text: Option<String>,
     /// Cuántos archivos son en total, contando los de las carpetas, y cuánto pesan. Se mide aparte.
     measured: Option<(usize, u64)>,
 }
@@ -26,6 +27,8 @@ struct Pending {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
     names: Vec<String>,
     items: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -47,7 +50,7 @@ pub struct Sending {
 /// Lo que saldrá solo en cuanto esa persona acepte conectarse.
 struct Waiting {
     peer: String,
-    paths: Vec<PathBuf>,
+    what: Pending,
     message: Option<String>,
 }
 
@@ -69,12 +72,14 @@ impl Sending {
         self.batches.lock().get(&info.id).unwrap_or(&info.id).clone()
     }
 
-    pub fn wait_for_pairing(&self, peer: &str, paths: Vec<PathBuf>, message: Option<String>) {
-        *self.after_pairing.lock() = Some(Waiting { peer: peer.to_owned(), paths, message });
+    /// Lo pendiente sale solo cuando esa persona acepte conectarse.
+    pub fn wait_for_pairing(&self, peer: &str, message: Option<String>) {
+        let what = self.pending.lock().clone();
+        *self.after_pairing.lock() = what.map(|what| Waiting { peer: peer.to_owned(), what, message });
     }
 
-    pub fn take_waiting(&self, peer: &str) -> Option<(Vec<PathBuf>, Option<String>)> {
-        self.after_pairing.lock().take_if(|w| w.peer == peer).map(|w| (w.paths, w.message))
+    pub fn take_waiting(&self, peer: &str) -> Option<(Pending, Option<String>)> {
+        self.after_pairing.lock().take_if(|w| w.peer == peer).map(|w| (w.what, w.message))
     }
 }
 
@@ -94,43 +99,59 @@ fn measure(paths: &[PathBuf]) -> (usize, u64) {
     (files, bytes)
 }
 
-impl App {
+impl Session {
     // ── Lo que espera destino ───────────────────────────────────────────────────
 
     pub fn set_pending(self: &Arc<Self>, paths: Vec<PathBuf>) {
         let paths: Vec<_> = paths.into_iter().filter(|p| p.symlink_metadata().is_ok()).collect();
         let turn = self.sending.turn.fetch_add(1, Ordering::Relaxed) + 1;
-        *self.sending.pending.lock() = (!paths.is_empty()).then(|| Pending { paths: paths.clone(), measured: None });
+        *self.sending.pending.lock() = (!paths.is_empty()).then(|| Pending { paths: paths.clone(), text: None, measured: None });
         self.touch(Topic::Pending);
         if paths.is_empty() {
             return;
         }
-        let app = self.clone();
+        let session = self.clone();
         self.agent.shared.runtime.spawn_blocking(move || {
             let measured = measure(&paths);
-            if app.sending.turn.load(Ordering::Relaxed) == turn {
-                if let Some(pending) = app.sending.pending.lock().as_mut() {
+            if session.sending.turn.load(Ordering::Relaxed) == turn {
+                if let Some(pending) = session.sending.pending.lock().as_mut() {
                     pending.measured = Some(measured);
                 }
-                app.touch(Topic::Pending);
+                session.touch(Topic::Pending);
             }
         });
     }
 
-    pub fn clear_pending(self: &Arc<Self>) {
-        if self.sending.pending.lock().is_some() {
-            self.set_pending(Vec::new());
-        }
+    /// Un texto o un enlace que comparte otra app.
+    pub fn set_pending_text(self: &Arc<Self>, text: String) {
+        self.set_pending(Vec::new());
+        *self.sending.pending.lock() = Some(Pending { paths: Vec::new(), text: Some(text), measured: None });
     }
 
-    pub fn pending_paths(&self) -> Vec<PathBuf> {
-        self.sending.pending.lock().as_ref().map(|p| p.paths.clone()).unwrap_or_default()
+    pub fn clear_pending(self: &Arc<Self>) {
+        self.take_pending();
+    }
+
+    pub(crate) fn take_pending(self: &Arc<Self>) -> Option<Pending> {
+        let pending = self.sending.pending.lock().take();
+        if pending.is_some() {
+            self.set_pending(Vec::new());
+        }
+        pending
+    }
+
+    /// Todos los archivos que esperan: a que se elija a quién, o a que alguien acepte conectarse.
+    pub fn waiting_paths(&self) -> Vec<PathBuf> {
+        let mut paths = self.sending.pending.lock().as_ref().map(|p| p.paths.clone()).unwrap_or_default();
+        paths.extend(self.sending.after_pairing.lock().iter().flat_map(|w| w.what.paths.clone()));
+        paths
     }
 
     pub fn pending_view(&self) -> Option<PendingView> {
         let pending = self.sending.pending.lock().clone()?;
         let name = |p: &PathBuf| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
         Some(PendingView {
+            text: pending.text,
             names: pending.paths.iter().take(3).map(name).collect(),
             items: pending.paths.len(),
             files: pending.measured.map(|m| m.0),
@@ -139,6 +160,16 @@ impl App {
     }
 
     // ── Enviar ──────────────────────────────────────────────────────────────────
+
+    pub(crate) fn send_pending(self: &Arc<Self>, people: Vec<Destination>, what: Pending, message: Option<String>) {
+        let Some(text) = what.text else { return self.send_to(people, what.paths, message) };
+        // Un texto es un mensaje, así que solo va a compañeros.
+        for to in people {
+            if let Destination::Peer(peer) = to {
+                self.agent.send_chat(&peer, &text);
+            }
+        }
+    }
 
     /// Manda lo mismo a una o varias personas.
     pub fn send_to(self: &Arc<Self>, people: Vec<Destination>, paths: Vec<PathBuf>, message: Option<String>) {
@@ -170,7 +201,7 @@ impl App {
 
     /// Vuelve a mandar lo que todavía exista. Falso si ya no queda nada de lo que se envió.
     pub fn retry(self: &Arc<Self>, peer: &str, paths: Vec<PathBuf>, message: Option<String>) -> bool {
-        let there: Vec<_> = paths.into_iter().filter(|p| p.symlink_metadata().is_ok()).collect();
+        let there: Vec<_> = paths.into_iter().filter(|p| p.symlink_metadata().is_ok() && !lent::is_gone(p)).collect();
         if there.is_empty() {
             return false;
         }

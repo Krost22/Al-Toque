@@ -1,25 +1,23 @@
 //! Las páginas de la app y lo que muestran: fotos de los chats y archivos de los almacenes.
 //!
-//! Todo va por un protocolo propio, sin abrir ningún puerto. Nada de lo que viene de otros se sirve como página: las ventanas de
-//! esta app pueden pedirle cosas al programa, y un archivo ajeno no debe poder.
+//! Se las da el propio programa a su visor web, sin abrir ningún puerto. Nada de lo que viene de otros se sirve como página:
+//! las de la app pueden pedirle cosas al programa, y un archivo ajeno no debe poder.
 
 use std::borrow::Cow;
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use altoque_core::hub::{encode_path, next_chunk};
 use altoque_core::security::sha256;
-use altoque_core::transfer::kinds;
+use altoque_core::transfer::{kinds, lent};
 use altoque_core::{Error, codes};
 use http::{Method, Request, Response, StatusCode, header};
 use include_dir::{Dir, include_dir};
 use percent_encoding::percent_decode_str;
-use tauri::{Url, WebviewUrl};
 
-use crate::app::App;
-
-pub const SCHEME: &str = "altoque";
+use crate::session::Session;
 
 static UI: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/../../ui");
 
@@ -41,21 +39,7 @@ const WHOLE: usize = 160 << 20;
 /// Un servidor que deja de mandar no deja una foto cargando para siempre.
 const STALLED: Duration = Duration::from_secs(20);
 
-type Body = Cow<'static, [u8]>;
-
-/// La dirección de una página de la app. `route` va después de `#`.
-pub fn url(page: &str, route: &str) -> WebviewUrl {
-    let origin = if cfg!(any(windows, target_os = "android")) { "http://altoque.localhost" } else { "altoque://localhost" };
-    let url = Url::parse(&format!("{origin}/app/{page}.html#{route}")).expect("dirección propia");
-    WebviewUrl::CustomProtocol(url)
-}
-
-/// Solo se navega entre las páginas de la app.
-pub fn is_ours(url: &Url) -> bool {
-    let ours = matches!((url.scheme(), url.host_str()), ("http", Some("altoque.localhost")) | (SCHEME, Some("localhost")));
-    // Un PDF de un almacén se muestra dentro de un marco.
-    (ours && (url.path().starts_with("/app/") || url.path().starts_with("/store/"))) || url.as_str() == "about:blank"
-}
+pub type Body = Cow<'static, [u8]>;
 
 fn plain(status: StatusCode) -> Response<Body> {
     let mut response = Response::new(Body::default());
@@ -63,15 +47,15 @@ fn plain(status: StatusCode) -> Response<Body> {
     response
 }
 
-pub async fn serve(app: Option<Arc<App>>, request: Request<Vec<u8>>) -> Response<Body> {
+pub async fn serve(session: Option<Arc<Session>>, request: Request<Vec<u8>>) -> Response<Body> {
     let path = request.uri().path().trim_matches('/').to_owned();
     let parts: Vec<_> = path.split('/').map(|p| percent_decode_str(p).decode_utf8_lossy().into_owned()).collect();
     let parts: Vec<_> = parts.iter().map(String::as_str).collect();
-    let answer = match (parts.as_slice(), app) {
+    let answer = match (parts.as_slice(), session) {
         (["app" | "comun", ..], _) => page(&path, &request),
-        (["photo", peer, message, index], Some(app)) => photo(&app, peer, message, index, &request).await,
-        (["store", hub, store, kind @ ("raw" | "thumb"), rest @ ..], Some(app)) => {
-            foreign(&app, hub, store, kind, &rest.join("/"), &request).await
+        (["photo", peer, message, index], Some(session)) => photo(&session, peer, message, index, &request).await,
+        (["store", hub, store, kind @ ("raw" | "thumb"), rest @ ..], Some(session)) => {
+            foreign(&session, hub, store, kind, &rest.join("/"), &request).await
         }
         _ => None,
     };
@@ -108,22 +92,27 @@ fn hex(content: &[u8]) -> String {
 }
 
 /// Una foto de una conversación. Se pide por su lugar en el chat, nunca por una ruta.
-async fn photo(app: &App, peer: &str, message: &str, index: &str, request: &Request<Vec<u8>>) -> Option<Response<Body>> {
-    let file = app.chat_file(peer, message, index.parse().ok()?)?;
+async fn photo(session: &Session, peer: &str, message: &str, index: &str, request: &Request<Vec<u8>>) -> Option<Response<Body>> {
+    let file = session.chat_file(peer, message, index.parse().ok()?)?;
     let name = file.file_name()?.to_string_lossy().into_owned();
     if kinds::categorize(&name).family() != "image" {
         return None;
     }
-    let is_thumb = request.uri().query() == Some("thumb");
-    let (file, kind) = match app.thumbs.get(&file).await {
-        Ok(thumb) if is_thumb => (thumb, "image/jpeg"),
+    // De una que prestó otra app y ya se devolvió queda la miniatura.
+    let small = request.uri().query() == Some("thumb") || lent::is_gone(&file);
+    let (file, kind) = match session.thumbs.get(&file).await {
+        Ok(thumb) if small => (thumb, "image/jpeg"),
         _ => (file, mime(&name)),
     };
     let size = tokio::fs::metadata(&file).await.ok()?.len();
     if size > WHOLE as u64 {
         return None;
     }
-    let bytes = tokio::fs::read(file).await.ok()?;
+    let read = move || {
+        let mut bytes = Vec::with_capacity(size as usize);
+        lent::open(&file)?.read_to_end(&mut bytes).map(|_| bytes)
+    };
+    let bytes = tokio::task::spawn_blocking(read).await.ok()?.ok()?;
     guarded(StatusCode::OK, kind, None, "private, max-age=3600", bytes)
 }
 
@@ -154,7 +143,7 @@ fn guarded(status: StatusCode, kind: &str, range: Option<&str>, cache: &str, byt
 
 /// Un archivo o una miniatura de un almacén, pedido al servidor por la conexión cifrada de este equipo.
 async fn foreign(
-    app: &App,
+    session: &Session,
     hub: &str,
     store: &str,
     kind: &str,
@@ -167,9 +156,13 @@ async fn foreign(
         ask = ask.header(header::RANGE, bounded(range)?);
     }
     let work = async {
-        let address = app.agent.hub.address(hub)?;
-        let mut response =
-            app.agent.hub.http.send(&address, ask.body(Default::default()).map_err(|e| Error::protocol(e.to_string()))?).await?;
+        let address = session.agent.hub.address(hub)?;
+        let mut response = session
+            .agent
+            .hub
+            .http
+            .send(&address, ask.body(Default::default()).map_err(|e| Error::protocol(e.to_string()))?)
+            .await?;
         let status = response.status();
         let text = |name| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
         let (kind, range) = (text(header::CONTENT_TYPE).unwrap_or_default(), text(header::CONTENT_RANGE));
@@ -206,14 +199,6 @@ mod tests {
         assert_eq!(bounded("bytes=5000000-99999999").as_deref(), Some("bytes=5000000-7097151"));
         assert_eq!(bounded("bytes=-500").as_deref(), Some("bytes=-500"));
         assert_eq!(bounded("lines=1-2"), None);
-    }
-
-    #[test]
-    fn solo_se_navega_a_las_paginas_de_la_app() {
-        let ours = |text: &str| is_ours(&Url::parse(text).unwrap());
-        assert!(ours("http://altoque.localhost/app/panel.html#/chat/x") && ours("altoque://localhost/app/panel.html"));
-        assert!(!ours("https://example.com/app/panel.html") && !ours("http://altoque.localhost/photo/a/b/0"));
-        assert!(!ours("http://altoque.localhost.evil.com/app/x.html") && !ours("file:///C:/app/x.html"));
     }
 
     #[tokio::test]

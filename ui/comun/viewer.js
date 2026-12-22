@@ -68,7 +68,7 @@ export function Viewer({ items, start, urlOf, onDownload, onClose }) {
         <h2 class="ellipsis" title=${item.name}>${item.name}</h2>
         <p class="ellipsis">${bytes(item.size)}, ${ago(item.modified)}</p>
       </div>
-      <${Button} icon="download" aria-label=${t('Descargar', 'Download')} onClick=${() => onDownload(item)}><span class="wide-only">${t('Descargar', 'Download')}</span><//>
+      ${onDownload && html`<${Button} icon="download" aria-label=${t('Descargar', 'Download')} onClick=${() => onDownload(item)}><span class="wide-only">${t('Descargar', 'Download')}</span><//>`}
       <${Button} icon="close" kind="quiet" aria-label=${t('Cerrar', 'Close')} onClick=${() => void onClose()} />
     </header>
     <div class="viewer-stage" key=${item.path} onClick=${e => e.target === e.currentTarget && onClose()}>
@@ -77,7 +77,7 @@ export function Viewer({ items, start, urlOf, onDownload, onClose }) {
         <span class=${cls('kind-tile', `k-${item.kind}`)}><${Icon} name=${kindIcon(item.kind)} size="44" stroke="1.4" /></span>
         <p>${t('Este archivo no se puede ver aquí.', "This file can't be shown here.")}</p>
         <p class="faint">${kindName(item.kind)}${extension(item.name) && ` (.${extension(item.name)})`}</p>
-        <${Button} kind="primary" icon="download" onClick=${() => onDownload(item)}>${t('Descargar', 'Download')}<//>
+        ${onDownload && html`<${Button} kind="primary" icon="download" onClick=${() => onDownload(item)}>${t('Descargar', 'Download')}<//>`}
       </div>`}
     </div>
     ${items.length > 1 &&

@@ -9,7 +9,9 @@ import { Button, confirm, openMenu } from '/comun/widgets.js';
 import { call, dragWindow, me, onEvent, people, tell, transfers } from './bridge.js';
 import { change, choose, forget, pinChat, rename } from './contact.js';
 import { over } from './drop.js';
+import { phone } from './host.js';
 import { Hide } from './header.js';
+import { go } from './route.js';
 import { cancel, pace, status } from './transfers.js';
 import { Face, isOnline, openCarefully, useWatch } from './who.js';
 
@@ -21,7 +23,7 @@ function Words({ text }) {
   const parts = [];
   let from = 0;
   for (const { 0: url, index } of text.matchAll(LINK)) {
-    parts.push(text.slice(from, index), html`<a href=${url} onClick=${e => (e.preventDefault(), tell('open_link', { url }))}>${url}</a>`);
+    parts.push(text.slice(from, index), html`<a href=${url} onClick=${e => (e.preventDefault(), tell('open_link', { url: e.currentTarget.href }))}>${url}</a>`);
     from = index + url.length;
   }
   return html`<p class="words">${parts}${text.slice(from)}</p>`;
@@ -34,15 +36,18 @@ const RESULT = () => ({
   cancelled: t('Cancelado', 'Cancelled'),
 });
 
+/** En el escritorio las fotos se ven en su propia ventana; en el teléfono, encima del panel. */
+const viewPhoto = (peer, message, index) => (phone ? go('foto', peer, message, index) : call('view_photo', { peer, path: `${message}/${index}` }));
+
 /** Fotos: se ven ahí mismo, hasta cuatro, y las demás se cuentan. */
 function Photos({ peer, message }) {
   const [lost, setLost] = useState([]), { names, id } = message;
-  const shown = names.map((file, index) => ({ ...file, index })).filter(file => file.here && !lost.includes(file.index));
+  const shown = names.map((file, index) => ({ ...file, index })).filter(file => file.seen && !lost.includes(file.index));
   if (!shown.length) return null;
   const rest = names.length - 4;
   return html`<div class=${cls('photos', `n${Math.min(4, shown.length)}`)}>
     ${shown.slice(0, 4).map(
-      ({ name, index }, at) => html`<button type="button" key=${index} aria-label=${t(`Ver ${name}`, `View ${name}`)} onClick=${() => call('view_photo', { peer, path: `${id}/${index}` })}>
+      ({ name, index }, at) => html`<button type="button" key=${index} aria-label=${t(`Ver ${name}`, `View ${name}`)} onClick=${() => viewPhoto(peer, id, index)}>
         <img src=${`/photo/${peer}/${id}/${index}?thumb`} alt="" loading="lazy" decoding="async" onError=${() => setLost(now => [...now, index])} />
         ${at === 3 && rest > 0 && html`<b class="num">+${count(rest)}</b>`}</button>`,
     )}
@@ -56,7 +61,7 @@ function Files({ peer, message, running }) {
   const wrong = RESULT()[result], first = names.findIndex(file => file.here), rest = fileCount - Math.min(3, names.length);
   return html`
     ${pictures && html`<${Photos} peer=${peer} message=${message} />`}
-    ${(!pictures || first < 0) && html`<ul class="attached">
+    ${(!pictures || !names.some(file => file.seen)) && html`<ul class="attached">
       ${names.slice(0, 3).map(({ name, kind, here }, index) => html`<li key=${index}><button type="button" class="attachment" disabled=${!here} title=${name} onClick=${() => open(index, false)}>
         <span class=${`kind-tile k-${kind}`}><${Icon} name=${kindIcon(kind)} size="20" /></span><span class="ellipsis">${name}</span></button></li>`)}
       ${rest > 0 && html`<li class="hint">${names.length ? t(`y ${count(rest)} más`, `and ${count(rest)} more`) : files(fileCount)}</li>`}
@@ -102,7 +107,8 @@ function Composer({ peer, person }) {
     area.current.style.height = 'auto';
     area.current.style.height = `${Math.min(132, area.current.scrollHeight + 2)}px`;
   }, [text]);
-  useEffect(() => void (document.hasFocus() && area.current.focus()), []);
+  // En el teléfono abriría el teclado y taparía la conversación.
+  useEffect(() => void (!phone && document.hasFocus() && area.current.focus()), []);
   const say = async () => {
     if (!text.trim()) return;
     setText('');
@@ -115,10 +121,10 @@ function Composer({ peer, person }) {
     tell('paste', { peer });
   };
   return html`<form class="composer" onSubmit=${e => (e.preventDefault(), say())}>
-    <${Button} icon="paperclip" kind="quiet" aria-label=${t('Enviar archivos', 'Send files')} title=${t('Enviar archivos', 'Send files')} onClick=${() => choose(false, [peer])} />
+    <${Button} icon="paperclip" kind="quiet" aria-label=${t('Enviar archivos', 'Send files')} title=${t('Enviar archivos', 'Send files')} onClick=${() => choose('files', [peer])} />
     <textarea ref=${area} rows="1" value=${text} maxlength="8000" aria-label=${t('Mensaje', 'Message')} placeholder=${t(`Escribe a ${person.name}`, `Write to ${person.name}`)}
       onInput=${e => setText(e.currentTarget.value)} onPaste=${paste}
-      onKeyDown=${e => e.key === 'Enter' && !e.shiftKey && !e.isComposing && (e.preventDefault(), say())} />
+      onKeyDown=${e => e.key === 'Enter' && !phone && !e.shiftKey && !e.isComposing && (e.preventDefault(), say())} />
     <${Button} icon="send" kind=${text.trim() ? 'primary' : 'quiet'} type="submit" disabled=${!text.trim()} aria-label=${t('Enviar', 'Send')} />
   </form>`;
 }
@@ -126,8 +132,10 @@ function Composer({ peer, person }) {
 function menu(event, person, { pinned, onGone }) {
   const { deviceId: peer, name, favorite, autoAccept } = person;
   openMenu(event.currentTarget, [
-    { icon: 'folder', text: t('Enviar una carpeta', 'Send a folder'), run: () => choose(true, [peer]) },
-    !pinned && { icon: 'pin', text: t('Fijar en la pantalla', 'Pin to the screen'), run: () => pinChat(peer).then(onGone) },
+    phone
+      ? { icon: 'image', text: t('Enviar fotos', 'Send photos'), run: () => choose('photos', [peer]) }
+      : { icon: 'folder', text: t('Enviar una carpeta', 'Send a folder'), run: () => choose('folders', [peer]) },
+    !pinned && !phone && { icon: 'pin', text: t('Fijar en la pantalla', 'Pin to the screen'), run: () => pinChat(peer).then(onGone) },
     { icon: 'star', text: favorite ? t('Que deje de ir primero', 'Stop keeping first') : t('Poner siempre primero', 'Always keep first'), run: () => change(person, { favorite: !favorite }) },
     { icon: 'shieldCheck', text: t('Recibir sin preguntar', 'Receive without asking'), checked: autoAccept, run: () => change(person, { autoAccept: !autoAccept }) },
     { icon: 'pencil', text: t('Cambiar cómo le llamas', 'Change what you call them'), run: () => rename(person) },
@@ -191,7 +199,7 @@ export function Conversation({ peer, onBack, pinned, collapsed, onCollapse }) {
       <main class=${cls('scroll', 'chat', dropping && 'dropping')} ref=${box} onScroll=${scroll} data-drop=${peer}>
         ${page && (page.messages.length
           ? html`<${Thread} peer=${peer} person=${person} list=${page.messages} mine=${mine} />`
-          : html`<div class="empty tall"><${Face} person=${person} size="88" asleep=${!online} /><p>${t(`Escríbele a ${person.name} o suelta archivos aquí.`, `Write to ${person.name} or drop files here.`)}</p></div>`)}
+          : html`<div class="empty tall"><${Face} person=${person} size="88" asleep=${!online} /><p>${phone ? t(`Escríbele a ${person.name} o mándale archivos con el clip.`, `Write to ${person.name} or send files with the clip.`) : t(`Escríbele a ${person.name} o suelta archivos aquí.`, `Write to ${person.name} or drop files here.`)}</p></div>`)}
         ${dropping && html`<p class="drop-here">${t(`Suéltalos para enviárselos a ${person.name}`, `Drop them to send them to ${person.name}`)}</p>`}
       </main>
       <${Composer} peer=${peer} person=${person} />`}`;

@@ -3,6 +3,7 @@
 use std::sync::{Arc, OnceLock};
 
 use altoque_core::storage::ReceiveMode;
+use altoque_session::parse_mode;
 use parking_lot::Mutex;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -11,7 +12,6 @@ use tauri::{Emitter, Wry};
 
 use crate::app::App;
 use crate::rehearsal;
-use crate::state::parse_mode;
 
 #[derive(Default)]
 pub struct Tray {
@@ -156,10 +156,7 @@ impl App {
             "copy" => self.change_settings(|s| s.copy_send_enabled = !s.copy_send_enabled),
             // Con algo en marcha, el panel pregunta antes de cortarlo.
             "update" if self.is_busy() => self.show_panel(""),
-            "update" => {
-                let app = self.clone();
-                self.spawn(async move { drop(app.updates.install(&app).await) });
-            }
+            "update" => self.updates.install_now(self),
             "quit" => self.quit(),
             _ => {
                 let Some(mode) = id.strip_prefix("mode:").and_then(parse_mode) else { return };

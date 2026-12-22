@@ -4,6 +4,7 @@ import { cls, html, t, useState } from '/comun/core.js';
 import { Icon } from '/comun/icons.js';
 import { Button, confirm } from '/comun/widgets.js';
 import { call, people, tell, update } from './bridge.js';
+import { phone } from './host.js';
 
 const Banner = ({ icon, warn, text, children }) => html`<div class=${cls('banner', warn && 'warn')}>
   <${Icon} name=${icon} /><p class="grow">${text}</p>${children && html`<div class="banner-actions">${children}</div>`}</div>`;
@@ -45,7 +46,7 @@ export function Notice({ mine }) {
   if (state === 'ready' && later !== version) {
     return html`<${Banner} icon="sparkles" text=${t(`Al Toque ${version} está lista.`, `Al Toque ${version} is ready.`)}>
       <${Button} size="small" kind="quiet" onClick=${() => void setLater(version)}>${t('Después', 'Later')}<//>
-      <${Button} size="small" kind="primary" onClick=${installUpdate}>${t('Reiniciar', 'Restart')}<//><//>`;
+      <${Button} size="small" kind="primary" onClick=${installUpdate}>${phone ? t('Instalar', 'Install') : t('Reiniciar', 'Restart')}<//><//>`;
   }
   return null;
 }

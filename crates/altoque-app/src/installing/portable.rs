@@ -23,7 +23,7 @@ const EXE: &str = if cfg!(windows) { "AlToque.exe" } else { "AlToque" };
 const OUTDATED: [&str; 5] =
     ["av_libglesv2.dll", "libHarfBuzzSharp.dll", "libSkiaSharp.dll", "libHarfBuzzSharp.so", "libSkiaSharp.so"];
 /// Los archivos de la carpeta portable. Lo demás que haya ahí es de la persona.
-const OURS: [&str; 3] = [EXE, PORTABLE_FLAG, "altoque.png"];
+const OURS: [&str; 4] = [EXE, "libaltoque_app.so", PORTABLE_FLAG, "altoque.png"];
 
 #[derive(Debug, Clone)]
 pub struct Portable {
@@ -96,7 +96,7 @@ impl Portable {
     }
 
     /// Pone la versión preparada en lugar de la actual. Salga como salga, no queda nada pendiente.
-    pub fn install(&self) -> io::Result<()> {
+    pub fn replace(&self) -> io::Result<()> {
         let done = root_of(&self.unpacked())
             .and_then(|new| if self.is_bundle() { swap_bundle(&new, &self.target) } else { swap_files(&new, &self.target) });
         self.clear();
@@ -284,7 +284,7 @@ mod tests {
     fn cambia_los_archivos_y_despues_limpia_lo_que_sobra() {
         let (dir, portable) = folder("cambia");
         write(&portable.unpacked(), &[(EXE, "nueva"), (PORTABLE_FLAG, "")]);
-        portable.install().unwrap();
+        portable.replace().unwrap();
         assert_eq!((read(dir.join(EXE)), read(old(&dir.join(EXE)))), ("nueva".into(), "vieja".into()));
         assert!(!portable.staging.exists() && !portable.is_waiting());
         portable.tidy();
@@ -300,7 +300,7 @@ mod tests {
         write(&dir, &[("zeta", "vieja")]);
         write(&dir.join("zeta.old"), &[("ocupada", "")]);
         write(&portable.unpacked(), &[(EXE, "nueva"), ("zeta", "nueva")]);
-        assert!(portable.install().is_err());
+        assert!(portable.replace().is_err());
         assert_eq!((read(dir.join(EXE)), read(dir.join("zeta"))), ("vieja".into(), "vieja".into()));
         assert!(!portable.staging.exists());
         fs::remove_dir_all(dir).unwrap();

@@ -5,15 +5,10 @@ mod app;
 mod cli;
 mod commands;
 mod copying;
-mod corner;
-mod pages;
-mod people;
+mod installing;
 mod rehearsal;
-mod sending;
-mod state;
 mod system;
 mod tray;
-mod updates;
 mod windows;
 
 use std::process::ExitCode;
@@ -25,6 +20,7 @@ use altoque_core::ipc::Request;
 use altoque_core::paths::AppPaths;
 use altoque_core::storage::folders;
 use altoque_core::{Agent, AgentOptions};
+use altoque_session::pages;
 use tauri::{Manager, RunEvent};
 
 use crate::app::App;
@@ -34,27 +30,39 @@ use crate::cli::Action;
 const HANDOVER: Duration = Duration::from_secs(10);
 
 pub fn main() -> ExitCode {
-    let just_updated = updates::answer_installer();
+    ExitCode::from(start())
+}
+
+/// La entrada cuando la app va en su propia biblioteca: así son los paquetes de Linux (ver `launcher.rs`).
+#[cfg(target_os = "linux")]
+#[unsafe(no_mangle)]
+pub extern "C" fn altoque_main() -> std::ffi::c_int {
+    start().into()
+}
+
+/// Hace lo que se pida por la línea de comandos. Devuelve el código de salida.
+fn start() -> u8 {
+    let just_updated = installing::answer_installer();
     let arguments: Vec<_> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     match cli::parse(&arguments) {
         Action::Run { background, restart } => run(background, restart, just_updated),
-        other => ExitCode::from(cli::execute(other)),
+        other => cli::execute(other),
     }
 }
 
-fn run(background: bool, restart: bool, just_updated: bool) -> ExitCode {
+fn run(background: bool, restart: bool, just_updated: bool) -> u8 {
     let Some(_instance) = system::Instance::acquire(if restart { HANDOVER } else { Duration::ZERO }) else {
         // Ya está abierta: que se muestre.
         if !background {
             cli::deliver(&Request::new("show"), false);
         }
-        return ExitCode::SUCCESS;
+        return 0;
     };
-    if updates::finish_pending(just_updated, if background { vec!["--background"] } else { vec![] }) {
-        return ExitCode::SUCCESS;
+    if installing::finish_pending(just_updated, if background { vec!["--background"] } else { vec![] }) {
+        return 0;
     }
     if !system::ensure_webview() {
-        return ExitCode::FAILURE;
+        return 1;
     }
     let agent = match open_agent() {
         Ok(agent) => agent,
@@ -64,7 +72,7 @@ fn run(background: bool, restart: bool, just_updated: bool) -> ExitCode {
                 .set_title("Al Toque")
                 .set_description(format!("No se pudo abrir Al Toque.\n\n{error}"))
                 .show();
-            return ExitCode::FAILURE;
+            return 1;
         }
     };
     let builder = tauri::Builder::default();
@@ -75,75 +83,11 @@ fn run(background: bool, restart: bool, just_updated: bool) -> ExitCode {
         }
     });
     let built = builder
-        .register_asynchronous_uri_scheme_protocol(pages::SCHEME, |context, request, responder| {
-            let app = context.app_handle().try_state::<Arc<App>>().map(|app| app.inner().clone());
-            tauri::async_runtime::spawn(async move { responder.respond(pages::serve(app, request).await) });
+        .register_asynchronous_uri_scheme_protocol(windows::SCHEME, |context, request, responder| {
+            let session = context.app_handle().try_state::<Arc<App>>().map(|app| app.session.clone());
+            tauri::async_runtime::spawn(async move { responder.respond(pages::serve(session, request).await) });
         })
-        .manage(commands::Found::default())
-        .invoke_handler(tauri::generate_handler![
-            commands::allow_firewall,
-            commands::allow_network,
-            commands::answer_merge,
-            commands::answer_offer,
-            commands::answer_pairing,
-            commands::cancel,
-            commands::change_contact,
-            commands::change_settings,
-            commands::check_update,
-            commands::choose,
-            commands::choose_offer_folder,
-            commands::choose_receive_folder,
-            commands::clear_chat,
-            commands::clear_history,
-            commands::close_window,
-            commands::collapse,
-            commands::dismiss,
-            commands::find,
-            commands::fit,
-            commands::forget_contact,
-            commands::forget_transfer,
-            commands::history,
-            commands::hub_join,
-            commands::hub_leave,
-            commands::install_update,
-            commands::is_busy,
-            commands::messages,
-            commands::open_chat_file,
-            commands::open_hub_page,
-            commands::open_link,
-            commands::open_receive_folder,
-            commands::open_received,
-            commands::pair,
-            commands::pairing_window,
-            commands::paste,
-            commands::photos,
-            commands::pick_copied,
-            commands::pin,
-            commands::quit,
-            commands::read,
-            commands::ready,
-            commands::remove_group,
-            commands::reset_identity,
-            commands::reset_panel,
-            commands::retry,
-            commands::retry_recent,
-            commands::reveal_recent,
-            commands::save_group,
-            commands::save_photo,
-            commands::say,
-            commands::send,
-            commands::send_copied,
-            commands::send_to_found,
-            commands::set_mode,
-            commands::set_pending,
-            commands::show_panel,
-            commands::store_download,
-            commands::store_items,
-            commands::unpin,
-            commands::update_seen,
-            commands::view_photo,
-            commands::watch,
-        ])
+        .invoke_handler(commands::handle)
         .on_window_event(|window, event| {
             if let Some(app) = window.try_state::<Arc<App>>() {
                 app.on_window_event(window, event);
@@ -160,7 +104,7 @@ fn run(background: bool, restart: bool, just_updated: bool) -> ExitCode {
         Ok(running) => running,
         Err(error) => {
             altoque_core::log::write(format!("La interfaz no arrancó: {error}"));
-            return ExitCode::FAILURE;
+            return 1;
         }
     };
     running.run(|handle, event| match event {
@@ -172,7 +116,7 @@ fn run(background: bool, restart: bool, just_updated: bool) -> ExitCode {
             let _ = handle;
         }
     });
-    ExitCode::SUCCESS
+    0
 }
 
 fn open_agent() -> std::io::Result<Arc<Agent>> {

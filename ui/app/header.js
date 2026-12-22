@@ -6,6 +6,7 @@ import { duration } from '/comun/format.js';
 import { Icon } from '/comun/icons.js';
 import { Button, openMenu, toast } from '/comun/widgets.js';
 import { call, dragWindow, me, tell } from './bridge.js';
+import { phone } from './host.js';
 import { go } from './route.js';
 
 /** Quién puede enviarme, en una línea. */
@@ -47,9 +48,9 @@ export function Header() {
   </header>`;
 }
 
-/** Esconde la ventana. En macOS lo hacen los botones del sistema. */
+/** Esconde la ventana. En macOS lo hacen los botones del sistema, y en un teléfono no hay ventana. */
 export const Hide = () =>
-  document.documentElement.classList.contains('is-mac')
+  phone || document.documentElement.classList.contains('is-mac')
     ? null
     : html`<${Button} icon="minus" kind="quiet" aria-label=${t('Esconder', 'Hide')} title=${t('Esconder (sigues recibiendo)', 'Hide (you keep receiving)')} onClick=${() => call('close_window')} />`;
 

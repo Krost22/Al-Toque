@@ -7,6 +7,7 @@ import { Icon } from '/comun/icons.js';
 import { Button, Field } from '/comun/widgets.js';
 import { dragWindow, tell } from './bridge.js';
 import { Hide } from './header.js';
+import { phone } from './host.js';
 import { AvatarSheet } from './settings.js';
 
 const save = change => tell('change_settings', { change });
@@ -16,9 +17,11 @@ export const Tips = () => {
   const tip = (icon, title, text) => html`<li><span class="tip-icon"><${Icon} name=${icon} size="22" /></span><div><h3>${title}</h3><p class="soft">${text}</p></div></li>`;
   return html`<ul class="tips">
     ${tip('plus', t('Conéctate una vez con cada persona', 'Connect once with each person'), t('Los dos ven el mismo número, lo confirman y listo.', 'You both see the same number, confirm it, and that is it.'))}
-    ${tip('send', t('Suelta archivos sobre alguien', 'Drop files on someone'), windows
-      ? t('O haz clic derecho en cualquier archivo y elige «Enviar con Al Toque».', 'Or right-click any file and choose “Send with Al Toque”.')
-      : t('O toca «Enviar archivos» y elige a quién.', 'Or tap “Send files” and choose who.'))}
+    ${phone
+      ? tip('send', t('Toca «Enviar archivos» y elige a quién', 'Tap “Send files” and choose who'), t('O, desde cualquier app, toca «Compartir» y luego Al Toque.', 'Or, from any app, tap “Share” and then Al Toque.'))
+      : tip('send', t('Suelta archivos sobre alguien', 'Drop files on someone'), windows
+        ? t('O haz clic derecho en cualquier archivo y elige «Enviar con Al Toque».', 'Or right-click any file and choose “Send with Al Toque”.')
+        : t('O toca «Enviar archivos» y elige a quién.', 'Or tap “Send files” and choose who.'))}
     ${tip('message', t('Toca a alguien para escribirle', 'Tap someone to write to them'), t('Lo que se manden, archivos y mensajes, queda junto en su conversación.', 'Everything you send, files and messages, stays together in your conversation.'))}
   </ul>`;
 };

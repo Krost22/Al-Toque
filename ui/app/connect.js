@@ -95,7 +95,7 @@ function Found({ found, onPair, onClose }) {
       : found.verified
         ? t('El código coincide con su equipo.', 'The code matches their device.')
         : t(`Por dirección no se puede comprobar quién es. Su código corto es ${found.shortCode}.`, `An address can't prove who it is. Their short code is ${found.shortCode}.`)}</span></p>
-    ${waiting && html`<${Button} size="small" onClick=${send}>${t('Solo enviar', 'Just send')}<//>`}
+    ${waiting && !waiting.text && html`<${Button} size="small" onClick=${send}>${t('Solo enviar', 'Just send')}<//>`}
     ${!found.trusted && html`<${Button} kind="primary" size="small" onClick=${() => void onPair({ ...found, deviceId: found.id })}>${t('Conectar', 'Connect')}<//>`}
   </div>`;
 }

@@ -7,6 +7,7 @@ import { Icon } from '/comun/icons.js';
 import { Button, Choice, Field, Path, Sheet, Switch, ask, confirm, toast } from '/comun/widgets.js';
 import { call, hubs, me, people, tell, update } from './bridge.js';
 import { PageHead, chooseMode, receiving } from './header.js';
+import { phone } from './host.js';
 import { join } from './libraries.js';
 import { installUpdate } from './notice.js';
 import { Tips } from './welcome.js';
@@ -56,10 +57,10 @@ function Receive({ mine }) {
   return html`<${Group} title=${t('Recibir', 'Receiving')}>
     <${Row} label=${t('Quién te puede enviar', 'Who can send to you')} hint=${receiving(mine)[1]}>
       <${Button} size="small" onClick=${e => void chooseMode(e.currentTarget, mine)}>${t('Cambiar', 'Change')}<//><//>
-    <${Row} label=${t('Dónde se guarda', 'Where it goes')} hint=${html`<${Path} path=${settings.receiveFolder} />`}
+    <${Row} label=${t('Dónde se guarda', 'Where it goes')} hint=${phone ? t('En Descargas, en la carpeta Al Toque', 'In Downloads, in the Al Toque folder') : html`<${Path} path=${settings.receiveFolder} />`}
       warn=${!settings.folderKeepsOrigin && t('Este disco no guarda la marca de origen (es FAT32 o exFAT): Windows no te avisará al abrir un programa recibido.', "This drive can't keep the origin mark (it's FAT32 or exFAT): Windows won't warn you when opening a received program.")}>
       <${Button} size="small" kind="quiet" icon="folder" aria-label=${t('Abrir la carpeta', 'Open the folder')} onClick=${() => tell('open_receive_folder')} />
-      <${Button} size="small" onClick=${() => tell('choose_receive_folder')}>${t('Cambiar', 'Change')}<//><//>
+      ${!phone && html`<${Button} size="small" onClick=${() => tell('choose_receive_folder')}>${t('Cambiar', 'Change')}<//>`}<//>
     <${Row} label=${t('Si ya tienes uno con ese nombre', 'If you already have one with that name')}>
       <${Select} label=${t('Si ya tienes uno con ese nombre', 'If you already have one with that name')} value=${settings.conflictPolicy} onChange=${conflictPolicy => save({ conflictPolicy })}
         options=${[['Rename', t('Guardar los dos', 'Keep both')], ['Replace', t('Reemplazarlo', 'Replace it')], ['Skip', t('No guardar el nuevo', 'Skip the new one')]]} /><//>
@@ -92,9 +93,14 @@ function Look({ mine }) {
       options=${[['auto', t('Como el sistema', 'Like the system')], ['es', 'Español'], ['en', 'English']]} /><//>
     <${Row} label=${t('Animaciones', 'Animations')}><${Select} label=${t('Animaciones', 'Animations')} value=${settings.animationMode} onChange=${animationMode => save({ animationMode })}
       options=${[['system', t('Como el sistema', 'Like the system')], ['full', t('Todas', 'All')], ['reduced', t('Las justas', 'Fewer')]]} /><//>
-    <${Switch} checked=${settings.sounds} onChange=${sounds => save({ sounds })} label=${t('Sonidos', 'Sounds')} />
+    ${!phone && html`<${Switch} checked=${settings.sounds} onChange=${sounds => save({ sounds })} label=${t('Sonidos', 'Sounds')} />`}
   <//>`;
 }
+
+const Phone = ({ mine }) => html`<${Group} title=${t('Este teléfono', 'This phone')}>
+  <${Switch} checked=${mine.settings.keepConnected} onChange=${keepConnected => save({ keepConnected })} label=${t('Mantener conectado', 'Stay connected')}
+    hint=${t('Recibes mensajes y archivos aunque cierres la app. Deja un aviso fijo y gasta algo más de batería.', 'You get messages and files even with the app closed. It keeps a notification and uses a bit more battery.')} />
+<//>`;
 
 function System({ mine }) {
   const { settings, platform } = mine, windows = platform === 'windows';
@@ -149,15 +155,16 @@ function Version({ mine }) {
     available: byHand ? t(`Ya salió la ${version}. Esta copia se cambia a mano: descárgala e instálala encima.`, `${version} is out. This copy is updated by hand: download it and install it over this one.`)
       : t(`Ya salió la ${version}.`, `${version} is out.`),
     downloading: percent ? t(`Descargando la ${version}: ${percent} %`, `Downloading ${version}: ${percent}%`) : t(`Descargando la ${version}…`, `Downloading ${version}…`),
-    ready: t(`La ${version} está lista: se instala al reiniciar o al salir.`, `${version} is ready: it installs on restart or on quit.`),
+    ready: phone ? t(`La ${version} está lista para instalarse.`, `${version} is ready to install.`) : t(`La ${version} está lista: se instala al reiniciar o al salir.`, `${version} is ready: it installs on restart or on quit.`),
     failed: t('No se pudo comprobar. Revisa la conexión a internet.', "Couldn't check. Check your internet connection."),
   }[state];
   return html`<${Group} title=${t('Versión', 'Version')}>
     <${Row} label=${`Al Toque ${mine.version}`} hint=${text}>
-      ${state === 'ready' ? html`<${Button} size="small" kind="primary" onClick=${installUpdate}>${t('Reiniciar', 'Restart')}<//>`
+      ${state === 'ready' ? html`<${Button} size="small" kind="primary" onClick=${installUpdate}>${phone ? t('Instalar', 'Install') : t('Reiniciar', 'Restart')}<//>`
         : state === 'available' ? html`<${Button} size="small" kind="primary" onClick=${installUpdate}>${byHand ? t('Descargar', 'Download') : t('Actualizar', 'Update')}<//>`
         : html`<${Button} size="small" busy=${state === 'checking' || state === 'downloading'} onClick=${() => void call('check_update')}>${t('Buscar', 'Check')}<//>`}<//>
-    <${Switch} checked=${mine.settings.autoUpdate} onChange=${autoUpdate => save({ autoUpdate })} label=${t('Actualizar solo', 'Update by itself')} hint=${t('Descarga las versiones nuevas y las instala al salir.', 'Downloads new versions and installs them on quit.')} />
+    <${Switch} checked=${mine.settings.autoUpdate} onChange=${autoUpdate => save({ autoUpdate })} label=${t('Actualizar solo', 'Update by itself')}
+      hint=${phone ? t('Descarga las versiones nuevas y te avisa para instalarlas.', 'Downloads new versions and tells you when to install them.') : t('Descarga las versiones nuevas y las instala al salir.', 'Downloads new versions and installs them on quit.')} />
   <//>`;
 }
 
@@ -183,9 +190,9 @@ export function Settings() {
       <${You} mine=${mine} />
       <${Receive} mine=${mine} />
       <${Server} />
-      <${CopySend} mine=${mine} />
+      ${!phone && html`<${CopySend} mine=${mine} />`}
       <${Look} mine=${mine} />
-      <${System} mine=${mine} />
+      <${phone ? Phone : System} mine=${mine} />
       <details class="more-settings"><summary>${t('Red e identidad', 'Network and identity')}<${Icon} name="chevronDown" size="16" /></summary>
         <${Network} mine=${mine} />
         <${Group} title=${t('Identidad de este equipo', "This device's identity")}>
@@ -196,7 +203,7 @@ export function Settings() {
       <${Version} mine=${mine} />
       <footer class="settings-foot">
         <${Button} icon="help" onClick=${() => void tips()}>${t('Cómo se usa', 'How it works')}<//>
-        <${Button} icon="power" onClick=${() => void quit()}>${t('Salir de Al Toque', 'Quit Al Toque')}<//>
+        ${!phone && html`<${Button} icon="power" onClick=${() => void quit()}>${t('Salir de Al Toque', 'Quit Al Toque')}<//>`}
       </footer>
       <p class="credits hint"><a href="https://github.com/Krost22/Al-Toque" onClick=${e => (e.preventDefault(), tell('open_link', { url: e.currentTarget.href }))}>Al Toque</a>, KrostGames</p>
     </main>`;

@@ -4,8 +4,7 @@ import { setLanguage, setReduced, shared, t } from '/comun/core.js';
 import { reason } from '/comun/errors.js';
 import { capital } from '/comun/format.js';
 import { attempt } from '/comun/widgets.js';
-
-const { core, event } = window.__TAURI__;
+import { core, event, phone } from './host.js';
 
 // Cada tema llega entero cuando algo suyo cambia (ver `state.rs`).
 export const me = shared(null);
@@ -61,6 +60,7 @@ function receive(name, value) {
 
 /** Trae los temas que usa esta página, la dibuja y avisa que ya puede mostrarse la ventana. */
 export async function start(names, draw) {
+  document.documentElement.classList.toggle('is-phone', phone);
   const fresh = new Set();
   await event.listen('topic', ({ payload: [name, value] }) => {
     fresh.add(name);
@@ -77,7 +77,7 @@ export async function start(names, draw) {
 
 /** Mover la ventana desde su cabecera. */
 export function dragWindow(press, onDouble) {
-  if (press.button || press.target.closest('button, input, textarea, a')) return;
+  if (phone || press.button || press.target.closest('button, input, textarea, a')) return;
   if (press.detail === 2) onDouble?.();
   else core.invoke('plugin:window|start_dragging');
 }

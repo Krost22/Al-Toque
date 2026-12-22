@@ -4,6 +4,7 @@ mod client;
 mod incoming;
 mod info;
 pub mod kinds;
+pub mod lent;
 mod manifest;
 pub mod names;
 mod offer;

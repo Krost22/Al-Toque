@@ -4,7 +4,6 @@
 //! reconecta solo —en la dirección nueva, si cambió— y cada archivo sigue desde donde quedó.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::net::SocketAddrV4;
 use std::pin::Pin;
@@ -19,7 +18,7 @@ use tokio::sync::mpsc;
 use tokio::task::{JoinSet, spawn_blocking};
 
 use super::server::OFFER_TIMEOUT;
-use super::{Manifest, OutgoingFile, TransferInfo, TransferState};
+use super::{Manifest, OutgoingFile, TransferInfo, TransferState, lent};
 use crate::discovery::code::ConnectionCode;
 use crate::error::{Code, ConnectFailure, Error, Result, codes, known_code};
 use crate::protocol::frames::{self, HEADER_SIZE, MAX_CHUNK};
@@ -596,9 +595,9 @@ impl Reader {
     }
 
     /// Abre el archivo en su posición, con el hash de lo que el receptor ya tiene.
-    fn open(&self, job: &Job) -> Option<(File, Sha256)> {
-        let mut file = File::open(&job.file.local_path).ok()?;
-        let modified = file.metadata().ok()?.modified().ok();
+    fn open(&self, job: &Job) -> Option<(lent::Reader, Sha256)> {
+        let mut file = lent::open(&job.file.local_path).ok()?;
+        let modified = file.modified();
         if job.offset == 0 {
             self.progress.checkpoints.lock().insert(job.file.id.clone(), Checkpoints { modified, marks: VecDeque::new() });
             return Some((file, Sha256::new()));

@@ -10,14 +10,14 @@ use altoque_core::hub::HubView;
 use altoque_core::info;
 use altoque_core::security::visuals;
 use altoque_core::storage::{ContactGroup, HistoryEntry, ReceiveMode};
-use altoque_core::transfer::{Direction, IncomingOffer, TransferInfo, TransferSnapshot, kinds};
+use altoque_core::transfer::{Direction, IncomingOffer, TransferInfo, TransferSnapshot, kinds, lent};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::app::App;
 use crate::corner::Card;
 use crate::people::Merge;
+use crate::session::Session;
 use crate::updates::UpdateView;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -55,18 +55,18 @@ const RECENT: usize = 12;
 /// Una oferta de miles de archivos no se dibuja entera.
 const LISTED: usize = 60;
 
-pub fn read(app: &App, topic: Topic) -> Value {
+pub fn read(session: &Session, topic: Topic) -> Value {
     let value = match topic {
-        Topic::Me => serde_json::to_value(me(app)),
-        Topic::People => serde_json::to_value(people(app)),
-        Topic::Transfers => serde_json::to_value(transfers(app)),
-        Topic::Offers => serde_json::to_value(app.offers().iter().map(|o| offer(app, o)).collect::<Vec<_>>()),
-        Topic::Pairing => serde_json::to_value(pairing(app)),
-        Topic::Hubs => serde_json::to_value(app.agent.hub.views().into_iter().map(hub).collect::<Vec<_>>()),
-        Topic::Recent => serde_json::to_value(recent(app, RECENT)),
-        Topic::Pending => serde_json::to_value(app.pending_view()),
-        Topic::Corner => serde_json::to_value::<Vec<Card>>(app.corner.cards()),
-        Topic::Update => serde_json::to_value::<UpdateView>(app.updates.view()),
+        Topic::Me => serde_json::to_value(me(session)),
+        Topic::People => serde_json::to_value(people(session)),
+        Topic::Transfers => serde_json::to_value(transfers(session)),
+        Topic::Offers => serde_json::to_value(session.offers().iter().map(|o| offer(session, o)).collect::<Vec<_>>()),
+        Topic::Pairing => serde_json::to_value(pairing(session)),
+        Topic::Hubs => serde_json::to_value(session.agent.hub.views().into_iter().map(hub).collect::<Vec<_>>()),
+        Topic::Recent => serde_json::to_value(recent(session, RECENT)),
+        Topic::Pending => serde_json::to_value(session.pending_view()),
+        Topic::Corner => serde_json::to_value::<Vec<Card>>(session.corner.cards()),
+        Topic::Update => serde_json::to_value::<UpdateView>(session.updates.view(session)),
     };
     value.unwrap_or_default()
 }
@@ -85,11 +85,11 @@ pub fn parse_mode(name: &str) -> Option<ReceiveMode> {
     [ReceiveMode::Nobody, ReceiveMode::TrustedOnly, ReceiveMode::Everyone].into_iter().find(|m| mode_name(*m) == name)
 }
 
-fn me(app: &App) -> Value {
-    let shared = &app.agent.shared;
+fn me(session: &Session) -> Value {
+    let shared = &session.agent.shared;
     let settings = shared.settings.current();
     let id = &shared.identity.device_id;
-    json!({
+    let mut view = json!({
         "id": id,
         "shortCode": visuals::short_code(id),
         "symbols": visuals::symbols(id),
@@ -104,12 +104,11 @@ fn me(app: &App) -> Value {
         "version": info::VERSION,
         "platform": info::os_name(),
         "portable": shared.paths.is_portable,
-        "shortcut": app.copying.view(),
         "settings": {
             "language": settings.language,
             "animationMode": settings.animation_mode,
             "receiveFolder": settings.receive_folder,
-            "folderKeepsOrigin": app.folder_keeps_origin(&settings.receive_folder),
+            "folderKeepsOrigin": session.folder_keeps_origin(&settings.receive_folder),
             "conflictPolicy": settings.conflict_policy,
             "sounds": settings.sounds,
             "startWithSystem": settings.start_with_system,
@@ -122,11 +121,16 @@ fn me(app: &App) -> Value {
             "copySendOffer": settings.copy_send_offer,
             "copySendTarget": settings.copy_send_target,
             "autoUpdate": settings.auto_update,
+            "keepConnected": settings.keep_connected,
             "welcomeDone": settings.welcome_done,
             "tutorialDone": settings.tutorial_done,
             "pinned": settings.pinned_chats.unwrap_or_default().into_iter().map(|p| p.peer_id).collect::<Vec<_>>(),
         },
-    })
+    });
+    if let Some(view) = view.as_object_mut() {
+        view.extend(session.host().extras());
+    }
+    view
 }
 
 // ── Personas ────────────────────────────────────────────────────────────────────
@@ -157,10 +161,10 @@ struct Person {
     last: Option<Message>,
 }
 
-fn people(app: &App) -> People {
-    let shared = &app.agent.shared;
+fn people(session: &Session) -> People {
+    let shared = &session.agent.shared;
     let mut chats: HashMap<String, ChatSummary> =
-        app.agent.chats.summaries().into_iter().map(|s| (s.peer_id.clone(), s)).collect();
+        session.agent.chats.summaries().into_iter().map(|s| (s.peer_id.clone(), s)).collect();
     let person = |peer: PeerInfo| {
         let chat = chats.remove(&peer.device_id);
         let trusted = shared.trust.find(&peer.device_id);
@@ -170,7 +174,7 @@ fn people(app: &App) -> People {
             short_code: visuals::short_code(&peer.device_id),
             own_name: trusted.filter(|t| t.local_name.is_some()).map(|t| t.alias),
             unread: chat.as_ref().map_or(0, |c| c.unread),
-            last: chat.map(|c| message(app, &c.peer_id, c.last)),
+            last: chat.map(|c| message(session, &c.peer_id, c.last)),
             peer,
         }
     };
@@ -181,7 +185,7 @@ fn people(app: &App) -> People {
         .filter(|p| !p.hub && (p.trusted || !shared.is_blocked(&p.device_id)))
         .map(person)
         .collect();
-    People { list, groups: shared.settings.read(|s| s.groups().to_vec()), merge: app.merge_offer() }
+    People { list, groups: shared.settings.read(|s| s.groups().to_vec()), merge: session.merge_offer() }
 }
 
 // ── Mensajes ────────────────────────────────────────────────────────────────────
@@ -212,13 +216,15 @@ struct FileName {
     dangerous: bool,
     /// Se sabe dónde está: se puede abrir.
     here: bool,
+    /// Es una foto que se puede mostrar, aunque sea de otra app.
+    seen: bool,
 }
 
 /// Las rutas no salen de aquí: la interfaz pide «el archivo 2 de este mensaje».
-pub fn message(app: &App, peer: &str, m: ChatMessage) -> Message {
+pub fn message(session: &Session, peer: &str, m: ChatMessage) -> Message {
     let is_files = m.kind == ChatKind::Files;
     // Un envío que quedó a medias porque se cerró la app no sigue «en curso».
-    let running = is_files && m.id.strip_prefix('t').is_some_and(|id| app.is_running(id));
+    let running = is_files && m.id.strip_prefix('t').is_some_and(|id| session.is_running(id));
     Message {
         mine: m.author != peer,
         result: m.result.map(|r| if r == "active" && !running { "cancelled".into() } else { r }),
@@ -229,7 +235,8 @@ pub fn message(app: &App, peer: &str, m: ChatMessage) -> Message {
             .map(|f| FileName {
                 kind: kinds::categorize(&f.name).family(),
                 dangerous: kinds::is_dangerous(&f.name),
-                here: f.path.is_some(),
+                here: f.path.as_ref().is_some_and(|p| !lent::is_borrowed(Path::new(p))),
+                seen: f.path.is_some() && kinds::categorize(&f.name).family() == "image",
                 name: f.name,
             })
             .collect(),
@@ -262,23 +269,23 @@ pub struct Transfer {
     dangerous: bool,
 }
 
-pub fn transfer(app: &App, info: &TransferInfo) -> Transfer {
+pub fn transfer(session: &Session, info: &TransferInfo) -> Transfer {
     let (snapshot, details) = (info.snapshot(), info.details());
     let id = details.peer_id.as_deref().unwrap_or_default();
     let received = info.direction == Direction::Receive && !details.completed.is_empty();
     Transfer {
         character: visuals::avatar(details.peer_avatar.as_deref(), id).to_owned(),
         color: (!id.is_empty()).then(|| visuals::color_hex(id)),
-        batch: app.batch_of(&info.id),
-        can_retry: info.direction == Direction::Send && !details.sources.is_empty() && !id.is_empty(),
+        batch: session.batch_of(&info.id),
+        can_retry: info.direction == Direction::Send && !id.is_empty() && details.sources.iter().any(|p| !lent::is_gone(p)),
         can_open: received && snapshot.finished,
         dangerous: received && details.completed.len() == 1 && kinds::is_dangerous(&details.completed[0].to_string_lossy()),
         snapshot,
     }
 }
 
-fn transfers(app: &App) -> Vec<Transfer> {
-    app.shown().iter().map(|info| transfer(app, info)).collect()
+fn transfers(session: &Session) -> Vec<Transfer> {
+    session.shown().iter().map(|info| transfer(session, info)).collect()
 }
 
 #[derive(Serialize)]
@@ -307,8 +314,8 @@ pub fn recent_id(entry: &HistoryEntry) -> String {
     entry.time.timestamp_nanos_opt().unwrap_or_default().to_string()
 }
 
-pub fn recent(app: &App, most: usize) -> Vec<Recent> {
-    let shared = &app.agent.shared;
+pub fn recent(session: &Session, most: usize) -> Vec<Recent> {
+    let shared = &session.agent.shared;
     let entries = shared.history.recent(most);
     entries
         .into_iter()
@@ -322,7 +329,7 @@ pub fn recent(app: &App, most: usize) -> Vec<Recent> {
                 color: (!e.peer_id.is_empty()).then(|| visuals::color_hex(&e.peer_id)),
                 peer_name: known.map_or_else(|| e.peer_name.clone(), |t| t.display_name().to_owned()),
                 kind: e.sample_names.first().map_or("other", |n| kinds::categorize(n).family()),
-                can_retry: mine && !e.peer_id.is_empty() && e.paths.as_ref().is_some_and(|p| !p.is_empty()),
+                can_retry: mine && !e.peer_id.is_empty() && e.paths.iter().flatten().any(|p| !lent::is_gone(Path::new(p))),
                 can_open: !mine
                     && matches!(e.result.as_str(), "ok" | "partial")
                     && e.first_file.as_ref().or(e.folder.as_ref()).is_some_and(|there| Path::new(there).exists()),
@@ -339,7 +346,7 @@ pub fn recent(app: &App, most: usize) -> Vec<Recent> {
         .collect()
 }
 
-fn offer(app: &App, offer: &IncomingOffer) -> Value {
+fn offer(session: &Session, offer: &IncomingOffer) -> Value {
     let details = offer.transfer.details();
     let files: Vec<_> = offer
         .plan
@@ -378,19 +385,19 @@ fn offer(app: &App, offer: &IncomingOffer) -> Value {
         // Los programas vienen desmarcados: recibirlos es una decisión.
         "dangerousIds": offer.plan.files.iter().filter(|f| f.dangerous).map(|f| &f.offer.file_id).collect::<Vec<_>>(),
         "existingIds": offer.plan.files.iter().filter(|f| f.skip).map(|f| &f.offer.file_id).collect::<Vec<_>>(),
-        "folder": app.offer_folder(&offer.transfer.id).unwrap_or_else(|| offer.plan.root.clone()),
+        "folder": session.offer_folder(&offer.transfer.id).unwrap_or_else(|| offer.plan.root.clone()),
     })
 }
 
 // ── Emparejar ───────────────────────────────────────────────────────────────────
 
-fn pairing(app: &App) -> Value {
+fn pairing(session: &Session) -> Value {
     json!({
-        "windowClosesAt": app.agent.pairing.window_closes_at(),
-        "locked": app.agent.pairing.is_locked(),
-        "myCode": app.my_code(),
-        "addresses": app.agent.my_addresses(),
-        "prompts": app.prompts(),
+        "windowClosesAt": session.agent.pairing.window_closes_at(),
+        "locked": session.agent.pairing.is_locked(),
+        "myCode": session.my_code(),
+        "addresses": session.agent.my_addresses(),
+        "prompts": session.prompts(),
     })
 }
 

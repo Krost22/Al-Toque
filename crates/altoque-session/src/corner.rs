@@ -3,22 +3,35 @@
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use crate::copying::CopyView;
-
 /// Cuántas líneas de una conversación caben en su tarjeta.
 const LINES: usize = 3;
+
+/// Lo copiado, listo para mandarse.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyView {
+    /// "offer" (botón para enviarlo), "pick" (elegir a quién), "sent" o "empty".
+    pub step: &'static str,
+    /// "files", "text" o "picture".
+    pub what: &'static str,
+    pub preview: String,
+    pub count: usize,
+    /// A quién va, si ya se sabe.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
-    /// "offer:…", "pairing:…", "message:…", "transfer:…" o "copy".
-    key: String,
-    kind: &'static str,
-    id: String,
+    /// "offer:…", "pairing:…", "message:…", "transfer:…" o "copy:".
+    pub key: String,
+    pub kind: &'static str,
+    pub id: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    lines: Vec<String>,
+    pub lines: Vec<String>,
     /// Cuántos mensajes llegaron, aunque no se muestren todos.
-    count: usize,
+    pub count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     copy: Option<CopyView>,
 }

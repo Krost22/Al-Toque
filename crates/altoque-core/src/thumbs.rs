@@ -1,7 +1,7 @@
 //! Miniaturas de las imágenes, guardadas para no rehacerlas.
 
 use std::fs;
-use std::io;
+use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -10,7 +10,7 @@ use tokio::sync::Semaphore;
 
 use crate::secure_file;
 use crate::security::sha256;
-use crate::transfer::kinds;
+use crate::transfer::{kinds, lent};
 
 const MAX_BYTES: i64 = 80 << 20;
 const KEEP: Duration = Duration::from_secs(60 * 24 * 3600);
@@ -63,7 +63,7 @@ fn create(source: &Path, target: &Path, side: u32) -> io::Result<()> {
     limits.max_alloc = Some(400 << 20);
     limits.max_image_width = Some(30_000);
     limits.max_image_height = Some(30_000);
-    let mut reader = ImageReader::open(source)?.with_guessed_format()?;
+    let mut reader = ImageReader::new(BufReader::new(lent::open(source)?)).with_guessed_format()?;
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(io::Error::other)?;
     let orientation = decoder.orientation().map_err(io::Error::other)?;

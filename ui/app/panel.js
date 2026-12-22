@@ -3,12 +3,15 @@
 import { html, mount, t, useEffect, useEvent, useState } from '/comun/core.js';
 import { MenuHost, Safe, Toasts, toast } from '/comun/widgets.js';
 import { hubs, me, onEvent, start, tell } from './bridge.js';
+import { HeadsUp } from './cards.js';
 import { Conversation } from './conversation.js';
 import { acceptDrops, hold } from './drop.js';
 import { Header } from './header.js';
 import { History } from './history.js';
 import { Home } from './home.js';
+import { phone } from './host.js';
 import { Library } from './libraries.js';
+import { Photos } from './photos.js';
 import { go, place } from './route.js';
 import { Settings } from './settings.js';
 import { Welcome } from './welcome.js';
@@ -17,6 +20,8 @@ function Page({ page, rest }) {
   switch (page) {
     case 'chat':
       return html`<${Conversation} key=${rest[0]} peer=${rest[0]} onBack=${() => go('')} />`;
+    case 'foto':
+      return html`<${Photos} peer=${rest[0]} message=${rest[1]} index=${rest[2]} onClose=${() => go('chat', rest[0])} />`;
     case 'almacen':
       return html`<${Library} hub=${rest[0]} store=${rest[1]} path=${rest.slice(2).join('/')} />`;
     case 'ajustes':
@@ -49,10 +54,17 @@ function Panel() {
   return html`<div class="window"><${Page} page=${page} rest=${rest} /></div>`;
 }
 
+/** El gesto de volver del teléfono: lo que en el escritorio hace Esc. */
+window.altoqueBack = () => {
+  const menu = document.querySelector('.menu'), sheet = [...document.querySelectorAll('dialog[open]')].pop();
+  if (!menu && sheet) sheet.dispatchEvent(new Event('cancel', { cancelable: true }));
+  else (menu ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+};
+
 // Al cambiar de idioma se vuelve a dibujar todo.
 const Root = () => {
   const language = me.use().settings.language;
-  return html`<${Safe} key=${language}><${Panel} /><${Toasts} /><${MenuHost} /><//>`;
+  return html`<${Safe} key=${language}><${Panel} />${phone && html`<${HeadsUp} />`}<${Toasts} /><${MenuHost} /><//>`;
 };
 
-start(['me', 'people', 'transfers', 'pairing', 'hubs', 'recent', 'pending', 'update'], () => mount(html`<${Root} />`));
+start(['me', 'people', 'transfers', 'offers', 'pairing', 'hubs', 'recent', 'pending', 'corner', 'update'], () => mount(html`<${Root} />`));

@@ -1,0 +1,27 @@
+[package]
+name = "altoque-android"
+description = "Al Toque para teléfonos: la sesión de la versión personal detrás de una vista web de Android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "altoque"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+altoque-core = { path = "../altoque-core" }
+altoque-session = { path = "../altoque-session" }
+http = "1"
+parking_lot = "0.13.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "sync", "time"] }
+
+[target."cfg(target_os = \"android\")".dependencies]
+jni = "0.22.5"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.55.0", features = ["macros"] }

@@ -53,29 +53,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "altoque-android"
+version = "0.3.0"
+dependencies = [
+ "altoque-core",
+ "altoque-session",
+ "http",
+ "jni 0.22.5",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "altoque-app"
 version = "0.3.0"
 dependencies = [
  "altoque-core",
+ "altoque-session",
  "arboard",
  "chrono",
  "dirs",
  "global-hotkey",
- "http",
- "http-body-util",
  "image",
- "include_dir",
+ "libc",
  "objc2-app-kit",
  "objc2-foundation",
  "parking_lot 0.13.0",
- "percent-encoding",
  "rfd",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tokio",
- "tokio-util",
  "velopack",
  "webkit2gtk",
  "webview2-com",
@@ -169,6 +181,22 @@ dependencies = [
  "windows-service",
  "windows-sys 0.101.0",
  "zip 9.10.0",
+]
+
+[[package]]
+name = "altoque-session"
+version = "0.3.0"
+dependencies = [
+ "altoque-core",
+ "chrono",
+ "http",
+ "include_dir",
+ "parking_lot 0.13.0",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

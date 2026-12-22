@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use altoque_core::paths;
+pub use altoque_session::Sound;
 
 use crate::rehearsal;
 
@@ -20,13 +21,6 @@ mod platform;
 mod platform;
 
 pub use platform::*;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sound {
-    Incoming,
-    Success,
-    Error,
-}
 
 /// Qué se cayó del visor web que dibuja una ventana. Lo tumban la falta de memoria o los programas que dibujan encima de otros.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

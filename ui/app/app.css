@@ -24,6 +24,7 @@ blockquote {
 .window {
   display: flex;
   flex-direction: column;
+  height: 100vh;
   height: 100dvh;
 }
 .scroll {
@@ -1269,4 +1270,37 @@ blockquote {
 .compact .person-main {
   gap: 6px;
   padding: 8px 2px;
+}
+
+/* ── En el teléfono ─────────────────────────────────────────────────────────────── */
+
+/* Mantener pulsado abre el menú: que no se ponga también a seleccionar el nombre. */
+.is-phone :is(button, h1, h2, .top) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.is-phone .people:not(.compact) {
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+}
+.is-phone .bottom {
+  padding-bottom: 12px;
+}
+/* Los avisos: lo que en el escritorio sale en la esquina de la pantalla. */
+.heads-up {
+  position: fixed;
+  z-index: 40;
+  inset: 0 0 auto;
+  display: grid;
+  gap: 8px;
+  max-height: 100%;
+  padding: 8px;
+  overflow-y: auto;
+  pointer-events: none;
+}
+.heads-up .card {
+  border: 0;
+  border-radius: 20px;
+  background: var(--raised);
+  box-shadow: var(--shade);
+  pointer-events: auto;
 }

@@ -5,9 +5,8 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "android"))]
 use netdev::Interface;
-use netdev::interface::state::OperState;
-use netdev::interface::types::InterfaceType;
 use parking_lot::Mutex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +27,7 @@ impl LocalInterface {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 const VIRTUAL_HINTS: [&str; 29] = [
     "virtual", "vmware", "virtualbox", "hyper-v", "vethernet", "wsl", "docker", "tap-windows", "tap adapter", "wireguard",
     "tailscale", "zerotier", "vpn", "openvpn", "nordlynx", "fortinet", "anyconnect", "npcap", "bluetooth", "teredo", "isatap",
@@ -53,17 +53,19 @@ pub fn is_only_here() -> bool {
     ONLY_HERE.load(Ordering::Relaxed) || *ASKED
 }
 
-/// En qué dirección hay que escuchar.
 /// ¿Quien llama desde esa dirección está en este mismo equipo? En los ensayos, el resto de 127.0.0.0/8 hace de otro equipo.
 pub fn is_this_computer(ip: IpAddr) -> bool {
     if is_only_here() { ip == IpAddr::V4(Ipv4Addr::LOCALHOST) } else { ip.is_loopback() }
 }
 
+/// En qué dirección hay que escuchar.
 pub fn listen_address() -> Ipv4Addr {
     if is_only_here() { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED }
 }
 
+#[cfg(not(target_os = "android"))]
 fn is_virtual(nic: &Interface) -> bool {
+    use netdev::interface::types::InterfaceType;
     if matches!(nic.if_type, InterfaceType::Tunnel | InterfaceType::Ppp) {
         return true;
     }
@@ -87,7 +89,26 @@ pub fn interfaces(exclude_virtual: bool) -> Vec<LocalInterface> {
     adapters(exclude_virtual)
 }
 
+/// En un teléfono, los datos móviles no son la red del lugar.
+#[cfg(target_os = "android")]
 fn adapters(exclude_virtual: bool) -> Vec<LocalInterface> {
+    const MOBILE: [&str; 6] = ["rmnet", "rev_rmnet", "ccmni", "v4-", "clat", "pdp"];
+    let is = |list: &[&str], name: &str| list.iter().any(|prefix| name.starts_with(prefix));
+    if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|nic| !nic.is_loopback() && !is(&MOBILE, &nic.name))
+        .filter(|nic| !(exclude_virtual && is(&VIRTUAL_PREFIXES, &nic.name)))
+        .filter_map(|nic| match nic.addr {
+            if_addrs::IfAddr::V4(v4) => Some(LocalInterface { name: nic.name, address: v4.ip, mask: v4.netmask }),
+            if_addrs::IfAddr::V6(_) => None,
+        })
+        .collect()
+}
+
+#[cfg(not(target_os = "android"))]
+fn adapters(exclude_virtual: bool) -> Vec<LocalInterface> {
+    use netdev::interface::state::OperState;
     netdev::get_interfaces()
         .into_iter()
         .filter(|nic| {

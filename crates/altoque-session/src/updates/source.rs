@@ -3,24 +3,20 @@
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use altoque_core::hub::api::Membership;
 use altoque_core::hub::{HubAddr, encode_path, next_chunk};
 use altoque_core::releases::{Asset, Release, Releases};
 use altoque_core::{Agent, log};
-use velopack::bundle::Manifest;
-use velopack::sources::UpdateSource;
-use velopack::{Error, VelopackAsset, VelopackAssetFeed};
 
 const STALLED: Duration = Duration::from_secs(30);
 
 pub struct Source {
-    pub agent: Arc<Agent>,
-    pub releases: Releases,
     pub release: Release,
-    pub progress: Arc<dyn Fn(u8) + Send + Sync>,
+    pub releases: Releases,
+    pub(super) agent: Arc<Agent>,
+    pub(super) progress: Arc<dyn Fn(u8) + Send + Sync>,
 }
 
 impl Source {
@@ -73,19 +69,8 @@ impl Source {
         file.sync_all()
     }
 
-    fn asset(&self, name: &str) -> Result<&Asset, Error> {
-        self.release.asset(name).ok_or_else(|| Error::Other(format!("la versión no trae {name}")))
-    }
-}
-
-/// La misma fuente, para el instalador.
-impl UpdateSource for Source {
-    fn get_release_feed(&self, channel: &str, _: &Manifest, _: &str) -> Result<VelopackAssetFeed, Error> {
-        let text = self.releases.text(self.asset(&format!("releases.{channel}.json"))?)?;
-        Ok(serde_json::from_str(&text)?)
-    }
-
-    fn download_release_entry(&self, asset: &VelopackAsset, target: &Path, _: Option<Sender<i16>>) -> Result<(), Error> {
-        Ok(self.save(self.asset(&asset.FileName)?, target)?)
+    /// El archivo de esta versión que se llama así.
+    pub fn asset(&self, name: &str) -> io::Result<&Asset> {
+        self.release.asset(name).ok_or_else(|| io::Error::other(format!("la versión no trae {name}")))
     }
 }

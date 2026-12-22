@@ -13,33 +13,32 @@ name = "altoque_app"
 name = "AlToque"
 path = "src/main.rs"
 
+[features]
+# Solo para los paquetes de Linux: el programa carga la app desde `libaltoque_app.so` y avisa si falta WebKitGTK.
+launcher = []
+
 [build-dependencies]
 tauri-build = { version = "2", default-features = false }
 
 [dependencies]
-altoque-core = { path = "../altoque-core", features = ["thumbs"] }
-chrono = { version = "0.4.46", features = ["serde"] }
-http = "1"
-http-body-util = "0.1"
+altoque-core = { path = "../altoque-core" }
+altoque-session = { path = "../altoque-session" }
+arboard = "3.7.0"
+chrono = "0.4.46"
+global-hotkey = "0.11.0"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-include_dir = "0.7.4"
 parking_lot = "0.13.0"
-percent-encoding = "2"
+rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tauri = { version = "2.13.1", default-features = false, features = ["wry", "common-controls-v6", "x11", "tray-icon", "image-png", "linux-ksni"] }
-tokio = { version = "1.55.0", features = ["rt", "time", "sync", "macros", "fs"] }
-tokio-util = "0.7.20"
-
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-arboard = "3.7.0"
-global-hotkey = "0.11.0"
-rfd = "0.18.0"
+tokio = { version = "1.55.0", features = ["rt", "time", "fs"] }
 # `public-utils`: el tipo que recibe una fuente propia de paquetes.
 velopack = { version = "1.2.161", features = ["public-utils"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dirs = "7.0.0"
+libc = "0.2"
 # La misma versión que usa tauri.
 webkit2gtk = "3.1"
 

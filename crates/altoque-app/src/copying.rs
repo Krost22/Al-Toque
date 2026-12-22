@@ -7,15 +7,13 @@ use std::time::Duration;
 
 use altoque_core::chat;
 use altoque_core::{Destination, log};
+use altoque_session::{Card, CopyView, Topic};
 use arboard::Clipboard;
 use chrono::Local;
 use parking_lot::Mutex;
-use serde::Serialize;
 use tauri::Manager;
 
 use crate::app::App;
-use crate::corner::Card;
-use crate::state::Topic;
 use crate::{rehearsal, system};
 
 /// Más largo que esto no entra en un mensaje: va como archivo de texto.
@@ -30,21 +28,6 @@ enum Copied {
     Text(String),
     /// Una imagen, ya guardada como PNG.
     Picture(PathBuf),
-}
-
-/// Lo que cuenta la tarjeta de la esquina.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CopyView {
-    /// "offer" (botón para enviarlo), "pick" (elegir a quién), "sent" o "empty".
-    step: &'static str,
-    /// "files", "text" o "picture".
-    what: &'static str,
-    preview: String,
-    count: usize,
-    /// A quién va, si ya se sabe.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    target: Option<String>,
 }
 
 #[derive(Default)]

@@ -10,7 +10,10 @@
   };
   const apply = () => {
     const chosen = read();
-    document.documentElement.dataset.theme = chosen === 'auto' ? (dark.matches ? 'dark' : 'light') : chosen;
+    const theme = chosen === 'auto' ? (dark.matches ? 'dark' : 'light') : chosen;
+    document.documentElement.dataset.theme = theme;
+    // En el teléfono, las barras del sistema van del mismo color.
+    window.altoque?.theme(theme === 'dark');
   };
   dark.addEventListener?.('change', apply);
   addEventListener('storage', apply);

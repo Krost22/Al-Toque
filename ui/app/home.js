@@ -10,6 +10,7 @@ import { call, hubs, me, people, pending, recent, tell, transfers } from './brid
 import { Connect, connectWith } from './connect.js';
 import { change, choose, forget, pinChat, rename } from './contact.js';
 import { over } from './drop.js';
+import { phone } from './host.js';
 import { GroupSheet, makeGroup } from './groups.js';
 import { StoreList } from './libraries.js';
 import { Notice } from './notice.js';
@@ -25,10 +26,12 @@ const Person = memo(({ person, picked, picking, moving, cheer, target, onOpen, o
   const menu = event => {
     event.preventDefault();
     openMenu(event, [
-      { icon: 'send', text: t('Enviar archivos', 'Send files'), run: () => choose(false, [id]) },
-      { icon: 'folder', text: t('Enviar una carpeta', 'Send a folder'), run: () => choose(true, [id]) },
+      { icon: 'send', text: t('Enviar archivos', 'Send files'), run: () => choose('files', [id]) },
+      phone
+        ? { icon: 'image', text: t('Enviar fotos', 'Send photos'), run: () => choose('photos', [id]) }
+        : { icon: 'folder', text: t('Enviar una carpeta', 'Send a folder'), run: () => choose('folders', [id]) },
       { icon: 'check', text: t('Elegir varios', 'Select several'), run: () => onPick(id) },
-      { icon: 'pin', text: t('Fijar el chat en la pantalla', 'Pin the chat to the screen'), run: () => pinChat(id) },
+      !phone && { icon: 'pin', text: t('Fijar el chat en la pantalla', 'Pin the chat to the screen'), run: () => pinChat(id) },
       { icon: 'star', text: person.favorite ? t('Que deje de ir primero', 'Stop keeping first') : t('Poner siempre primero', 'Always keep first'), run: () => change(person, { favorite: !person.favorite }) },
       { icon: 'pencil', text: t('Cambiar cómo le llamas', 'Change what you call them'), run: () => rename(person) },
       { icon: 'trash', text: t('Quitar', 'Remove'), danger: true, run: () => forget(person) },
@@ -94,7 +97,7 @@ function People({ waiting, picked, setPicked, onSend, onConnect }) {
   const [open, choosePerson] = useState(() => [id => act.current.open(id), id => act.current.pick(id)])[0];
   const openGroup = (group, members) => {
     if (waiting && members.length) onSend(members.map(m => m.deviceId));
-    else ask(close => html`<${GroupSheet} group=${group} close=${close} onSend=${ids => choose(false, ids)} />`);
+    else ask(close => html`<${GroupSheet} group=${group} close=${close} onSend=${ids => choose('files', ids)} />`);
   };
   if (!team.length) return html`<${Nobody} near=${near} onConnect=${() => void onConnect()} /><${Near} list=${near} sending=${!!waiting} />`;
   return html`
@@ -160,18 +163,20 @@ function Latest() {
 
 const names = ids => ids.map(id => find(id)?.name ?? '');
 
-/** Hay archivos elegidos y falta decir para quién. */
+/** Hay algo elegido (archivos, o un texto que comparte otra app) y falta decir para quién. */
 function PendingBar({ waiting, picked, message, setMessage, onSend }) {
-  const { names: shown, items, files: amount, bytes: size } = waiting, rest = items - shown.length;
+  const { text, names: shown, items, files: amount, bytes: size } = waiting, rest = items - shown.length;
   return html`<footer class="bottom pending">
     <div class="pending-head">
-      <${Icon} name="paperclip" />
-      <p class="grow ellipsis" title=${shown.join('\n')}>${amount != null && html`<b class="num">${files(amount)}, ${bytes(size)}: </b>`}
-        <span class="soft">${shown.join(', ')}${rest > 0 && t(` y ${count(rest)} más`, ` and ${count(rest)} more`)}</span></p>
+      <${Icon} name=${text ? 'message' : 'paperclip'} />
+      ${text
+        ? html`<p class="grow ellipsis" title=${text}>${text}</p>`
+        : html`<p class="grow ellipsis" title=${shown.join('\n')}>${amount != null && html`<b class="num">${files(amount)}, ${bytes(size)}: </b>`}
+            <span class="soft">${shown.join(', ')}${rest > 0 && t(` y ${count(rest)} más`, ` and ${count(rest)} more`)}</span></p>`}
       <${Button} icon="close" kind="quiet" size="small" aria-label=${t('No enviar', "Don't send")} onClick=${() => call('set_pending', { paths: [] })} />
     </div>
-    <input type="text" value=${message} maxlength="500" aria-label=${t('Mensaje', 'Message')} placeholder=${t('Añade un mensaje, si quieres', 'Add a message, if you like')}
-      onInput=${e => setMessage(e.currentTarget.value)} />
+    ${!text && html`<input type="text" value=${message} maxlength="500" aria-label=${t('Mensaje', 'Message')} placeholder=${t('Añade un mensaje, si quieres', 'Add a message, if you like')}
+      onInput=${e => setMessage(e.currentTarget.value)} />`}
     ${picked.length > 0 && html`<${Button} kind="primary" icon="send" onClick=${() => onSend(picked)}>${t(`Enviar a ${some(names(picked))}`, `Send to ${some(names(picked))}`)}<//>`}
   </footer>`;
 }
@@ -186,12 +191,14 @@ function Bottom({ waiting, picked, setPicked, ...rest }) {
   if (picked.length) {
     return html`<footer class="bottom">
       ${picked.length > 1 && html`<${Button} icon="users" onClick=${async () => (await makeGroup(picked)) && setPicked([])}>${t('Hacer grupo', 'Make group')}<//>`}
-      <${Button} class="grow" kind="primary" icon="send" onClick=${async () => (await choose(false, picked)) && setPicked([])}>${t(`Enviar a ${some(names(picked), 1)}`, `Send to ${some(names(picked), 1)}`)}<//>
+      <${Button} class="grow" kind="primary" icon="send" onClick=${async () => (await choose('files', picked)) && setPicked([])}>${t(`Enviar a ${some(names(picked), 1)}`, `Send to ${some(names(picked), 1)}`)}<//>
     </footer>`;
   }
   return html`<footer class="bottom">
-    <${Button} class="grow" kind="primary" icon="send" onClick=${() => choose(false)}>${t('Enviar archivos', 'Send files')}<//>
-    <${Button} icon="folder" aria-label=${t('Enviar una carpeta', 'Send a folder')} title=${t('Enviar una carpeta', 'Send a folder')} onClick=${() => choose(true)} />
+    <${Button} class="grow" kind="primary" icon="send" onClick=${() => choose('files')}>${t('Enviar archivos', 'Send files')}<//>
+    ${phone
+      ? html`<${Button} icon="image" onClick=${() => choose('photos')}>${t('Fotos', 'Photos')}<//>`
+      : html`<${Button} icon="folder" aria-label=${t('Enviar una carpeta', 'Send a folder')} title=${t('Enviar una carpeta', 'Send a folder')} onClick=${() => choose('folders')} />`}
   </footer>`;
 }
 
@@ -207,7 +214,7 @@ export function Home({ tab, asked }) {
   useEffect(() => {
     if (asked !== 'conectar' && asked !== 'elegir') return;
     if (asked === 'conectar') setConnecting(true);
-    else choose(false);
+    else choose('files');
     go('');
   }, [asked]);
   const send = to => {

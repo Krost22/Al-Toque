@@ -4,6 +4,7 @@ import { html, t, useEffect } from '/comun/core.js';
 import { attempt, confirm } from '/comun/widgets.js';
 import { Avatar } from '/comun/avatars.js';
 import { call, people } from './bridge.js';
+import { phone } from './host.js';
 
 export const find = id => people.get().list.find(p => p.deviceId === id);
 
@@ -20,16 +21,18 @@ export const nearby = list => list.filter(p => !p.trusted && isOnline(p)).sort(b
 
 export const Face = ({ person, size, ...rest }) => html`<${Avatar} id=${person.character} color=${person.color ?? undefined} name=${person.name} size=${size} ...${rest} />`;
 
-/** Mientras esta ventana tiene el foco y muestra esa conversación, lo que llega ya está leído. */
+/** Mientras esta ventana tiene el foco y muestra esa conversación, lo que llega ya está leído. En el teléfono basta con verla. */
 export function useWatch(peer) {
   useEffect(() => {
-    const report = () => call('watch', { peer: document.hasFocus() ? peer : null });
+    const report = () => call('watch', { peer: (phone ? !document.hidden : document.hasFocus()) ? peer : null });
     report();
     addEventListener('focus', report);
     addEventListener('blur', report);
+    document.addEventListener('visibilitychange', report);
     return () => {
       removeEventListener('focus', report);
       removeEventListener('blur', report);
+      document.removeEventListener('visibilitychange', report);
       call('watch', { peer: null });
     };
   }, [peer]);

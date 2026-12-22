@@ -8,18 +8,20 @@ use std::time::{Duration, Instant};
 
 use altoque_core::log;
 use altoque_core::storage::{MAX_PINNED, PinnedChat};
+use altoque_session::Topic;
 use parking_lot::Mutex;
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewWindow, WebviewWindowBuilder,
-    Window, WindowEvent, Wry, webview::NewWindowResponse,
+    AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent, Wry, webview::NewWindowResponse,
 };
 
 use crate::app::App;
-use crate::corner::Card;
-use crate::state::Topic;
+use crate::rehearsal;
 use crate::system::{self, Fallen};
-use crate::{pages, rehearsal};
+
+/// Las páginas llegan por un protocolo propio.
+pub const SCHEME: &str = "altoque";
 
 pub const PANEL: &str = "panel";
 pub const CORNER: &str = "corner";
@@ -55,9 +57,22 @@ pub struct Windows {
     corner_height: Mutex<Option<f64>>,
     corner_turn: AtomicU64,
     collapsed: Mutex<HashSet<String>>,
-    percent: AtomicU64,
     /// Cuándo se cayó el visor web de cada ventana.
     falls: Mutex<HashMap<String, Vec<Instant>>>,
+}
+
+/// La dirección de una página de la app. `route` va después de `#`.
+fn url(page: &str, route: &str) -> WebviewUrl {
+    let origin = if cfg!(windows) { "http://altoque.localhost" } else { "altoque://localhost" };
+    let url = Url::parse(&format!("{origin}/app/{page}.html#{route}")).expect("dirección propia");
+    WebviewUrl::CustomProtocol(url)
+}
+
+/// Solo se navega entre las páginas de la app.
+fn is_ours(url: &Url) -> bool {
+    let ours = matches!((url.scheme(), url.host_str()), ("http", Some("altoque.localhost")) | (SCHEME, Some("localhost")));
+    // Un PDF de un almacén se muestra dentro de un marco.
+    (ours && (url.path().starts_with("/app/") || url.path().starts_with("/store/"))) || url.as_str() == "about:blank"
 }
 
 fn away(position: PhysicalPosition<i32>) -> PhysicalPosition<i32> {
@@ -120,7 +135,7 @@ impl App {
         route: &str,
         shape: impl Fn(Builder) -> Builder,
     ) -> tauri::Result<WebviewWindow> {
-        let builder = WebviewWindowBuilder::new(&self.handle, label, pages::url(page, route))
+        let builder = WebviewWindowBuilder::new(&self.handle, label, url(page, route))
             .title("Al Toque")
             .visible(false)
             .decorations(false)
@@ -128,7 +143,7 @@ impl App {
             .browser_accelerator_keys(false)
             .zoom_hotkeys_enabled(false)
             .general_autofill_enabled(false)
-            .on_navigation(pages::is_ours)
+            .on_navigation(is_ours)
             .on_new_window(|_, _| NewWindowResponse::Deny);
         // Con datos propios (portable o pruebas), también los del navegador van ahí.
         let paths = &self.agent.shared.paths;
@@ -213,6 +228,13 @@ impl App {
         };
         if let Some(((_, focus), window)) = waiting.zip(self.handle.get_webview_window(label)) {
             self.present(&window, focus);
+        }
+    }
+
+    /// La ventana del panel no se cierra: se esconde (ver [`Self::on_window_event`]).
+    pub fn close_window(&self, label: &str) {
+        if let Some(window) = self.handle.get_webview_window(label) {
+            let _ = window.close();
         }
     }
 
@@ -313,15 +335,10 @@ impl App {
     }
 
     /// El avance de todo lo que está en marcha, en el botón de la barra de tareas.
-    pub fn show_taskbar_progress(&self) {
+    pub fn show_taskbar_progress(&self, percent: Option<u8>) {
         let Some(panel) = self.handle.get_webview_window(PANEL) else { return };
-        let moving: Vec<_> = self.agent.activity.active().iter().map(|t| (t.transferred(), t.details().total_bytes)).collect();
-        let (done, total) = moving.iter().fold((0, 0), |(a, b), (done, total)| (a + done, b + total));
-        let percent = if moving.is_empty() || total <= 0 { 0 } else { (done * 100 / total).clamp(1, 100) as u64 };
-        if self.windows.percent.swap(percent, Ordering::Relaxed) != percent {
-            let status = if percent == 0 { ProgressBarStatus::None } else { ProgressBarStatus::Normal };
-            let _ = panel.set_progress_bar(ProgressBarState { status: Some(status), progress: Some(percent) });
-        }
+        let status = if percent.is_none() { ProgressBarStatus::None } else { ProgressBarStatus::Normal };
+        let _ = panel.set_progress_bar(ProgressBarState { status: Some(status), progress: percent.map(|p| p.max(1).into()) });
     }
 
     // ── La esquina ──────────────────────────────────────────────────────────────
@@ -520,21 +537,8 @@ impl App {
 
     fn panel_changed(self: &Arc<Self>, panel: &Window) {
         let open = panel.is_visible().unwrap_or(false) && !panel.is_minimized().unwrap_or(false);
-        let mut changed = self.windows.panel_open.swap(open, Ordering::Relaxed) != open;
-        if changed && open {
-            self.agent.query();
-        } else if changed {
-            for info in self.agent.activity.active() {
-                self.corner.put(Card::transfer(&self.sending.card_of(&info)));
-            }
-        }
-        if open && (changed || panel.is_focused().unwrap_or(false)) {
-            // Lo que ya se ve en el panel no hace falta también en la esquina.
-            changed |= self.corner.retain(|key| !key.starts_with("transfer:") && !key.starts_with("message:"));
-        }
-        if changed {
-            self.touch(Topic::Corner);
-        }
+        let turned = self.windows.panel_open.swap(open, Ordering::Relaxed) != open;
+        self.session.panel_changed(turned, open, panel.is_focused().unwrap_or(false));
         self.place_corner();
     }
 
@@ -569,5 +573,18 @@ impl App {
                 });
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn solo_se_navega_a_las_paginas_de_la_app() {
+        let ours = |text: &str| is_ours(&Url::parse(text).unwrap());
+        assert!(ours("http://altoque.localhost/app/panel.html#/chat/x") && ours("altoque://localhost/app/panel.html"));
+        assert!(!ours("https://example.com/app/panel.html") && !ours("http://altoque.localhost/photo/a/b/0"));
+        assert!(!ours("http://altoque.localhost.evil.com/app/x.html") && !ours("file:///C:/app/x.html"));
     }
 }

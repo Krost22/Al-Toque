@@ -11,10 +11,10 @@ use altoque_core::storage::groups;
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use crate::app::App;
 use crate::corner::Card;
+use crate::host::Sound;
+use crate::session::Session;
 use crate::state::Topic;
-use crate::system::Sound;
 
 /// Cuánto se ve el resultado antes de que la tarjeta se vaya.
 const OUTCOME_SHOWN: Duration = Duration::from_secs(5);
@@ -35,17 +35,17 @@ pub struct Prompts {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptView {
-    peer_id: String,
-    name: String,
+    pub peer_id: String,
+    pub name: String,
     character: String,
-    color: String,
-    code: String,
+    pub color: String,
+    pub code: String,
     initiator: bool,
     request: bool,
     /// Aquí ya se respondió: falta el otro lado.
-    answered: bool,
+    pub answered: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    outcome: Option<&'static str>,
+    pub outcome: Option<&'static str>,
 }
 
 /// Alguien recién conectado se llama igual que un compañero que ya no aparece: puede ser el mismo con el equipo reinstalado.
@@ -69,7 +69,7 @@ pub fn outcome_name(outcome: PairingOutcome) -> &'static str {
     }
 }
 
-impl App {
+impl Session {
     pub fn prompts(&self) -> Vec<PromptView> {
         let shown = self.prompts.shown.lock();
         shown
@@ -90,7 +90,7 @@ impl App {
 
     pub fn on_prompt(self: &Arc<Self>, prompt: Arc<PairingPrompt>) {
         // Quien empezó, o quien tiene abierto «Conectar», ya está mirando el panel.
-        if !prompt.is_initiator && (prompt.is_request || !self.is_panel_open()) {
+        if !prompt.is_initiator && (prompt.is_request || !self.host().is_panel_open()) {
             self.corner.put(Card::pairing(&prompt.peer_id));
             self.touch(Topic::Corner);
         }
@@ -121,17 +121,17 @@ impl App {
             self.play(Sound::Success);
             self.look_for_twin(peer);
             // Lo que esperaba destino sale en cuanto quedan conectados.
-            if let Some((paths, message)) = waiting {
-                self.send_to(vec![Destination::Peer(peer.to_owned())], paths, message);
+            if let Some((what, message)) = waiting {
+                self.send_pending(vec![Destination::Peer(peer.to_owned())], what, message);
             }
         }
-        let (app, peer) = (self.clone(), peer.to_owned());
+        let (session, peer) = (self.clone(), peer.to_owned());
         self.spawn(async move {
             tokio::time::sleep(OUTCOME_SHOWN).await;
-            app.prompts.shown.lock().retain(|s| s.prompt.peer_id != peer || s.outcome.is_none());
-            app.corner.remove(&format!("pairing:{peer}"));
-            app.touch(Topic::Pairing);
-            app.touch(Topic::Corner);
+            session.prompts.shown.lock().retain(|s| s.prompt.peer_id != peer || s.outcome.is_none());
+            session.corner.remove(&format!("pairing:{peer}"));
+            session.touch(Topic::Pairing);
+            session.touch(Topic::Corner);
         });
     }
 
@@ -161,7 +161,6 @@ impl App {
         self.touch(Topic::People);
         let shared = &self.agent.shared;
         let Some(old) = shared.trust.find(&merge.from).filter(|_| accept) else { return };
-        let was_pinned = self.is_pinned(&merge.from);
         self.agent.chats.merge(&merge.from, &merge.into);
         let _ = shared.trust.update(&merge.into, |t| {
             t.favorite |= old.favorite;
@@ -173,10 +172,7 @@ impl App {
                 s.copy_send_target = Some(merge.into.clone());
             }
         });
-        self.unpin(&merge.from);
+        self.host().merged(&merge.from, &merge.into);
         let _ = self.agent.forget_peer(&merge.from);
-        if was_pinned {
-            self.pin(&merge.into);
-        }
     }
 }

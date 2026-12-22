@@ -1,0 +1,157 @@
+# Desarrollo
+
+- [Compilar](#compilar) · [Probar](#probar) · [Cómo está hecho](#cómo-está-hecho) · [Publicar una versión](#publicar-una-versión) ·
+  [Firma del APK](#firma-del-apk) · [Decisiones](#decisiones)
+
+## Compilar
+
+Hace falta [Rust](https://rustup.rs) 1.100 o posterior y, según el sistema:
+
+| Sistema | Además |
+|---|---|
+| Windows | Herramientas de C++ de Visual Studio (*Desktop development with C++*) |
+| Linux | `sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev` |
+| macOS | `xcode-select --install` |
+
+```bash
+cargo run -p altoque-app        # la versión personal
+cargo run -p altoque-server     # la versión servidor, en esta ventana
+```
+
+Las páginas de las dos están en `ui/`: HTML, CSS y JavaScript sin compilar. Quedan dentro del programa, pero al desarrollar se
+pueden leer del disco para ver un cambio con solo recargar: `ALTOQUE_UI="$PWD/ui" cargo run -p altoque-app`.
+
+Dos copias en el mismo equipo, cada una con sus datos y sin tocar los tuyos ni el menú del clic derecho:
+
+```bash
+ALTOQUE_HOME=/tmp/a cargo run -p altoque-app
+ALTOQUE_HOME=/tmp/b cargo run -p altoque-app
+```
+
+| Variable | Para qué |
+|---|---|
+| `ALTOQUE_HOME` | Carpeta de datos de esa copia. Con ella no se integra con el sistema |
+| `ALTOQUE_SOLO_AQUI=1` | Escuchar solo en este equipo: el firewall no pregunta nada |
+| `ALTOQUE_UI` | Leer las páginas de esa carpeta (solo sin optimizar) |
+| `ALTOQUE_VERSIONES` | Dónde buscar versiones nuevas en lugar de GitHub (solo sin optimizar) |
+| `ALTOQUE_ENSAYO=<puerto>` | La app de verdad con sus ventanas fuera de la pantalla y sin sonidos, para probarla desde un guion (solo sin optimizar, ver `rehearsal.rs`) |
+| `ALTOQUE_VERSION` | Al compilar, la versión que dirá tener |
+
+### Android
+
+Hacen falta el SDK de Android (`platforms;android-36` y `build-tools;36.0.0`), el NDK, un JDK 17 o posterior y los destinos de
+Rust. No usa Gradle:
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+export ANDROID_HOME=… ANDROID_NDK_HOME=… JAVA_HOME=…
+ALTOQUE_DEV=1 android/build.sh 0.3.0 1 altoque.apk x86_64     # rápido, para el emulador
+android/build.sh 0.3.0 1 altoque.apk                          # como se publica
+adb install -r altoque.apk
+```
+
+## Probar
+
+```bash
+cargo test --workspace
+cargo clippy --workspace --all-targets
+cargo fmt --check
+```
+
+Las pruebas levantan agentes reales que se hablan por TLS en el mismo equipo. En Windows, la primera vez el firewall puede
+preguntar por cada programa de prueba; con `ALTOQUE_SOLO_AQUI=1` no pregunta.
+
+**Entenderse con la 0.2.2**, la última escrita en C#. En una red siempre habrá alguien sin actualizar, así que se prueba contra
+su código original (hace falta .NET 10):
+
+```bash
+git worktree add ../altoque-0.2.2 v0.2.2
+dotnet build tests/legado -c Release -p:Origen=../../../altoque-0.2.2 -o legado
+ALTOQUE_LEGADO="$PWD/legado/legado" cargo test -p altoque-core --test it -- --ignored legado::
+```
+
+**Actualizarse**, de punta a punta: `.github/scripts/ensayar-actualizacion.sh` compila dos versiones, las empaqueta como al
+publicar y comprueba que una copia pase sola de la primera a la segunda sin cambiar de identidad.
+
+**Humo y servicio.** `.github/scripts/humo.*` abren la app ya compilada, esperan a que dibuje su panel, le sacan una foto y la
+cierran. `servicio.*` instalan el servidor como servicio, lo tumban para ver que se levante y lo quitan. En Windows tocan el
+registro y los servicios del equipo: están pensados para una máquina de prueba.
+
+## Cómo está hecho
+
+```text
+crates/altoque-core      Núcleo sin interfaz, común a todo
+  security/              Identidad, protección de claves (DPAPI), sellado de la configuración
+  discovery/             Anuncios UDP, quién está en la red, código de conexión
+  protocol/              Tramas, mensajes y TLS mutuo con claves fijadas
+  transfer/              Enviar y recibir: plan, saneamiento de nombres, escritura segura, reanudar
+  chat/                  Conversaciones cifradas y el enlace permanente con cada compañero
+  hub/                   El servidor de la red visto desde un equipo: unirse, reglas, almacenes
+  releases.rs            Versiones publicadas en GitHub
+  agent.rs               Une todo lo anterior
+crates/altoque-session   Lo que la app sabe y puede hacer, sin saber quién la dibuja
+crates/altoque-app       Escritorio: ventanas con Tauri, bandeja, clic derecho, portapapeles, instalar versiones
+crates/altoque-launcher  Linux: abre la app, o explica qué le falta al sistema para poder abrirla
+crates/altoque-android   Teléfono: avisos, archivos que prestan otras apps, autoprueba
+crates/altoque-server    Servidor: almacenes, actividad, reglas, panel web, servicio del sistema
+android/                 Lo que en Android solo puede hacer Java, y el guion que arma el APK
+ui/comun                 Piezas compartidas: colores, íconos, avatares, Chasqui, el explorador de almacenes
+ui/app                   Páginas de la versión personal (escritorio y teléfono)
+ui/servidor              Panel del servidor y almacenes en el navegador
+tests/legado             La 0.2.2 en C# como contraparte de pruebas
+```
+
+Los datos de la versión personal están en `%APPDATA%\AlToque`, `~/.config/altoque`, `~/Library/Application Support/AlToque`, la
+carpeta privada de la app en Android, o `AlToque.data` junto al programa si existe `portable.flag`. Son los mismos archivos que
+usaba la 0.2: por eso quien se actualiza no pierde nada.
+
+El protocolo entre equipos está en la [especificación, sección 8](especificacion.md#8-protocolo-de-red), y el del servidor en la
+[8.10](especificacion.md#810-servidor-de-la-red).
+
+## Publicar una versión
+
+Las copias instaladas miran *Releases* y se actualizan solas. **Publicar es actualizar a todo el mundo.**
+
+1. Escribe lo nuevo en [`NOVEDADES.md`](NOVEDADES.md), bajo `## 0.3.1`. La app enlaza ahí con «Ver novedades».
+2. **Actions → Compilar y probar → Run workflow**, elige la rama y escribe la versión, por ejemplo `0.3.1`. También vale subir
+   una etiqueta: `git tag v0.3.1 && git push origin v0.3.1`.
+3. El flujo compila y prueba en todos los sistemas y, solo si todo pasa, crea la versión con todos sus archivos de una vez.
+
+Cada versión debe ser mayor que la anterior. Sin número, el flujo compila y prueba igual, con la versión `0.1.<n.º>`, y deja los
+programas como artefactos.
+
+Los nombres de los archivos publicados **no se pueden cambiar**: son los que buscan las copias ya instaladas.
+
+| Archivo | Lo usa |
+|---|---|
+| `releases.<rid>.json` y `AlToque-<v>-<rid>-full.nupkg` | Copias instaladas (Velopack), un canal por sistema y procesador |
+| `AlToque-<v>-<rid>-portable.zip`, `.tar.gz` y `AlToque-<v>-osx-*.zip` | Copias portables |
+| `AlToque-<v>-android.apk` | Teléfonos |
+| `AlToque-Servidor-<rid>` | Servidores, y las instrucciones de instalación |
+
+## Firma del APK
+
+Android solo instala una versión encima de otra si las dos llevan la **misma firma**. Crea la llave una sola vez, guarda una
+copia en un lugar seguro (si se pierde, nadie podrá actualizar) y ponla en los secretos del repositorio:
+
+```bash
+keytool -genkeypair -v -keystore altoque.keystore -alias altoque -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 altoque.keystore      # → secreto ANDROID_KEYSTORE_BASE64
+```
+
+Los otros dos son `ANDROID_KEYSTORE_PASSWORD` y `ANDROID_KEY_ALIAS` (`altoque`). Sin ellos el APK sale firmado con una llave de
+desarrollo distinta cada vez, y el flujo avisa al publicar.
+
+## Decisiones
+
+- **Rust y Tauri.** Un solo lenguaje para el núcleo, el escritorio, el teléfono y el servidor. Las ventanas las dibuja el
+  visor web del sistema (WebView2, WebKitGTK, WKWebView), así que el programa pesa poco y la interfaz es la misma en todas
+  partes.
+- **Los archivos nunca pasan por el servidor.** Las reglas y la actividad las cumplen y las cuentan los propios equipos, en los
+  dos extremos de cada envío. El precio es que alguien decidido puede salirse; a cambio, el servidor no puede leer nada.
+- **Compatible hacia atrás.** La 0.2 rechaza campos desconocidos en los mensajes, pero ignora capacidades desconocidas en
+  `HELLO`: todo lo nuevo se anuncia por ahí.
+- **En Linux, la app va en una biblioteca** (`libaltoque_app.so`) y `AlToque` solo la abre. Si al sistema le falta WebKitGTK,
+  puede decirlo y ofrecer instalarlo; de otro modo, quien venía de la 0.2 (que no lo necesitaba) vería que no abre y ya.
+- **Una carpeta portable se actualiza a sí misma** renombrando sus archivos al cerrarse. Las instaladas usan Velopack.
+- **Puertos**: TCP 45831 (si está ocupado, otro libre que se anuncia), UDP 45832 y, el servidor, TCP 45833.

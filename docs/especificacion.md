@@ -11,6 +11,8 @@
 | Estado | Para revisión |
 | Plataforma prioritaria | Windows 11 → luego macOS y Linux |
 
+> **Cómo leer este documento.** Es el diseño original, escrito antes de la primera versión con el nombre de trabajo "Pásalo". Los principios, el protocolo (sección 8) y la seguridad (sección 12) siguen vigentes. La tecnología de las secciones 7, 11.5 y 14 cambió: desde la 0.3.0 Al Toque está escrito en Rust, con las decisiones explicadas en [DESARROLLO.md](DESARROLLO.md#decisiones), y tiene además una **versión servidor**, descrita en la sección [8.10](#810-servidor-de-la-red) y en [SERVIDOR.md](SERVIDOR.md).
+
 ---
 
 ## Índice
@@ -460,6 +462,35 @@ stateDiagram-v2
 ### 8.9 Compatibilidad con LocalSend (decisión abierta, v2)
 
 El protocolo v2 de LocalSend usa multicast en `224.0.0.167:53317` y una API REST sobre HTTPS (`prepare-upload`, `upload`). Ser compatible daría acceso inmediato a móviles. Pero en ese protocolo la "huella" se usaba solo para no descubrirse a sí mismo, no como identidad. Si se implementa, los equipos LocalSend irán en una categoría aparte, siempre **no verificados**, nunca de confianza, y detrás de una opción explícita en ajustes.
+
+### 8.10 Servidor de la red
+
+La versión servidor añade a una red almacenes, actividad y reglas. **No está en medio de los envíos**: los equipos siguen conectándose directo entre ellos con el protocolo de arriba, y el servidor solo sabe lo que cada equipo unido le cuenta.
+
+**Encontrarlo.** Se anuncia por UDP con la capacidad `hub` y sin nombre, así las versiones que no la conocen no lo muestran como una persona cercana. El nombre lo dice al conectarse. También se llega con un código de conexión o su dirección.
+
+**Un solo puerto (TCP 45833)** para todo. El primer byte decide: si es un saludo TLS con ALPN `altoque-hub/1`, es un equipo con Al Toque, y las dos partes presentan su certificado; con otro ALPN, un navegador por HTTPS; si no es TLS, un navegador por HTTP. A quien llegue con `altoque/1`, porque escribió la dirección como si fuera la de una persona, le contesta que es un servidor y no recibe nada. Solo se atiende a direcciones de la red local.
+
+**Con los equipos** se habla HTTP con JSON dentro de ese TLS mutuo. Quién llama sale de la clave de su certificado, así que ninguna petición lleva contraseñas.
+
+| Petición | Para qué | Quién |
+|---|---|---|
+| `GET /api/hub` | Nombre, almacenes visibles, reglas y si este equipo está unido | Cualquiera |
+| `GET /api/events` | Avisos en vivo: algo cambió, cambió un almacén, detener un envío | Cualquiera |
+| `POST /api/join`, `/api/join/reveal` | Pedir unirse | Cualquiera |
+| `POST /api/leave`, `/api/profile` | Salir; nombre, avatar y versión del equipo | Unidos |
+| `POST /api/activity` | Contar los envíos propios | Unidos |
+| `GET /api/stores/{id}/items` | Ver, buscar, filtrar y ordenar | Quien vea ese almacén |
+| `GET …/raw/{ruta}`, `GET …/thumb/{ruta}`, `POST …/select`, `POST …/zip` | Descargar (con rangos), miniaturas, varios a la vez | Quien vea ese almacén |
+| `GET /api/updates/{nombre}` | Una versión de Al Toque ya descargada | Unidos |
+
+No existe ninguna petición de equipo que cambie un almacén. Todo lo que cambia algo está en `/api/admin`, que pide la contraseña (o un equipo al que se le dio permiso de administrar) y, desde un navegador, HTTPS, el origen correcto y una cabecera propia.
+
+**Unirse** usa el mismo compromiso previo que el emparejamiento: el equipo manda el SHA-256 de un número al azar, el servidor responde con el suyo y el equipo revela el que comprometió. De los dos números y las dos identidades sale un código de 6 cifras que se compara en ambas pantallas; quien esté en medio no puede elegir el suyo para que coincida. Al aceptar, el equipo guarda la clave del servidor y desde entonces solo reconoce a ese.
+
+**Actividad.** Cada extremo cuenta lo suyo: identificador del envío, con quién, cuántos archivos, nombres (50 como mucho), tamaño, cuánto va y cómo terminó. El servidor junta los dos relatos por el identificador y señala si solo lo contó uno. Nunca viajan el contenido, su hash ni los mensajes.
+
+**Reglas.** Llegan con `GET /api/hub` y cada equipo unido las comprueba al enviar y al recibir. Las versiones que las entienden lo anuncian con la capacidad `rules`: solo a ellas se les contesta `E_RULES`, para que sepan explicar por qué no se pudo. El servidor no puede obligar a quien no está unido.
 
 ---
 

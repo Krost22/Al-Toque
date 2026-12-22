@@ -24,7 +24,7 @@ echo "── Registro de Al Toque ──"
 adb logcat -d -s AlToque:I | tail -60
 if [ -z "$result" ]; then
   echo "La autoprueba no respondió."
-  adb logcat -d | grep -iE "altoque|mono|dotnet|crash|fatal" | tail -120
+  adb logcat -d | grep -iE "altoque|AndroidRuntime|DEBUG|crash|fatal" | tail -120
   exit 1
 fi
 echo "$result"

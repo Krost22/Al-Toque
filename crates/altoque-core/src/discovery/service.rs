@@ -200,6 +200,11 @@ impl Inner {
 
 async fn announce_loop(inner: Arc<Inner>) {
     let announce = async {
+        // Recién abiertos, el sistema todavía no avisó que se puede enviar por ellos y lo primero se perdería sin decirlo. La
+        // pregunta no se repite: los demás tardarían hasta un minuto en aparecer.
+        for socket in [Some(&inner.socket), inner.asking.as_ref()].into_iter().flatten() {
+            let _ = socket.writable().await;
+        }
         // Ráfaga inicial para sobrevivir a pérdidas de paquetes.
         inner.send(PacketType::Announce, None);
         inner.send(PacketType::Query, None);
@@ -303,5 +308,49 @@ fn handle(inner: &Arc<Inner>, packet: Packet, from: SocketAddrV4) {
             pairing: packet.pairing,
             caps: packet.caps.unwrap_or_default(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Hidden;
+
+    impl DiscoveryHandler for Hidden {
+        fn advert(&self) -> Option<Advert> {
+            None
+        }
+        fn exclude_virtual(&self) -> bool {
+            true
+        }
+        fn on_hint(&self, _: Hint) {}
+        fn on_bye(&self, _: &str) {}
+    }
+
+    /// La primera pregunta sale una sola vez: si se pierde, los demás no aparecen hasta que vuelvan a anunciarse. Con un solo
+    /// hilo, al mandarla el sistema todavía no avisó que el socket está listo.
+    #[tokio::test]
+    async fn al_abrir_se_pregunta_quien_esta() {
+        network::stay_here();
+        let port = 47_900 + u16::from(rand::random::<u8>());
+        let listening = open_socket(port).unwrap();
+        for nic in network::interfaces(true) {
+            listening.join_multicast_v4(info::MULTICAST_GROUP, nic.address).unwrap();
+        }
+        let _service = DiscoveryService::start(&"a".repeat(26), port, Arc::new(Hidden)).unwrap();
+        let mut asked = HashSet::new();
+        let mut buffer = [0u8; 2048];
+        // Una por el puerto de siempre y otra por el propio.
+        let both = async {
+            while asked.len() < 2 {
+                let (length, from) = listening.recv_from(&mut buffer).await.unwrap();
+                if Packet::parse(&buffer[..length]).is_some_and(|p| p.t == PacketType::Query) {
+                    asked.insert(from.port());
+                }
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(3), both).await;
+        assert_eq!(asked.len(), 2, "se preguntó desde {asked:?}");
     }
 }

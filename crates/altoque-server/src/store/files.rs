@@ -194,8 +194,10 @@ impl Upload {
         tokio::fs::create_dir_all(dir).await?;
         let tag = hex::encode(rand::random::<[u8; 6]>());
         let partial = dir.join(format!(".{tag}{}", altoque_core::info::PART_EXTENSION));
-        let file = tokio::fs::File::options().write(true).create_new(true).open(&partial).await?.into_std().await;
-        transfer::reserve(&file);
+        // Todo en un paso: la limpieza que corre al abrir el almacén no puede tomarlo por abandonado.
+        let path = partial.clone();
+        let create = move || transfer::create_reserved(fs::File::options().write(true).create_new(true), &path);
+        let file = tokio::task::spawn_blocking(create).await.map_err(io::Error::other)??;
         Ok(Self { partial, file: file.into(), done: false })
     }
 
@@ -228,5 +230,45 @@ impl Drop for Upload {
         if !self.done {
             let _ = fs::remove_file(&self.partial);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    /// Al abrir un almacén se borra lo que quedó a medias de otra vez, y puede coincidir con la primera subida.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn limpiar_no_se_lleva_lo_que_se_esta_subiendo() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let stop = AtomicBool::new(false);
+        let failed = std::thread::scope(|threads| {
+            for _ in 0..2 {
+                threads.spawn(|| {
+                    while !stop.load(Ordering::Relaxed) {
+                        transfer::sweep(&root);
+                    }
+                });
+            }
+            let failed = tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    let mut failed = Vec::new();
+                    for i in 0..400 {
+                        let target = root.join(format!("{i}.txt"));
+                        let upload = Upload::create(&target).await.unwrap();
+                        if upload.finish(root.clone(), target.clone(), None, Conflict::Ask).await.is_err() || !target.exists() {
+                            failed.push(i);
+                        }
+                    }
+                    failed
+                })
+            });
+            stop.store(true, Ordering::Relaxed);
+            failed
+        });
+        assert!(failed.is_empty(), "se perdieron {} de 400: {failed:?}", failed.len());
     }
 }

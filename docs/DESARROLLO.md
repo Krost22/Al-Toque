@@ -121,6 +121,10 @@ Las copias instaladas miran *Releases* y se actualizan solas. **Publicar es actu
    una etiqueta: `git tag v0.3.1 && git push origin v0.3.1`.
 3. El flujo compila y prueba en todos los sistemas y, solo si todo pasa, crea la versión con todos sus archivos de una vez.
 
+Si GitHub no tiene una máquina libre (*The job was not acquired by Runner*, casi siempre en macOS), `reintentar.yml` vuelve a pedir
+lo que faltó, hasta tres veces. A mano es **Re-run failed jobs**, en la página de esa ejecución. Si lo que falla es una prueba no se
+repite sola, aunque a la segunda pase: suele ser un fallo de verdad que solo se ve a veces.
+
 Cada versión debe ser mayor que la anterior. Sin número, el flujo compila y prueba igual, con la versión que diga `Cargo.toml`, y
 deja los programas como artefactos para probarlos. Después de publicar, sube ahí el número: si se queda atrás, las copias de
 prueba se actualizan solas a la publicada.

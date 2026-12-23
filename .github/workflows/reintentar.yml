@@ -1,0 +1,43 @@
+name: Reintentar sin máquina
+
+# A veces GitHub no tiene una máquina libre (casi siempre de macOS), y a los 15 minutos da el trabajo por perdido. No es un fallo
+# de Al Toque: se vuelve a pedir, solo lo que faltó. Una prueba que falla no se repite: hay que mirarla.
+# GitHub solo atiende este archivo en la rama principal.
+on:
+  workflow_run:
+    workflows: [Compilar y probar]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  reintentar:
+    name: Reintentar
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 4 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    permissions:
+      actions: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Volver a pedir lo que se quedó sin máquina
+        shell: bash
+        run: |
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+          [ -n "$jobs" ] || { echo "No quedó nada por repetir."; exit 0; }
+          for job in $jobs; do
+            said=$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')
+            if ! grep -q "not acquired by Runner" <<< "$said"; then
+              echo "::notice::Algo falló por otra causa (trabajo $job): no se repite."
+              exit 0
+            fi
+          done
+          gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
+          echo "::notice::GitHub no tuvo máquinas libres: se vuelve a intentar."

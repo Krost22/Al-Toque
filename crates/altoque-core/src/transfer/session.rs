@@ -386,7 +386,11 @@ impl ReceiveSession {
 
     /// Corta la sesión: cierra todas sus conexiones y descarta los temporales.
     pub fn fail(&self, code: impl Into<Code>, detail: Option<String>) {
-        let code = code.into();
+        let (mut code, mut detail) = (code.into(), detail);
+        // Se canceló aquí: el emisor corta en cuanto se entera, y ese corte puede notarse antes de que esto quede anotado.
+        if code == codes::UNREACHABLE && self.info.cancel.is_cancelled() {
+            (code, detail) = (Code::Borrowed(codes::CANCELLED), None);
+        }
         let cancelled = code == codes::CANCELLED;
         let (connections, partials) = {
             let mut s = self.state.lock();
@@ -408,5 +412,29 @@ impl ReceiveSession {
     pub fn drop_connections(&self) {
         let s = self.state.lock();
         s.connections.iter().chain(&s.control).for_each(|c| c.abort());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bus::Bus;
+    use crate::transfer::Direction;
+
+    /// Al cancelar aquí se le avisa al emisor, y su corte puede notarse antes de que esto quede anotado.
+    #[test]
+    fn el_corte_que_sigue_a_cancelar_no_es_un_fallo() {
+        let cut = |cancelled: bool| {
+            let info = TransferInfo::new(Direction::Receive, "Laura", Bus::default());
+            let plan = ReceivePlan { root: "/".into(), files: vec![], dirs: vec![], message: None };
+            let session = ReceiveSession::new("s".into(), vec![], info.clone(), plan, ConflictPolicy::Rename, false);
+            if cancelled {
+                info.cancel.cancel();
+            }
+            session.fail(codes::UNREACHABLE, None);
+            (session.phase(), info.state(), info.details().error.unwrap())
+        };
+        assert_eq!(cut(true), (ReceiveState::Cancelled, TransferState::Cancelled, Code::Borrowed(codes::CANCELLED)));
+        assert_eq!(cut(false), (ReceiveState::Failed, TransferState::Failed, Code::Borrowed(codes::UNREACHABLE)));
     }
 }

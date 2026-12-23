@@ -76,6 +76,11 @@ fn create_temporary(path: &Path) -> io::Result<File> {
     std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+    create_reserved(&options, path)
+}
+
+/// Crea un temporal ya reservado. En dos pasos, `sweep` podría borrarlo justo antes de la marca.
+pub fn create_reserved(options: &OpenOptions, path: &Path) -> io::Result<File> {
     let _creating = CREATING.lock();
     options.open(path).inspect(reserve)
 }

@@ -1,16 +1,36 @@
 //! Marca de origen de los archivos recibidos. En Windows es el flujo alternativo `Zone.Identifier` con `ZoneId=3`
-//! (Internet), que activa SmartScreen y la Vista protegida de Office.
+//! (Internet), que activa SmartScreen y la Vista protegida de Office. En macOS, el atributo de cuarentena: Gatekeeper revisa los
+//! programas antes de abrirlos.
 
 use std::path::Path;
 
-/// En un sistema de archivos sin flujos alternativos (FAT32, exFAT) no se puede marcar: no es un error.
+/// En un sistema de archivos sin flujos alternativos ni atributos (FAT32, exFAT) no se puede marcar: no es un error.
 pub fn mark(path: &Path, sender_id: &str) {
-    if cfg!(windows) {
+    #[cfg(windows)]
+    {
         let mut stream = path.as_os_str().to_owned();
         stream.push(":Zone.Identifier");
         let _ = std::fs::write(stream, format!("[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=altoque://{sender_id}\r\n"));
     }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        // Qué es (una descarga), cuándo llegó y quién la trajo.
+        let value = format!("0081;{now:08x};{} {};", crate::info::NAME, &sender_id[..sender_id.len().min(8)]);
+        if let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) {
+            // SAFETY: las cadenas terminan en cero, y el valor va con su tamaño.
+            unsafe {
+                libc::setxattr(path.as_ptr(), QUARANTINE.as_ptr(), value.as_ptr().cast(), value.len(), 0, libc::XATTR_NOFOLLOW)
+            };
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = (path, sender_id);
 }
+
+#[cfg(target_os = "macos")]
+const QUARANTINE: &std::ffi::CStr = c"com.apple.quarantine";
 
 /// ¿El disco de esa carpeta guarda la marca? Las carpetas de red no siempre lo dicen: se supone que sí.
 #[cfg(windows)]
@@ -42,6 +62,25 @@ pub fn is_supported(folder: &Path) -> bool {
 #[cfg(not(windows))]
 pub fn is_supported(_folder: &Path) -> bool {
     true
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn lo_recibido_queda_en_cuarentena() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("recibido.command");
+        std::fs::write(&file, "x").unwrap();
+        mark(&file, "abcdefghijk");
+        let (path, mut value) = (std::ffi::CString::new(file.as_os_str().as_bytes()).unwrap(), [0u8; 128]);
+        // SAFETY: las cadenas terminan en cero, y el búfer va con su tamaño.
+        let length = unsafe { libc::getxattr(path.as_ptr(), QUARANTINE.as_ptr(), value.as_mut_ptr().cast(), 128, 0, 0) };
+        let value = String::from_utf8_lossy(&value[..usize::try_from(length).unwrap()]).into_owned();
+        assert!(value.starts_with("0081;") && value.ends_with(";Al Toque abcdefgh;"), "{value}");
+    }
 }
 
 #[cfg(all(test, windows))]

@@ -202,14 +202,20 @@ async fn se_eligen_fotos_y_llegan_sin_copiarlas() {
 async fn lo_compartido_llega_a_quien_se_elija() {
     let on = Scene::new(23_200).await;
 
-    // Directo a una persona desde el menú «Compartir».
+    // Para alguien desde el menú «Compartir». Cualquier app puede decir quién: queda elegida, pero no sale hasta confirmarlo.
     let (peer, text) = (Some(on.them.clone()), Some("Mira esto".to_owned()));
     on.phone.tell(News::Shared { items: vec![on.item("plano.pdf", b"plano")], text, peer: peer.clone() });
-    until("llega el archivo", || on.at_pc("plano.pdf").exists()).await;
-    assert!(on.asked.ever("page", &format!("/chat/{}", on.them)));
+    let waiting = on.topic("pending").await;
+    assert_eq!((waiting["to"].as_str(), waiting["names"][0].as_str()), (Some(on.them.as_str()), Some("plano.pdf")));
     on.phone.tell(News::Shared { items: vec![], text: Some("https://ejemplo.pe/a".into()), peer });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(!on.at_pc("plano.pdf").exists() && !on.pc_heard("https://ejemplo.pe/a"));
+    on.ask("send", json!({ "to": [on.them] })).await;
     until("llega el enlace como mensaje", || on.pc_heard("https://ejemplo.pe/a")).await;
     assert!(!on.pc_heard("Mira esto"));
+    // Quien no es compañero no queda elegido.
+    on.phone.tell(News::Shared { items: vec![], text: Some("hola".into()), peer: Some("a".repeat(26)) });
+    assert_eq!(on.topic("pending").await["to"], Value::Null);
 
     // Sin persona, espera a que se elija.
     on.phone.tell(News::Shared { items: vec![], text: Some("https://ejemplo.pe/b".into()), peer: None });

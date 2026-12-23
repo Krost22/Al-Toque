@@ -14,7 +14,7 @@ use altoque_core::security::visuals;
 use altoque_core::storage::{AppSettings, folders};
 use altoque_core::text::clean_alias;
 use altoque_core::transfer::{Direction, kinds, lent};
-use altoque_core::{Agent, AgentOptions, Destination, log};
+use altoque_core::{Agent, AgentOptions, log};
 use altoque_session::commands;
 use altoque_session::updates::{Installer, Ready, Source, finish};
 use altoque_session::{Host, Later, Pick, Session, Sound, Topic, pages, routes};
@@ -73,7 +73,7 @@ pub enum News {
     Picked {
         items: Vec<Item>,
     },
-    /// Otra app comparte algo. Con `peer`, directo a esa persona.
+    /// Otra app comparte algo. Con `peer`, para esa persona.
     Shared {
         items: Vec<Item>,
         text: Option<String>,
@@ -207,17 +207,14 @@ impl Phone {
         let (is_text, paths) = (items.is_empty(), self.outgoing.take_in(items));
         // Muchas apps acompañan la foto con un texto suyo que nadie pidió mandar.
         let text = text.filter(|text| is_text && !text.trim().is_empty());
+        // Android no dice si esa persona la eligió alguien en el menú «Compartir» o la puso la otra app por su cuenta: queda
+        // elegida, y nada sale hasta que la persona lo confirme.
         let peer = peer.filter(|id| on.agent.shared.trust.contains(id));
-        let route = peer.as_ref().map_or_else(|| "/".to_owned(), |peer| format!("/chat/{peer}"));
-        match (peer, text) {
-            // No se pudo leer nada de lo que compartió: la app ya lo dijo.
-            (_, None) if paths.is_empty() => {}
-            (Some(peer), Some(text)) => drop(on.agent.send_chat(&peer, &text)),
-            (Some(peer), None) => on.send_to(vec![Destination::Peer(peer)], paths, None),
-            (None, Some(text)) => on.set_pending_text(text),
-            (None, None) => on.set_pending(paths),
+        // Si no se pudo leer nada de lo que compartió, la app ya lo dijo.
+        if text.is_some() || !paths.is_empty() {
+            on.hold(paths, text, peer);
         }
-        on.host().show_panel(&route);
+        on.host().show_panel("/");
     }
 
     // ── Lo que se le dice a Android ─────────────────────────────────────────────

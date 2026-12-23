@@ -18,6 +18,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -281,7 +282,7 @@ public final class MainActivity extends Activity {
     private void handle(Intent intent) {
         String action = intent.getAction();
         ComponentName by = intent.getComponent();
-        if (intent.getBooleanExtra("altoque_selftest", false)) {
+        if (intent.getBooleanExtra("altoque_selftest", false) && isUnderTest()) {
             Core.check(new File(getCacheDir(), "selftest").getPath(), new File(getFilesDir(), "selftest.txt").getPath());
         } else if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
             share(intent);
@@ -293,6 +294,11 @@ public final class MainActivity extends Activity {
         }
         // Que volver a la app no lo haga otra vez.
         setIntent(new Intent());
+    }
+
+    /** La autoprueba se pide por USB. Las demás apps también podrían pedirla: en un teléfono sin la depuración activada, no. */
+    private boolean isUnderTest() {
+        return Settings.Global.getInt(getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 1;
     }
 
     @SuppressWarnings("deprecation")

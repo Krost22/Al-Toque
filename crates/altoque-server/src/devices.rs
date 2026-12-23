@@ -4,7 +4,7 @@
 //! dos números y de las dos claves sale el mismo código de seis cifras en ambos lados: si alguien se puso en medio, no
 //! coincide.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -22,6 +22,10 @@ use crate::config::Saved;
 use crate::events::{Events, Signal};
 
 const JOIN_TIMEOUT: Duration = Duration::from_secs(60);
+/// Cuántas veces se puede empezar a unirse en ese plazo, entre todos los equipos. Cada intento deja calcular un código: sin tope,
+/// alguien en medio probaría hasta que le saliera el mismo que ve la persona a la que quiere suplantar.
+const MAX_JOINS: usize = 60;
+const JOINS_WINDOW: Duration = Duration::from_secs(600);
 /// Cualquiera en la red puede pedir unirse: las solicitudes tienen tope y vencen.
 const MAX_PENDING: usize = 100;
 const PENDING_DAYS: i64 = 7;
@@ -75,6 +79,8 @@ struct Joining {
 pub struct Devices {
     saved: Saved<HashMap<String, Device>>,
     joining: Mutex<HashMap<String, Joining>>,
+    /// Cuándo se empezó a unir cada uno de los últimos.
+    joins: Mutex<VecDeque<Instant>>,
     /// Conexiones abiertas por equipo.
     online: Mutex<HashMap<String, usize>>,
     events: Events,
@@ -103,7 +109,8 @@ impl Drop for Online {
 
 impl Devices {
     pub fn load(path: PathBuf, events: Events) -> io::Result<Self> {
-        Ok(Self { saved: Saved::load(path)?, joining: Mutex::default(), online: Mutex::default(), events })
+        let (joining, joins, online) = (Mutex::default(), Mutex::default(), Mutex::default());
+        Ok(Self { saved: Saved::load(path)?, joining, joins, online, events })
     }
 
     // ── Consultas ───────────────────────────────────────────────────────────────
@@ -182,11 +189,23 @@ impl Devices {
         let nonce = random_bytes::<32>();
         let mut joining = self.joining.lock();
         joining.retain(|_, j| j.at.elapsed() < JOIN_TIMEOUT);
-        if joining.len() >= MAX_PENDING && !joining.contains_key(id) {
+        if joining.len() >= MAX_PENDING && !joining.contains_key(id) || !self.may_join() {
             return None;
         }
         joining.insert(id.to_owned(), Joining { commit, nonce, profile: request.profile, at: Instant::now() });
         Some(nonce)
+    }
+
+    fn may_join(&self) -> bool {
+        let mut joins = self.joins.lock();
+        while joins.front().is_some_and(|at| at.elapsed() >= JOINS_WINDOW) {
+            joins.pop_front();
+        }
+        let free = joins.len() < MAX_JOINS;
+        if free {
+            joins.push_back(Instant::now());
+        }
+        free
     }
 
     /// Segundo paso: revela su número. Queda esperando, o unido si no hace falta que nadie lo acepte.

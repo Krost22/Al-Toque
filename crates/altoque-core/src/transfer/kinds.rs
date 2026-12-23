@@ -23,18 +23,25 @@ const EXTENSIONS: [(Category, &[&str]); 10] = [
     (
         Category::Program,
         &[
-            "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "msp", "msu", "com", "scr", "pif", "cpl", "dll", "sys",
-            "jar", "application", "appref-ms", "gadget", "app", "apk", "deb", "rpm", "appimage", "flatpakref", "pkg", "msc",
+            "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "msp", "mst", "msu", "com", "scr", "pif",
+            "cpl", "dll", "ocx", "sys", "jar", "jnlp", "application", "appref-ms", "vsto", "xbap", "gadget", "app", "apk", "deb",
+            "rpm", "appimage", "flatpak", "flatpakref", "snap", "run", "pkg", "mpkg", "msc",
         ],
     ),
     (
         Category::Script,
         &[
-            "bat", "cmd", "ps1", "psm1", "psd1", "vbs", "vbe", "vb", "js", "jse", "wsf", "wsh", "wsc", "sct", "hta", "reg",
-            "inf", "scf", "chm", "sh", "command", "py", "pyw", "xll", "settingcontent-ms", "library-ms", "diagcab",
+            "bat", "cmd", "ps1", "psm1", "psd1", "ps1xml", "psc1", "cdxml", "vbs", "vbe", "vb", "js", "jse", "ws", "wsf", "wsh",
+            "wsc", "sct", "hta", "reg", "inf", "scf", "chm", "hlp", "sh", "bash", "zsh", "csh", "ksh", "command", "tool",
+            "terminal", "scpt", "applescript", "workflow", "mobileconfig", "py", "pyw", "pyc", "pyz", "pyzw", "pl", "rb",
+            // Complementos y consultas de Office: hacen lo suyo con solo abrirlos.
+            "xll", "wll", "xla", "xlam", "ppa", "ppam", "iqy", "oqy", "rqy", "dqy", "slk",
+            // Lo que Windows abre conectándose a donde diga el archivo.
+            "settingcontent-ms", "library-ms", "searchconnector-ms", "search-ms", "theme", "themepack", "deskthemepack", "rdp",
+            "diagcab",
         ],
     ),
-    (Category::Shortcut, &["lnk", "url", "website", "desktop", "webloc"]),
+    (Category::Shortcut, &["lnk", "url", "website", "desktop", "webloc", "inetloc", "fileloc"]),
     // Históricamente usadas para esquivar la marca de origen.
     (Category::DiskImage, &["iso", "img", "vhd", "vhdx", "dmg"]),
     (
@@ -71,6 +78,10 @@ pub fn extension(name: &str) -> String {
 
 pub fn categorize(name: &str) -> Category {
     let ext = extension(name);
+    // «informe.{3050F4D8-…}»: Windows esconde ese final y abre el archivo con el programa que tenga ese número.
+    if ext.starts_with('{') {
+        return Category::Program;
+    }
     EXTENSIONS.iter().find(|(_, list)| list.contains(&ext.as_str())).map_or(Category::Other, |(category, _)| *category)
 }
 

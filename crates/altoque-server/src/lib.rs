@@ -12,7 +12,7 @@ pub mod updates;
 pub mod web;
 
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
@@ -49,7 +49,7 @@ pub struct Options {
     pub port: u16,
     /// `None` para no anunciarse en la red (pruebas).
     pub discovery_port: Option<u16>,
-    /// Atender solo a este mismo equipo, sin anunciarse: para probar, o detrás de un proxy.
+    /// Atender solo a este mismo equipo, sin anunciarse: para probar, o detrás de otro programa que lo publica.
     pub local_only: bool,
     /// Dónde se consultan las versiones publicadas.
     pub releases: String,
@@ -214,6 +214,11 @@ impl Hub {
             || self.config.read(|c| c.hosts.iter().any(|h| h.eq_ignore_ascii_case(&name)))
     }
 
+    /// ¿Quien llama está delante de este equipo? Con «--solo-aqui» no se sabe: pudo pasarle la llamada otro programa.
+    pub fn is_beside(&self, ip: IpAddr) -> bool {
+        network::is_this_computer(ip) && !self.options.2
+    }
+
     fn setup_file(&self) -> PathBuf {
         self.paths.config_dir.join(SETUP_FILE)
     }
@@ -279,7 +284,7 @@ impl Hub {
         let real = path.canonicalize()?;
         // Ni una unidad entera ni los datos del propio servidor, donde están sus claves.
         let data = self.paths.config_dir.canonicalize()?;
-        if real.parent().is_none() || real.starts_with(&data) || data.starts_with(&real) {
+        if real.parent().is_none() || real.starts_with(&data) || data.starts_with(&real) || is_off_limits(&real) {
             return bad("folderUnsafe");
         }
         std::fs::read_dir(&path).map_err(|_| Failure::bad("denied", folder))?;
@@ -324,6 +329,27 @@ impl Hub {
             }
         }
     }
+}
+
+/// Las carpetas donde poder dejar un archivo es poder ejecutarlo: las del sistema, la de este programa (que se cambia él mismo al
+/// actualizarse) y las que cada cuenta lee al entrar. Quien administra los almacenes no tiene por qué administrar el equipo.
+fn is_off_limits(real: &Path) -> bool {
+    const SYSTEM: [&str; 13] = [
+        "/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/sbin", "/sys", "/usr", "/Applications", "/Library", "/System",
+    ];
+    let home = dirs::home_dir();
+    let own = |folder: &str| home.as_ref().map(|home| home.join(folder));
+    let mut inside = vec![dirs::config_dir(), own(".ssh"), own(".local"), own("Library")];
+    if cfg!(windows) {
+        let programs = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"];
+        inside.extend(programs.map(|name| std::env::var_os(name).map(PathBuf::from)));
+    } else {
+        inside.extend(SYSTEM.map(|folder| Some(folder.into())));
+    }
+    let known = |path: PathBuf| path.canonicalize().ok();
+    let holds = [std::env::current_exe().ok(), home.clone()];
+    inside.into_iter().flatten().filter_map(known).any(|folder| real.starts_with(folder))
+        || holds.into_iter().flatten().filter_map(known).any(|path| path.starts_with(real))
 }
 
 async fn background(hub: Weak<Hub>) {

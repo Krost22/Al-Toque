@@ -17,6 +17,9 @@ on:
 permissions:
   contents: read
 
+# Las acciones de otros van fijadas a un cambio concreto: una etiqueta se puede mover, y lo que hiciera la nueva acabaría en las
+# versiones publicadas. A un lado, a cuál corresponde.
+
 # Lo que se vuelve a subir a una rama reemplaza a lo que se estaba compilando; una publicación nunca se corta.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.version }}
@@ -28,6 +31,8 @@ env:
   # El mismo compilador en todas partes: uno nuevo no puede romper una publicación.
   RUSTUP_TOOLCHAIN: "1.100.1"
   VPK_VERSION: "1.2.161"
+  AUDIT_VERSION: "0.23.0"
+  AUDIT_SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
   DOTNET_NOLOGO: "1"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
@@ -43,7 +48,9 @@ jobs:
       value: ${{ steps.version.outputs.value }}
       publish: ${{ steps.version.outputs.publish }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: version
         env:
           ASKED: ${{ inputs.version }}
@@ -67,24 +74,36 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
       - name: Bibliotecas de Linux
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev xvfb
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Formato
         if: runner.os == 'Linux'
         run: cargo fmt --check
+      - name: Dependencias con fallos conocidos
+        if: runner.os == 'Linux'
+        run: |
+          name=cargo-audit-x86_64-unknown-linux-musl-v$AUDIT_VERSION
+          curl -fsSL -o audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$AUDIT_VERSION/$name.tgz"
+          echo "$AUDIT_SHA256  audit.tgz" | sha256sum -c
+          tar -xzf audit.tgz "$name/cargo-audit"
+          # Avisa, pero no impide compilar: uno que salga hoy quizá todavía no tiene arreglo.
+          "$name/cargo-audit" audit || echo "::warning::Una dependencia tiene un fallo conocido: está en el paso «Dependencias con fallos conocidos»."
+          rm -r audit.tgz "$name"
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Pruebas
         run: cargo test --workspace
 
       # En una red siempre habrá equipos sin actualizar: la 0.2.2 fue la última en C#.
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         if: runner.os != 'macOS'
         with:
           dotnet-version: "10.0.x"
@@ -118,10 +137,12 @@ jobs:
       RID: ${{ matrix.rid }}
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.rid }}
       - name: Compilar
@@ -140,7 +161,7 @@ jobs:
         shell: pwsh
         run: .github/scripts/servicio.ps1 "publicar/AlToque-Servidor-win-x64.exe"
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
       - name: Empaquetar
@@ -151,11 +172,11 @@ jobs:
             --packAuthors KrostGames --framework webview2 --noPortable -i crates/altoque-app/icons/icon.ico -o velopack
           .github/scripts/portable.sh "$RID" "$ALTOQUE_VERSION" programa publicar
           cp velopack/*.nupkg velopack/*-Setup.exe "velopack/releases.$RID.json" publicar/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: publicar-${{ matrix.rid }}
           path: publicar
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.rid == 'win-x64'
         with:
           name: captura-windows
@@ -179,8 +200,10 @@ jobs:
       ALTOQUE_VERSION: ${{ needs.version.outputs.value }}
       RID: ${{ matrix.rid }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
           key: linux-${{ matrix.rid }}-${{ hashFiles('Cargo.lock') }}
@@ -200,7 +223,7 @@ jobs:
       - name: El servidor como servicio de systemd
         run: sudo .github/scripts/servicio.sh "publicar/AlToque-Servidor-$RID"
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
       - name: Empaquetar
@@ -210,11 +233,11 @@ jobs:
             --packAuthors KrostGames --categories Network -i crates/altoque-app/icons/icon.png -o velopack
           .github/scripts/portable.sh "$RID" "$ALTOQUE_VERSION" programa publicar
           cp velopack/*.nupkg velopack/*.AppImage "velopack/releases.$RID.json" publicar/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: publicar-${{ matrix.rid }}
           path: publicar
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: captura-${{ matrix.rid }}
@@ -240,10 +263,12 @@ jobs:
       RID: ${{ matrix.rid }}
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.rid }}
       - name: Compilar
@@ -257,7 +282,7 @@ jobs:
         if: matrix.rid == 'osx-arm64'
         run: .github/scripts/humo.sh "programa/Al Toque.app/Contents/MacOS/AlToque" captura.png
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
       - name: Empaquetar
@@ -267,11 +292,11 @@ jobs:
             --packAuthors KrostGames --bundleId com.krostgames.altoque --noPortable -i programa/altoque.icns -o velopack
           .github/scripts/portable.sh "$RID" "$ALTOQUE_VERSION" programa publicar
           cp velopack/*.nupkg velopack/*-Setup.pkg "velopack/releases.$RID.json" publicar/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: publicar-${{ matrix.rid }}
           path: publicar
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.rid == 'osx-arm64'
         with:
           name: captura-macos
@@ -286,8 +311,10 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.value }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
@@ -295,7 +322,7 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
             --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Herramientas de Android
         run: |
           # «yes» acaba con error cuando ya nadie lo escucha.
@@ -318,7 +345,7 @@ jobs:
           fi
           android/build.sh "$VERSION" "$GITHUB_RUN_NUMBER" "publicar/AlToque-$VERSION-android.apk"
           rm -f "$RUNNER_TEMP/altoque.keystore"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: publicar-android
           path: publicar
@@ -329,7 +356,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Autoprueba en un emulador
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
           arch: x86_64
@@ -337,7 +364,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash .github/scripts/android-selftest.sh "publicar/AlToque-$VERSION-android.apk" captura.png
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: captura-android
@@ -356,8 +383,10 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.version.outputs.value }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: publicar-*
           path: publicar

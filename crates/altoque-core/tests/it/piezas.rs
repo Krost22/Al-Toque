@@ -239,6 +239,12 @@ fn senala_lo_peligroso_y_lo_enganoso() {
     let flags: Vec<_> = plan.files.iter().map(|f| (f.dangerous, f.misleading)).collect();
     assert_eq!(flags, [(true, false), (true, true), (true, true), (false, false)]);
     assert!(plan.has_dangerous());
+    // Lo que hace algo con solo abrirlo, aunque no parezca un programa. Windows esconde el último de estos finales.
+    let quiet = ["oficina.rdp", "tema.themepack", "ventas.iqy", "extra.XLAM", "a.py.PYZ", "red.mobileconfig", "ir.inetloc"];
+    for name in quiet.into_iter().chain(["informe.{3050F4D8-98B5-11CF-BB82-00AA00BDCE0B}"]) {
+        assert!(kinds::is_dangerous(name), "{name}");
+    }
+    assert!(!["informe.pdf", "cuentas.xlsx", "página.html", "{notas}.txt"].into_iter().any(kinds::is_dangerous));
 }
 
 // ── Protocolo ───────────────────────────────────────────────────────────────────

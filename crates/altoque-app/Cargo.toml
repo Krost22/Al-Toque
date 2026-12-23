@@ -40,8 +40,8 @@ webkit2gtk = "3.1"
 [target."cfg(windows)".dependencies]
 # La misma versión que usa tauri.
 webview2-com = "0.39"
-# La misma versión que usa velopack.
-zip = { version = "8.6", default-features = false, features = ["deflate"] }
+# Velopack trae otra más vieja, y solo abre con ella los paquetes que ya se comprobaron.
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Globalization",

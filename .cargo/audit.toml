@@ -1,0 +1,14 @@
+# Fallos conocidos de las dependencias que no llegan a Al Toque, y por qué. Los demás salen al compilar en GitHub.
+[advisories]
+ignore = [
+    # zip 8 solo la trae Velopack, que lee entrada por entrada: no usa `extract` ni `ZipStreamReader`, ni compila AES o los formatos
+    # viejos. Además solo abre paquetes ya comprobados contra la huella que publica GitHub. Lo nuestro usa zip 9, ya corregida.
+    "RUSTSEC-2026-0367",
+    "RUSTSEC-2026-0368",
+    "RUSTSEC-2026-0369",
+    "RUSTSEC-2026-0429",
+    "RUSTSEC-2026-0545",
+    "RUSTSEC-2026-0546",
+    "RUSTSEC-2026-0547",
+    "RUSTSEC-2026-0548",
+]

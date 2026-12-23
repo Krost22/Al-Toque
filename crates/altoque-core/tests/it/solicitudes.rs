@@ -1,6 +1,12 @@
 //! Conectar en pocos clics: pedir conexión a un equipo cercano sin que abra «Emparejar».
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use altoque_core::discovery::Hint;
 use altoque_core::pairing::PairingOutcome;
+use altoque_core::protocol::messages::{PairCommit, purposes};
+use altoque_core::protocol::{FrameType, PeerConnection};
 use altoque_core::storage::ReceiveMode;
 
 use crate::comun::*;
@@ -59,6 +65,47 @@ async fn solo_unas_pocas_solicitudes_por_minuto() {
         asker.agent.pairing.pair_with(b.addr(), None).await;
     }
     assert_eq!(b.seen().prompts.len(), 3);
+}
+
+/// Quien se pone en medio puede calcular el código en cuanto ve el número del otro. Si pudiera irse sin mostrar el suyo cuantas
+/// veces quisiera, acabaría dando con el que está viendo la persona a la que suplanta.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_se_pueden_probar_codigos_hasta_dar_con_uno() {
+    let (a, b) = (TestAgent::new("En medio"), TestAgent::new("Andrés"));
+    b.agent.open_pairing();
+    for _ in 0..3 {
+        let conn = PeerConnection::connect(b.addr().into(), &a.agent.shared.identity, Arc::new(|_| true)).await.unwrap();
+        conn.send(FrameType::Hello, &a.agent.shared.hello(purposes::PAIR)).await.unwrap();
+        conn.expect(LIMIT, &[FrameType::Hello]).await.unwrap();
+        conn.send(FrameType::PairCommit, &PairCommit { commit: "00".repeat(32) }).await.unwrap();
+        conn.expect(LIMIT, &[FrameType::PairNonce]).await.unwrap();
+        conn.abort();
+        // De a uno: el siguiente encontraría ocupado al otro.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    until("deja de emparejar", || b.agent.pairing.is_locked()).await;
+    assert!(!b.agent.pairing.is_window_open() && b.seen().prompts.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn por_su_nombre_solo_se_encuentra_a_un_companero() {
+    let (a, b) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    let (id, addr) = (b.id().to_owned(), b.addr());
+    let alias = Some("Andrés".to_owned());
+    a.agent.shared.peers.on_hint(Hint {
+        device_id: id.clone(),
+        addr,
+        alias,
+        os: None,
+        avatar: None,
+        busy: false,
+        pairing: false,
+        caps: vec![],
+    });
+    assert!(a.agent.shared.peers.find(&id).is_some_and(|p| p.name == "Andrés"));
+    assert_eq!(a.agent.resolve_id("andrés"), None);
+    pair(&a, &b).await;
+    assert_eq!(a.agent.resolve_id("andrés"), Some(id));
 }
 
 #[tokio::test(flavor = "multi_thread")]

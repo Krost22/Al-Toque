@@ -420,8 +420,8 @@ impl Agent {
             return Some(text.to_owned());
         }
         let name = text.to_lowercase();
-        // La lista ya trae primero a los de confianza.
-        self.shared.peers.snapshot().into_iter().find(|p| p.name.to_lowercase() == name).map(|p| p.device_id)
+        // Por su nombre, solo a un compañero: cualquiera de la red puede ponerse el de otro.
+        self.shared.peers.snapshot().into_iter().find(|p| p.trusted && p.name.to_lowercase() == name).map(|p| p.device_id)
     }
 
     /// Destino a partir de "192.168.1.20", "192.168.1.20:45831" o un nombre de equipo.

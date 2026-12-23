@@ -32,10 +32,21 @@ const ROUNDS: u32 = 600_000;
 pub const MIN_PASSWORD: usize = 8;
 const FREE_ATTEMPTS: u32 = 5;
 const MAX_WAIT: u64 = 15 * 60;
+/// Con tantos fallos seguidos, vengan de donde vengan, cada uno más se hace esperar: a quien cambia de dirección para seguir
+/// probando no lo frena la cuenta de cada una.
+const SUSPICIOUS: u32 = 20;
+const SLOW: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct Attempts {
+    by_address: HashMap<IpAddr, Failures>,
+    /// Los de todas las direcciones desde la última vez que alguien acertó.
     failures: u32,
+}
+
+#[derive(Default)]
+struct Failures {
+    count: u32,
     until: Option<Instant>,
 }
 
@@ -43,9 +54,11 @@ pub struct Auth {
     /// Por el SHA-256 de su ficha, con el segundo en que vence. Se guardan porque el servidor se reinicia solo al
     /// actualizarse, y quien lo administra no tiene por qué notarlo.
     sessions: Saved<HashMap<String, i64>>,
-    attempts: Mutex<HashMap<IpAddr, Attempts>>,
-    /// Comprobar una contraseña cuesta procesador a propósito: de a dos.
+    attempts: Mutex<Attempts>,
+    /// Comprobar una contraseña cuesta procesador a propósito: de a dos. Quien está en el propio servidor va por su lado, y no
+    /// espera detrás de nadie de la red.
     turns: Semaphore,
+    own_turn: Semaphore,
     /// Hace falta para configurar el servidor por primera vez desde otro equipo. Sale en la consola y en el registro.
     pub setup_code: String,
 }
@@ -75,6 +88,7 @@ impl Auth {
             sessions,
             attempts: Mutex::default(),
             turns: Semaphore::new(2),
+            own_turn: Semaphore::new(1),
             setup_code: format!("{}-{}", &text[..4], &text[4..]),
         })
     }
@@ -82,7 +96,8 @@ impl Auth {
     /// ¿Cuántos segundos tiene que esperar esa dirección para volver a probar?
     fn check_wait(&self, ip: IpAddr) -> Result<()> {
         let attempts = self.attempts.lock();
-        let left = attempts.get(&ip).and_then(|a| a.until).map(|until| until.saturating_duration_since(Instant::now()));
+        let until = attempts.by_address.get(&ip).and_then(|a| a.until);
+        let left = until.map(|until| until.saturating_duration_since(Instant::now()));
         match left.filter(|l| !l.is_zero()) {
             Some(left) => Err(Failure {
                 status: StatusCode::TOO_MANY_REQUESTS,
@@ -93,32 +108,43 @@ impl Auth {
         }
     }
 
-    fn record(&self, ip: IpAddr, ok: bool) {
+    /// Devuelve si esto ya parece alguien probando contraseñas.
+    fn record(&self, ip: IpAddr, ok: bool) -> bool {
         let mut attempts = self.attempts.lock();
         if ok {
-            attempts.remove(&ip);
-            return;
+            attempts.by_address.remove(&ip);
+            attempts.failures = 0;
+            return false;
         }
-        if attempts.len() > 5000 {
-            attempts.clear();
+        if attempts.by_address.len() > 5000 {
+            attempts.by_address.clear();
         }
-        let entry = attempts.entry(ip).or_default();
-        entry.failures += 1;
-        if entry.failures >= FREE_ATTEMPTS {
-            let wait = 30u64 << (entry.failures - FREE_ATTEMPTS).min(10);
+        attempts.failures = attempts.failures.saturating_add(1);
+        let entry = attempts.by_address.entry(ip).or_default();
+        entry.count += 1;
+        if entry.count >= FREE_ATTEMPTS {
+            let wait = 30u64 << (entry.count - FREE_ATTEMPTS).min(10);
             entry.until = Some(Instant::now() + Duration::from_secs(wait.min(MAX_WAIT)));
         }
+        attempts.failures >= SUSPICIOUS
     }
 
     pub async fn check_password(&self, ip: IpAddr, stored: Password, given: String) -> Result<()> {
         self.check_wait(ip)?;
-        let _turn = self.turns.acquire().await.map_err(std::io::Error::other)?;
+        let is_here = network::is_this_computer(ip);
+        let turns = if is_here { &self.own_turn } else { &self.turns };
+        let _turn = turns.acquire().await.map_err(std::io::Error::other)?;
+        // Mientras esperaba su turno pudo gastar sus intentos con otras peticiones a la vez.
+        self.check_wait(ip)?;
         let matches = tokio::task::spawn_blocking(move || {
             let (salt, hash) = (hex::decode(&stored.salt).unwrap_or_default(), hex::decode(&stored.hash).unwrap_or_default());
             same_bytes(&derive(&given, &salt, stored.rounds.max(1)), &hash)
         });
         let ok = matches.await.map_err(std::io::Error::other)?;
-        self.record(ip, ok);
+        if self.record(ip, ok) && !is_here {
+            // Sin soltar el turno: los demás intentos esperan detrás.
+            tokio::time::sleep(SLOW).await;
+        }
         if ok { Ok(()) } else { Err(Failure::new(StatusCode::UNAUTHORIZED, "password")) }
     }
 

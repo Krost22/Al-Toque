@@ -80,6 +80,19 @@ pub fn home_override() -> Option<PathBuf> {
     std::env::var_os(HOME_VARIABLE).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
+/// Un programa de Windows por su ruta completa. Por el nombre a secas se buscaría primero junto a quien lo llama, y en
+/// «Descargas» cualquiera pudo dejar otro que se llame igual.
+#[cfg(windows)]
+pub fn windows_program(name: &str) -> PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buffer = [0; 260];
+    // SAFETY: el búfer va con su tamaño, y el sistema dice cuánto escribió en él.
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    let dir = buffer.get(..length).filter(|dir| !dir.is_empty()).map(std::ffi::OsString::from_wide);
+    PathBuf::from(dir.unwrap_or_else(|| r"C:\Windows\System32".into())).join(name)
+}
+
 pub fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
 }

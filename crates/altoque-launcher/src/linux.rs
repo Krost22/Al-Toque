@@ -14,12 +14,13 @@ const TITLE: &str = "Al Toque";
 /// Ya se intentó instalar lo que falta: si aún así no abre, no se vuelve a ofrecer.
 const TRIED: &str = "ALTOQUE_YA_SE_INTENTO";
 
-/// Con qué se instala WebKitGTK en cada familia de sistemas.
+/// Con qué se instala WebKitGTK en cada familia de sistemas. Con su ruta: se ejecuta como administrador, y no puede ser otro
+/// programa que se llame igual.
 const INSTALLERS: [(&str, &[&str]); 4] = [
-    ("apt-get", &["install", "-y", "libwebkit2gtk-4.1-0"]),
-    ("dnf", &["install", "-y", "webkit2gtk4.1"]),
-    ("pacman", &["-S", "--noconfirm", "--needed", "webkit2gtk-4.1"]),
-    ("zypper", &["--non-interactive", "install", "libwebkit2gtk-4_1-0"]),
+    ("/usr/bin/apt-get", &["install", "-y", "libwebkit2gtk-4.1-0"]),
+    ("/usr/bin/dnf", &["install", "-y", "webkit2gtk4.1"]),
+    ("/usr/bin/pacman", &["-S", "--noconfirm", "--needed", "webkit2gtk-4.1"]),
+    ("/usr/bin/zypper", &["--non-interactive", "install", "libwebkit2gtk-4_1-0"]),
 ];
 
 pub fn main() -> ExitCode {
@@ -63,8 +64,9 @@ fn load(library: &Path) -> Result<Start, String> {
 
 /// Explica qué falta y ofrece instalarlo. Cierto si quedó instalado.
 fn offer_to_install() -> bool {
-    let installer = INSTALLERS.iter().find(|(program, _)| exists(program));
-    let command = installer.map(|(program, arguments)| format!("sudo {program} {}", arguments.join(" ")));
+    let installer = INSTALLERS.iter().find(|(program, _)| Path::new(program).is_file());
+    let command =
+        installer.map(|(program, arguments)| format!("sudo {} {}", program.trim_start_matches("/usr/bin/"), arguments.join(" ")));
     let by_hand = match &command {
         Some(command) => format!(
             "{}\n\n{command}",

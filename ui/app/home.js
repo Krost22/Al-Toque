@@ -217,6 +217,8 @@ export function Home({ tab, asked }) {
     else choose('files');
     go('');
   }, [asked]);
+  // Lo que comparte otra app puede venir para alguien: se propone, y se confirma con un toque.
+  useEffect(() => void (waiting?.to && setPicked([waiting.to])), [waiting?.to]);
   const send = to => {
     setPicked([]);
     setMessage('');

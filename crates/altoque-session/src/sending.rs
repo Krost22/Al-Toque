@@ -20,6 +20,8 @@ use crate::state::{Topic, recent_id};
 pub(crate) struct Pending {
     pub paths: Vec<PathBuf>,
     pub text: Option<String>,
+    /// Para quién lo pide otra app. Es una propuesta: sale cuando la persona lo confirma.
+    to: Option<String>,
     /// Cuántos archivos son en total, contando los de las carpetas, y cuánto pesan. Se mide aparte.
     measured: Option<(usize, u64)>,
 }
@@ -29,6 +31,8 @@ pub(crate) struct Pending {
 pub struct PendingView {
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to: Option<String>,
     names: Vec<String>,
     items: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,9 +107,15 @@ impl Session {
     // ── Lo que espera destino ───────────────────────────────────────────────────
 
     pub fn set_pending(self: &Arc<Self>, paths: Vec<PathBuf>) {
+        self.hold(paths, None, None);
+    }
+
+    /// Lo que comparte otra app: archivos, o un texto. `to`: la persona que dice, que queda elegida.
+    pub fn hold(self: &Arc<Self>, paths: Vec<PathBuf>, text: Option<String>, to: Option<String>) {
         let paths: Vec<_> = paths.into_iter().filter(|p| p.symlink_metadata().is_ok()).collect();
         let turn = self.sending.turn.fetch_add(1, Ordering::Relaxed) + 1;
-        *self.sending.pending.lock() = (!paths.is_empty()).then(|| Pending { paths: paths.clone(), text: None, measured: None });
+        let some = !paths.is_empty() || text.is_some();
+        *self.sending.pending.lock() = some.then(|| Pending { paths: paths.clone(), text, to, measured: None });
         self.touch(Topic::Pending);
         if paths.is_empty() {
             return;
@@ -120,12 +130,6 @@ impl Session {
                 session.touch(Topic::Pending);
             }
         });
-    }
-
-    /// Un texto o un enlace que comparte otra app.
-    pub fn set_pending_text(self: &Arc<Self>, text: String) {
-        self.set_pending(Vec::new());
-        *self.sending.pending.lock() = Some(Pending { paths: Vec::new(), text: Some(text), measured: None });
     }
 
     pub fn clear_pending(self: &Arc<Self>) {
@@ -152,6 +156,7 @@ impl Session {
         let name = |p: &PathBuf| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
         Some(PendingView {
             text: pending.text,
+            to: pending.to,
             names: pending.paths.iter().take(3).map(name).collect(),
             items: pending.paths.len(),
             files: pending.measured.map(|m| m.0),

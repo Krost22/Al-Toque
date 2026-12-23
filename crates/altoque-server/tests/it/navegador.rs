@@ -98,6 +98,43 @@ async fn la_primera_vez_desde_otro_equipo_hace_falta_el_codigo() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn detras_de_otro_programa_tambien_hace_falta_el_codigo() {
+    let hub = TestHub::published();
+    let marked = [("x-altoque", "1"), ("content-type", "application/json")];
+    let setup = |code: &str| {
+        let body = json!({ "name": "Casa", "password": "una clave larga", "code": code });
+        hub.request(Method::POST, &hub.url("/api/admin/setup"), &marked, body.to_string().into_bytes())
+    };
+    assert_eq!(hub.get("/api/admin/state").json()["needsCode"], true);
+    assert_eq!(setup("").json()["error"], "code");
+    assert_eq!(setup(&hub.hub.auth.setup_code).status, StatusCode::OK);
+}
+
+// Desde otro equipo, así que en macOS tampoco.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn probar_muchas_contrasenas_a_la_vez_tampoco_ayuda() {
+    let hub = TestHub::new();
+    hub.claim();
+    let door = hub.outside().await;
+    let login = |base: &str, password: &str| {
+        let marked = [("x-altoque", "1"), ("content-type", "application/json")];
+        let body = json!({ "password": password }).to_string().into_bytes();
+        hub.request(Method::POST, &format!("{base}/api/admin/login"), &marked, body)
+    };
+    let away = format!("https://{door}");
+    let said: Vec<_> = std::thread::scope(|all| {
+        let tries: Vec<_> = (0..24).map(|_| all.spawn(|| login(&away, "otra cosa").json()["error"].to_string())).collect();
+        tries.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+    // Las cinco de siempre, y a lo sumo la que se estaba comprobando a la vez que la quinta.
+    let tried = said.iter().filter(|error| *error == "\"password\"").count();
+    assert!((5..=6).contains(&tried) && said.iter().filter(|error| *error == "\"wait\"").count() == 24 - tried, "{said:?}");
+    // A quien está en el propio servidor no le afecta.
+    assert_eq!(login(&hub.url(""), "una clave larga").status, StatusCode::OK);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn adivinar_la_contrasena_se_vuelve_lento() {
     let hub = TestHub::new();
     let session = hub.claim();
@@ -250,6 +287,12 @@ async fn compartir_una_carpeta_que_ya_existe() {
     // Los datos del servidor (sus claves) nunca se pueden compartir, ni una carpeta que los contenga.
     let data = hub.dir().join("datos");
     for bad in [data.to_str().unwrap(), hub.dir().to_str().unwrap(), data.join("almacenes").to_str().unwrap()] {
+        assert_eq!(create(bad).json()["error"], "folderUnsafe", "{bad}");
+    }
+    // Ni donde poder dejar un archivo sea poder ejecutarlo: la del programa, que se cambia solo, y las del sistema.
+    let program = std::env::current_exe().unwrap();
+    let system = if cfg!(windows) { std::env::var("SystemRoot").unwrap() + r"\System32" } else { "/usr/bin".into() };
+    for bad in [program.parent().unwrap().to_str().unwrap(), &system] {
         assert_eq!(create(bad).json()["error"], "folderUnsafe", "{bad}");
     }
     assert_eq!(create("relativa").json()["error"], "folder");

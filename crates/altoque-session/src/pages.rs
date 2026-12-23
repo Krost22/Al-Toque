@@ -155,6 +155,9 @@ async fn foreign(
     if let Some(range) = request.headers().get(header::RANGE).and_then(|r| r.to_str().ok()) {
         ask = ask.header(header::RANGE, bounded(range)?);
     }
+    // Qué es lo dice su nombre, como en el servidor. Lo que diga la respuesta no cuenta: uno malicioso la haría pasar por una
+    // página.
+    let shown = if kind == "thumb" { "image/jpeg" } else { mime(path) };
     let work = async {
         let address = session.agent.hub.address(hub)?;
         let mut response = session
@@ -165,7 +168,7 @@ async fn foreign(
             .await?;
         let status = response.status();
         let text = |name| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
-        let (kind, range) = (text(header::CONTENT_TYPE).unwrap_or_default(), text(header::CONTENT_RANGE));
+        let range = text(header::CONTENT_RANGE);
         let mut bytes = Vec::new();
         while let Some(chunk) = next_chunk(response.body_mut(), STALLED).await? {
             if bytes.len() + chunk.len() > WHOLE {
@@ -173,11 +176,11 @@ async fn foreign(
             }
             bytes.extend_from_slice(&chunk);
         }
-        Ok((status, kind, range, bytes))
+        Ok((status, range, bytes))
     };
-    let (status, kind, range, bytes) = work.await.ok()?;
+    let (status, range, bytes) = work.await.ok()?;
     // La interfaz pide cada versión con su fecha: se puede guardar.
-    guarded(status, &kind, range.as_deref(), "private, max-age=600", bytes)
+    guarded(status, shown, range.as_deref(), "private, max-age=600", bytes)
 }
 
 /// «bytes=0-» pide todo el video: se responde con la primera parte y el reproductor pide las siguientes.

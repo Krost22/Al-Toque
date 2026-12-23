@@ -157,7 +157,14 @@ impl PairingService {
         let commit = decode_hex32(&conn.expect(STEP_TIMEOUT, &[FrameType::PairCommit]).await?.parse::<PairCommit>()?.commit)?;
         let own_nonce = random_bytes::<32>();
         conn.send(FrameType::PairNonce, &PairNonce { nonce: hex::encode(own_nonce) }).await?;
-        let their_nonce = decode_hex32(&conn.expect(STEP_TIMEOUT, &[FrameType::PairReveal]).await?.parse::<PairNonce>()?.nonce)?;
+        let reveal =
+            async { decode_hex32(&conn.expect(STEP_TIMEOUT, &[FrameType::PairReveal]).await?.parse::<PairNonce>()?.nonce) };
+        // Desde que ve nuestro número, el otro lado puede calcular el código. Si se va sin mostrar el suyo, quizá no le gustó: es
+        // un fallo, o alguien en medio probaría hasta que le saliera el mismo que ve la persona a la que quiere suplantar.
+        let Ok(their_nonce) = reveal.await else {
+            self.strike();
+            return Ok(PairingOutcome::Failed);
+        };
         if !same_bytes(&sha256(&their_nonce), &commit) {
             return Ok(PairingOutcome::Tampered);
         }
@@ -308,21 +315,25 @@ impl PairingService {
     }
 
     fn record(&self, outcome: PairingOutcome) {
-        let mut state = self.state.lock();
         match outcome {
-            PairingOutcome::Paired => state.failures = 0,
-            PairingOutcome::Rejected | PairingOutcome::RemoteRejected | PairingOutcome::Tampered => {
-                state.failures += 1;
-                if state.failures >= MAX_FAILURES {
-                    state.failures = 0;
-                    state.locked_until = Some(Instant::now() + LOCK);
-                    state.window_until = None;
-                    drop(state);
-                    self.window_changed();
-                }
-            }
+            PairingOutcome::Paired => self.state.lock().failures = 0,
+            PairingOutcome::Rejected | PairingOutcome::RemoteRejected | PairingOutcome::Tampered => self.strike(),
             _ => {}
         }
+    }
+
+    /// Un fallo. Con unos pocos seguidos no se empareja a nadie durante un rato.
+    fn strike(&self) {
+        let mut state = self.state.lock();
+        state.failures += 1;
+        if state.failures < MAX_FAILURES {
+            return;
+        }
+        state.failures = 0;
+        state.locked_until = Some(Instant::now() + LOCK);
+        state.window_until = None;
+        drop(state);
+        self.window_changed();
     }
 
     fn finished(&self, device_id: &str, outcome: PairingOutcome) {

@@ -4,6 +4,14 @@ fn main() {
     println!("cargo:rerun-if-changed=icon.ico");
     println!("cargo:rerun-if-env-changed=ALTOQUE_VERSION");
     #[cfg(windows)]
+    if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
+        // Se abre desde «Descargas», donde cualquiera pudo dejar una biblioteca que se llame como una de Windows: solo valen las
+        // suyas.
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        // Un Windows Server recién instalado no trae la biblioteca de Visual C++.
+        static_vcruntime::metabuild();
+    }
+    #[cfg(windows)]
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         describe();
     }

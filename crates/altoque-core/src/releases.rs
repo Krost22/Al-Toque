@@ -127,6 +127,8 @@ impl Releases {
         let http = ureq::Agent::config_builder()
             .user_agent(format!("AlToque/{}", info::VERSION))
             .tls_config(tls)
+            // Tampoco si la dirección lleva a otra. Los ensayos preguntan a este mismo equipo, sin cifrar.
+            .https_only(!cfg!(debug_assertions))
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
             .build();

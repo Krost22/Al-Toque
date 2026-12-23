@@ -77,7 +77,8 @@ ni desde el navegador, ni por ningún otro camino.
 
 - **Añadir** arrastrando archivos o carpetas enteras al panel, o desde **Añadir**. Aparecen al momento en todos los equipos.
 - **Usar una carpeta que ya existe** en el servidor (una de documentos, un disco externo): *Nuevo almacén → Más opciones →
-  Compartir una carpeta que ya existe*. Lo que cambie ahí se ve solo; no hace falta pasar por el panel.
+  Compartir una carpeta que ya existe*. Lo que cambie ahí se ve solo; no hace falta pasar por el panel. Una unidad entera, las
+  carpetas del sistema y las del propio programa no se pueden compartir.
 - **Aceptar solo algunos tipos**: *Más opciones → Aceptar solo estos tipos*, por ejemplo solo PDF e imágenes.
 - **Solo para equipos unidos**: el resto de la red ni siquiera sabe que existe.
 - **Fijar arriba** lo más importante, mover, cambiar nombre, y **copiar el enlace** a un archivo o carpeta para pasarlo.
@@ -162,6 +163,9 @@ altoque-servidor clave         olvidar la contraseña del panel para poner otra
   --puerto N        puerto en que atiende (45833)
   --solo-aqui       atender solo a este mismo equipo
 ```
+
+Con `--solo-aqui` la primera configuración pide siempre el código, también en el propio servidor: si otro programa lo publica
+en la red, no hay forma de saber quién está llamando.
 
 ## Quitarlo
 

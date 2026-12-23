@@ -94,8 +94,8 @@ En Wayland, donde ninguna app puede tener atajos globales, asigna `AlToque clipb
 
 - Cada equipo tiene su propia clave. Al conectarse, los dos comparan un número de 6 cifras que no se puede falsificar desde el
   medio, y desde entonces cada conexión comprueba esa clave: TLS mutuo, sin servidores ni cuentas.
-- Los nombres de archivo se limpian, los programas se avisan y se guardan con la marca de «viene de otro equipo» de Windows, y
-  cada archivo se comprueba con SHA-256.
+- Los nombres de archivo se limpian, los programas se avisan y se guardan con la marca de «viene de otro equipo» de Windows y
+  macOS, y cada archivo se comprueba con SHA-256.
 - Los chats se guardan cifrados en cada equipo.
 - En redes públicas Al Toque no recibe nada hasta que se lo permitas.
 

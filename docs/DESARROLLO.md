@@ -73,6 +73,9 @@ ALTOQUE_LEGADO="$PWD/legado/legado" cargo test -p altoque-core --test it -- --ig
 **Actualizarse**, de punta a punta: `.github/scripts/ensayar-actualizacion.sh` compila dos versiones, las empaqueta como al
 publicar y comprueba que una copia pase sola de la primera a la segunda sin cambiar de identidad.
 
+**Dependencias.** El flujo las compara con la [lista de fallos conocidos](https://rustsec.org) y avisa si aparece alguno. En tu
+equipo: `cargo install cargo-audit && cargo audit`. Los que no llegan a Al Toque están en `.cargo/audit.toml`, con el porqué.
+
 **Humo y servicio.** `.github/scripts/humo.*` abren la app ya compilada, esperan a que dibuje su panel, le sacan una foto y la
 cierran. `servicio.*` instalan el servidor como servicio, lo tumban para ver que se levante y lo quitan. En Windows tocan el
 registro y los servicios del equipo: están pensados para una máquina de prueba.

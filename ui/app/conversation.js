@@ -16,7 +16,8 @@ import { cancel, pace, status } from './transfers.js';
 import { Face, isOnline, openCarefully, useWatch } from './who.js';
 
 const PAGE = 60;
-const LINK = /\bhttps?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]}'»]/gi;
+// Sin los caracteres invisibles que cambian la dirección del texto: harían ver una dirección que no es.
+const LINK = /\bhttps?:\/\/[^\s<>"\p{Cf}]+[^\s<>"\p{Cf}.,;:!?)\]}'»]/giu;
 
 /** El texto con sus enlaces, que se abren en el navegador. */
 function Words({ text }) {

@@ -20,7 +20,11 @@ pub fn opened_by_double_click() -> bool {
 
 #[cfg(any(windows, target_os = "linux"))]
 fn command(program: &str, args: &[&str]) -> Result<(), String> {
-    let output = std::process::Command::new(program).args(args).output().map_err(|e| format!("{program}: {e}"))?;
+    #[cfg(windows)]
+    let mut command = std::process::Command::new(altoque_core::paths::windows_program(&format!("{program}.exe")));
+    #[cfg(not(windows))]
+    let mut command = std::process::Command::new(program);
+    let output = command.args(args).output().map_err(|e| format!("{program}: {e}"))?;
     if output.status.success() {
         return Ok(());
     }
@@ -48,7 +52,7 @@ mod windows {
     use std::ffi::{OsStr, OsString};
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
-    use std::ptr::null;
+    use std::ptr::{null, null_mut};
     use std::sync::OnceLock;
     use std::time::Duration;
 
@@ -61,7 +65,11 @@ mod windows {
     use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
     use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
     use windows_service::{define_windows_service, service_dispatcher};
-    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        IsWellKnownSid, OWNER_SECURITY_INFORMATION, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    };
     use windows_sys::Win32::System::Console::GetConsoleProcessList;
     use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_SZ, RegDeleteTreeW, RegSetKeyValueW};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
@@ -152,7 +160,8 @@ mod windows {
 
         let exe = program_dir().join("altoque-servidor.exe");
         let own = std::env::current_exe().map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(program_dir()).and_then(|()| std::fs::create_dir_all(data_dir())).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(program_dir()).map_err(|e| e.to_string())?;
+        claim_data_dir()?;
         if own.canonicalize().ok() != exe.canonicalize().ok() {
             std::fs::copy(&own, &exe).map_err(|e| format!("No se pudo copiar el programa: {e}"))?;
         }
@@ -196,6 +205,7 @@ mod windows {
         // sí mismo para actualizarse.
         for (dir, inherit) in [(data_dir(), "/inheritance:r"), (program_dir(), "/inheritance:e")] {
             let dir = dir.to_string_lossy().into_owned();
+            command("icacls", &[&dir, "/setowner", "*S-1-5-32-544", "/q"])?;
             let grant = format!("{ACCOUNT}:(OI)(CI)M");
             command("icacls", &[&dir, inherit, "/grant:r", &grant, "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "/q"])?;
         }
@@ -203,6 +213,47 @@ mod windows {
         register(&exe, chosen);
         service.start(&[] as &[&OsStr]).map_err(text)?;
         wait_until_ready(chosen)
+    }
+
+    /// En ProgramData cualquiera puede crear carpetas, y el dueño de una manda en ella pase lo que pase con sus permisos. Si la de
+    /// los datos ya estaba y la puso otro, no se usa.
+    fn claim_data_dir() -> Result<(), String> {
+        let dir = data_dir();
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error.to_string()),
+            Err(_) => {}
+        }
+        let is_link = dir.symlink_metadata().is_ok_and(|m| m.is_symlink());
+        if !is_link && belongs_to_admins(&dir) {
+            return Ok(());
+        }
+        Err(format!(
+            "La carpeta {} ya existía y no la creó un administrador. Bórrala o cámbiale el nombre, y vuelve a instalar.",
+            dir.display()
+        ))
+    }
+
+    fn belongs_to_admins(dir: &Path) -> bool {
+        let name = wide(dir);
+        let (mut owner, mut descriptor) = (null_mut(), null_mut());
+        // SAFETY: la cadena termina en cero. El dueño apunta dentro del descriptor, que se libera después de mirarlo.
+        unsafe {
+            let result = GetNamedSecurityInfoW(
+                name.as_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                &mut owner,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                &mut descriptor,
+            );
+            let theirs = result == 0
+                && [WinBuiltinAdministratorsSid, WinLocalSystemSid].iter().any(|sid| IsWellKnownSid(owner, *sid) != 0);
+            LocalFree(descriptor);
+            theirs
+        }
     }
 
     /// Deja pasar el puerto y los anuncios solo en redes privadas y de dominio.
@@ -400,11 +451,25 @@ mod linux {
              Restart=always\n\
              RestartSec=2\n\
              NoNewPrivileges=yes\n\
+             CapabilityBoundingSet=\n\
              ProtectSystem=full\n\
              ProtectHome=read-only\n\
              PrivateTmp=yes\n\
+             PrivateDevices=yes\n\
+             ProtectClock=yes\n\
+             ProtectHostname=yes\n\
              ProtectKernelTunables=yes\n\
-             ProtectControlGroups=yes\n\n\
+             ProtectKernelModules=yes\n\
+             ProtectKernelLogs=yes\n\
+             ProtectControlGroups=yes\n\
+             RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK\n\
+             RestrictNamespaces=yes\n\
+             RestrictRealtime=yes\n\
+             RestrictSUIDSGID=yes\n\
+             LockPersonality=yes\n\
+             MemoryDenyWriteExecute=yes\n\
+             SystemCallArchitectures=native\n\
+             SystemCallFilter=@system-service\n\n\
              [Install]\n\
              WantedBy=multi-user.target\n"
         );

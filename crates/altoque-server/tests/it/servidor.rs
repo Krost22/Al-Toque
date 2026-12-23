@@ -53,6 +53,11 @@ impl TestHub {
         Self::open(|options| options.discovery_port = discovery_port)
     }
 
+    /// Como con «--solo-aqui»: solo lo llaman desde este equipo, pero puede ser otro programa que lo publica en la red.
+    pub fn published() -> Self {
+        Self::open(|options| options.local_only = true)
+    }
+
     /// Consulta las versiones en esa dirección y, si se da, reemplaza ese programa al actualizarse.
     pub fn updating(releases: &str, exe: Option<PathBuf>) -> Self {
         Self::open(|options| (options.releases, options.exe) = (releases.into(), exe))

@@ -197,13 +197,14 @@ fn reopen(exe: &Path) -> Result<(), String> {
 }
 
 fn open_browser(url: &str) {
-    let mut command = if cfg!(windows) {
-        let mut command = std::process::Command::new("rundll32");
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = std::process::Command::new(altoque_core::paths::windows_program("rundll32.exe"));
         command.arg("url.dll,FileProtocolHandler");
         command
-    } else {
-        std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
     };
+    #[cfg(not(windows))]
+    let mut command = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
     let _ = command.arg(url).stderr(std::process::Stdio::null()).spawn();
 }
 

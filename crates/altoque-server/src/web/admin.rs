@@ -71,15 +71,15 @@ pub fn router() -> Router<Arc<Hub>> {
 async fn state(State(hub): Shared, Extension(caller): Extension<Caller>, request: Request) -> Result<Json<Value>> {
     let (parts, _) = request.into_parts();
     let configured = hub.config.read(|c| c.password.is_some());
-    let (local, secure) = match caller {
-        Caller::Browser { ip, secure } => (network::is_this_computer(ip), secure),
-        Caller::Device { .. } => (false, true),
+    let (local, here, secure) = match caller {
+        Caller::Browser { ip, secure } => (network::is_this_computer(ip), hub.is_beside(ip), secure),
+        Caller::Device { .. } => (false, false, true),
     };
     Ok(Json(json!({
         "configured": configured,
         "admin": Visitor::of(&hub, &parts)?.admin,
         "name": hub.name(),
-        "needsCode": !configured && !local,
+        "needsCode": !configured && !here,
         "secure": secure || local,
     })))
 }
@@ -114,7 +114,7 @@ async fn setup(State(hub): Shared, Extension(caller): Extension<Caller>, Json(ne
     if hub.config.read(|c| c.password.is_some()) {
         return Err(Failure::new(StatusCode::CONFLICT, "configured"));
     }
-    if !network::is_this_computer(ip) {
+    if !hub.is_beside(ip) {
         hub.auth.check_setup_code(ip, &new.code)?;
     }
     check_new_password(&new.password)?;

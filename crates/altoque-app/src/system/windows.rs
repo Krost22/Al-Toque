@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use altoque_core::releases::Releases;
-use altoque_core::{info, ipc, log};
+use altoque_core::{info, ipc, log, paths};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, COREWEBVIEW2_PROCESS_FAILED_KIND,
@@ -231,7 +231,7 @@ pub fn firewall_setup(port: u16, public: bool) -> bool {
     let Some(exe) = super::exe() else { return false };
     let profiles = if public { "private,domain,public" } else { "private,domain" };
     let netsh = |arguments: String| {
-        Command::new("netsh.exe").raw_arg(arguments).creation_flags(NO_WINDOW).status().is_ok_and(|status| status.success())
+        Command::new(paths::windows_program("netsh.exe")).raw_arg(arguments).creation_flags(NO_WINDOW).status().is_ok_and(|status| status.success())
     };
     [("TCP", port), ("UDP", info::DISCOVERY_PORT)].into_iter().fold(true, |ok, (protocol, port)| {
         let name = format!("name=\"{} ({protocol})\"", info::NAME);

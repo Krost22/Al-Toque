@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use altoque_core::hub::Rules;
-use altoque_core::hub::api::Membership;
+use altoque_core::hub::api::{JoinRequest, Membership, Profile};
 use altoque_core::paths::AppPaths;
-use altoque_core::security::FilePermissions;
+use altoque_core::security::{FilePermissions, base32};
 use altoque_core::transfer::TransferState;
 use altoque_core::{Agent, AgentOptions};
 use altoque_server::activity::ActivityQuery;
@@ -47,6 +47,15 @@ async fn unirse_con_el_mismo_codigo_en_los_dos_lados() {
     hub.hub.devices.remove(laura.id()).unwrap();
     until("la quitaron", || hub.view(&laura).unwrap().membership == Membership::Guest).await;
     assert_eq!(names(&laura), ["Abierto"]);
+}
+
+/// Cada intento de unirse deja calcular un código: probando sin tope se daría con el que ve la persona a la que se suplanta.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_se_puede_empezar_a_unirse_sin_fin() {
+    let hub = TestHub::new();
+    let request = || JoinRequest { commit: "00".repeat(32), profile: Profile::default() };
+    let begun = (0..100).filter(|_| hub.hub.devices.begin_join(&base32::random_id(), request()).is_some()).count();
+    assert_eq!(begun, 60);
 }
 
 #[tokio::test(flavor = "multi_thread")]

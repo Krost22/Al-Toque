@@ -43,6 +43,7 @@ jobs:
       value: ${{ steps.version.outputs.value }}
       publish: ${{ steps.version.outputs.publish }}
     steps:
+      - uses: actions/checkout@v7
       - id: version
         env:
           ASKED: ${{ inputs.version }}
@@ -50,7 +51,9 @@ jobs:
           v=$(tr -d '[:space:]' <<< "$ASKED")
           if [ "$GITHUB_REF_TYPE" = tag ]; then v=$GITHUB_REF_NAME; fi
           v=${v#v}
-          if [ -n "$v" ]; then publish=true; else publish=false v=0.1.$GITHUB_RUN_NUMBER; fi
+          publish=true
+          # Para probar, la de Cargo.toml: con una más vieja que la publicada, la app se «actualizaría» hacia atrás.
+          if [ -z "$v" ]; then publish=false v=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml); fi
           [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Versión inválida: $v (usa el formato 1.2.3)"; exit 1; }
           echo "value=$v" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"

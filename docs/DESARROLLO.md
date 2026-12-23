@@ -117,8 +117,9 @@ Las copias instaladas miran *Releases* y se actualizan solas. **Publicar es actu
    una etiqueta: `git tag v0.3.1 && git push origin v0.3.1`.
 3. El flujo compila y prueba en todos los sistemas y, solo si todo pasa, crea la versión con todos sus archivos de una vez.
 
-Cada versión debe ser mayor que la anterior. Sin número, el flujo compila y prueba igual, con la versión `0.1.<n.º>`, y deja los
-programas como artefactos.
+Cada versión debe ser mayor que la anterior. Sin número, el flujo compila y prueba igual, con la versión que diga `Cargo.toml`, y
+deja los programas como artefactos para probarlos. Después de publicar, sube ahí el número: si se queda atrás, las copias de
+prueba se actualizan solas a la publicada.
 
 Los nombres de los archivos publicados **no se pueden cambiar**: son los que buscan las copias ya instaladas.
 

@@ -89,8 +89,8 @@ $certificate = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [Dat
 Set-Content "$work\certificado.pem" $certificate.ExportCertificatePem()
 Set-Content "$work\llave.pem" $rsa.ExportPkcs8PrivateKeyPem()
 
-# Abre la 0.2.2, la actualiza con sus botones y comprueba en qué queda.
-function Update-Copy([string] $Kind, [string] $Exe, [string] $Data) {
+# Abre la 0.2.2, la actualiza con sus botones y comprueba en qué queda. En la carpeta portable, además, que no quede nada de la vieja.
+function Update-Copy([string] $Kind, [string] $Exe, [string] $Data, [string] $Folder) {
     Write-Host "Copia ${Kind}:"
     $script:log = Join-Path $Data "logs\altoque.log"
     $app = Start-Process $Exe -PassThru
@@ -118,6 +118,12 @@ function Update-Copy([string] $Kind, [string] $Exe, [string] $Data) {
     Write-Host "  es el mismo equipo: $after"
     Start-Sleep -Seconds 3
     Save-Picture "$Kind-despues"
+    if ($Folder) {
+        # Lo hace al minuto y medio de abrirse, para no estorbar al encender el equipo.
+        Wait-For "borra lo que traía la $old" {
+            -not (Get-ChildItem $Folder -File | Where-Object Name -NotIn "AlToque.exe", "portable.flag")
+        } 150 | Out-Null
+    }
 
     Start-Process $Exe -ArgumentList "quit" -Wait
     Wait-For "se cierra" { -not (Get-Process AlToque -ErrorAction Ignore) } | Out-Null
@@ -138,11 +144,7 @@ try {
 
     $copy = Join-Path $work "Al Toque"
     Expand-Archive $zip $copy
-    $exe = Join-Path $copy "AlToque.exe"
-    Update-Copy "portable" $exe (Join-Path $copy "AlToque.data")
-    # Lo que traía la versión en C# ya no hace falta, y no puede quedarse ahí para siempre.
-    $rest = @(Get-ChildItem $copy -File | Where-Object Name -NotIn "AlToque.exe", "portable.flag")
-    if ($rest) { throw "Quedaron archivos de la versión anterior: $($rest.Name -join ', ')" }
+    Update-Copy "portable" (Join-Path $copy "AlToque.exe") (Join-Path $copy "AlToque.data") $copy
 
     Start-Process $installer -ArgumentList "--silent" -Wait
     Update-Copy "instalada" (Join-Path $env:LOCALAPPDATA "AlToque\current\AlToque.exe") $appData

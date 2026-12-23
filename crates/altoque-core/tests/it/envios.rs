@@ -254,7 +254,7 @@ async fn sin_anuncios_los_dos_saben_donde_esta_el_otro() {
     let (mut a, mut b) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
     pair_unannounced(&a, &b).await;
     let online = |who: &TestAgent, other: &TestAgent| who.agent.shared.peers.resolve(other.id()) == Some((other.addr(), true));
-    assert!(online(&a, &b) && online(&b, &a));
+    until("cada uno anota dónde está el otro", || online(&a, &b) && online(&b, &a)).await;
     let info = b.agent.begin_send(Destination::Peer(a.id().into()), vec![b.write("plano.pdf", 10)], None);
     until("le llega a quien marcó", || info.is_finished()).await;
     assert_eq!(info.state(), TransferState::Completed);

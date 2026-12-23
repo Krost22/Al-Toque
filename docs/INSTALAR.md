@@ -18,9 +18,8 @@ En **Windows, Linux y macOS** no tienes que hacer nada: la 0.2 se actualiza sola
 quedan como están. En Linux puede faltar un componente del sistema; si es así, Al Toque lo dice al abrirse y ofrece
 instalarlo.
 
-En **Android** hay que hacerlo una vez a mano: desinstala la versión anterior y luego instala la nueva. Las anteriores a la
-0.3.0 iban firmadas de otra manera y Android no deja poner una encima de otra. En ese teléfono tendrás que volver a
-conectarte con cada persona; los archivos que recibiste se quedan en Descargas.
+En **Android** sigue por ahora con la 0.2.2, que se entiende con las demás. Si el teléfono avisa de una versión nueva, cierra el
+aviso: la suya todavía no está.
 
 ## Windows
 
@@ -73,7 +72,9 @@ seguridad* y pulsa **Abrir igualmente**. Si dice que «está dañada», ejecuta 
 
 Android 11 o posterior.
 
-1. En el teléfono, descarga `AlToque-…-android.apk` y ábrelo.
+1. En el teléfono, descarga
+   [`AlToque-0.2.2-android.apk`](https://github.com/Krost22/Al-Toque/releases/download/v0.2.2/AlToque-0.2.2-android.apk) y ábrelo.
+   Es la última para Android; se entiende con las versiones nuevas de los demás sistemas.
 2. Android pide permiso para instalar apps desde el navegador: actívalo, vuelve y pulsa **Instalar**.
 3. Al abrirla, permite las **notificaciones**: con ellas ves lo que llega y los envíos siguen aunque cambies de app.
 
@@ -116,7 +117,7 @@ Al Toque busca versiones nuevas al poco de abrirse y luego cada 6 horas, las des
 instalan al pulsar **Reiniciar** o, si no, la próxima vez que lo cierres. Vale para las copias instaladas y las portables. Se
 apaga en *Ajustes → Actualizar solo*.
 
-En Android la versión nueva también se descarga sola; al pulsar **Instalar**, el teléfono pide confirmarlo.
+En Android, desde la 0.3.0, también se descarga sola; al pulsar **Instalar**, el teléfono pide confirmarlo.
 
 Si en tu red hay un [servidor de Al Toque](SERVIDOR.md), la descarga sale de él en lugar de internet.
 

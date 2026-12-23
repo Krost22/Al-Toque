@@ -73,6 +73,9 @@ ALTOQUE_LEGADO="$PWD/legado/legado" cargo test -p altoque-core --test it -- --ig
 **Actualizarse**, de punta a punta: `.github/scripts/ensayar-actualizacion.sh` compila dos versiones, las empaqueta como al
 publicar y comprueba que una copia pase sola de la primera a la segunda sin cambiar de identidad.
 
+**Venir de la 0.2.2**, en Windows: `.github/scripts/desde-csharp.ps1` abre la que se publicó, pulsa «Buscar actualizaciones» y
+«Reiniciar y actualizar» y comprueba que queda en la nueva con la misma identidad. Es para una máquina de usar y tirar.
+
 **Dependencias.** El flujo las compara con la [lista de fallos conocidos](https://rustsec.org) y avisa si aparece alguno. En tu
 equipo: `cargo install cargo-audit && cargo audit`. Los que no llegan a Al Toque están en `.cargo/audit.toml`, con el porqué.
 
@@ -148,8 +151,12 @@ keytool -genkeypair -v -keystore altoque.keystore -alias altoque -keyalg RSA -ke
 base64 -w0 altoque.keystore      # → secreto ANDROID_KEYSTORE_BASE64
 ```
 
-Los otros dos son `ANDROID_KEYSTORE_PASSWORD` y `ANDROID_KEY_ALIAS` (`altoque`). Sin ellos el APK sale firmado con una llave de
-desarrollo distinta cada vez, y el flujo avisa al publicar.
+Los otros dos son `ANDROID_KEYSTORE_PASSWORD` y `ANDROID_KEY_ALIAS` (`altoque`). Sin la llave el APK se compila y se prueba, pero
+**no se publica**: saldría firmado con una de desarrollo, y a quien ya tiene la app le aparecería un aviso de actualizar que siempre
+falla. Queda como artefacto (`android-sin-firma`).
+
+La primera versión que se publique con la llave no se instala encima de la 0.2.2, que iba firmada de otra manera: hay que
+desinstalarla antes. Dilo en `NOVEDADES.md`, y en `INSTALAR.md` y el `README.md` cambia el enlace a la 0.2.2.
 
 ## Decisiones
 

@@ -73,7 +73,7 @@ De [*Releases*](https://github.com/Krost22/Al-Toque/releases/latest), con las in
 | Windows 10 y 11 | `AlToque-win-x64-Setup.exe` · portable: `…-win-x64-portable.zip` | `AlToque-Servidor-win-x64.exe` |
 | Linux | `AlToque-linux-x64.AppImage` · portable: `…-linux-x64-portable.tar.gz` | `AlToque-Servidor-linux-x64` |
 | macOS 12 o posterior | `AlToque-osx-arm64-Setup.pkg` · app suelta: `…-osx-arm64.zip` | `AlToque-Servidor-osx-arm64` |
-| Android 11 o posterior | `AlToque-…-android.apk` | |
+| Android 11 o posterior | [`AlToque-0.2.2-android.apk`](https://github.com/Krost22/Al-Toque/releases/download/v0.2.2/AlToque-0.2.2-android.apk) (por ahora) | |
 
 Para procesadores ARM en Windows y Linux cambia `x64` por `arm64`; para un Mac con Intel, `arm64` por `x64`.
 

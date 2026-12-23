@@ -8,7 +8,6 @@ compañeros, chats y ajustes se quedan como están.
 **Lo nuevo en la app**
 
 - Un solo panel, con menos botones: tu gente arriba, lo que está pasando debajo. Suelta un archivo sobre alguien y listo.
-- La misma interfaz en la computadora y en el teléfono.
 - La conversación se puede fijar en una esquina de la pantalla, y ahí mismo ves las fotos y respondes.
 - Claro u oscuro según tu sistema, o como prefieras.
 - Al esconderla deja libre la barra de tareas: queda en su ícono, junto al reloj, y sigue recibiendo.
@@ -28,6 +27,7 @@ Cada equipo decide si se une. Los archivos entre personas siguen yendo directo y
 
 **Antes de actualizar**
 
-- **Android**: esta vez hay que desinstalar la versión anterior e instalar esta a mano. Las próximas se instalan encima.
+- **Android**: el teléfono sigue por ahora con la 0.2.2, que se entiende con esta. Si te avisa de una versión nueva, ciérralo: la
+  suya llegará más adelante.
 - **Linux**: ahora usa WebKitGTK 4.1. Si a tu sistema le falta, Al Toque lo dice al abrirse y ofrece instalarlo.
 - Se entiende con la 0.2.2, así que no hace falta que todos actualicen a la vez.

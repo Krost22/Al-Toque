@@ -33,6 +33,9 @@ use crate::shared::Shared;
 use crate::storage::ReceiveMode;
 
 pub const OFFER_TIMEOUT: Duration = Duration::from_secs(120);
+/// Tras un corte de los datos, cuánto se espera el aviso de que el otro lado canceló. Suele llegar a la vez, pero un equipo muy
+/// ocupado tarda en leerlo.
+pub const LAST_WORD: Duration = Duration::from_secs(3);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const FOREVER: Duration = Duration::from_secs(86_400);
@@ -514,7 +517,7 @@ impl TransferServer {
             Err(Error::Closed) if session.can_park => {}
             Err(Error::Closed) => {
                 // Un momento por si el emisor avisó que cancelaba: el aviso llega casi a la vez que el corte.
-                let _ = tokio::time::timeout(Duration::from_millis(1500), session.finished.cancelled()).await;
+                let _ = tokio::time::timeout(LAST_WORD, session.finished.cancelled()).await;
                 session.fail(codes::UNREACHABLE, None);
             }
             Err(error) => session.fail(error.to_code(), Some(error.to_string())),

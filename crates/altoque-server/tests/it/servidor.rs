@@ -120,8 +120,15 @@ impl TestHub {
         self.hub.stores.find(store).unwrap().root.clone()
     }
 
+    /// Con el tamaño que tienen: uno grande se ve desde que empieza a escribirse.
     pub async fn until_files(&self, store: &str, count: usize) {
-        until("el almacén ve sus archivos", || self.hub.stores.find(store).unwrap().index().files == count).await;
+        let store = self.hub.stores.find(store).unwrap();
+        let size = |path: &str| std::fs::metadata(store.root.join(path)).map_or(-1, |m| m.len() as i64);
+        let sees_all = || {
+            let index = store.index();
+            index.files == count && index.entries.iter().all(|(path, e)| e.dir || e.size == size(path))
+        };
+        until("el almacén ve sus archivos", sees_all).await;
     }
 
     // ── Equipos ─────────────────────────────────────────────────────────────────

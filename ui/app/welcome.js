@@ -8,6 +8,7 @@ import { Button, Field } from '/comun/widgets.js';
 import { dragWindow, tell } from './bridge.js';
 import { Hide } from './header.js';
 import { phone } from './host.js';
+import { go } from './route.js';
 import { AvatarSheet } from './settings.js';
 
 const save = change => tell('change_settings', { change });
@@ -26,16 +27,21 @@ export const Tips = () => {
   </ul>`;
 };
 
-export function Welcome({ mine }) {
-  const [name, setName] = useState(mine.name), [step, setStep] = useState(0), [picking, setPicking] = useState(false);
+/** `named`: ya dijo cómo se llama. Va en la dirección para seguir ahí si el panel se escondió un rato. */
+export function Welcome({ mine, named }) {
+  const [name, setName] = useState(mine.name), [picking, setPicking] = useState(false);
   const next = async event => {
     event.preventDefault();
     await save({ name });
-    setStep(1);
+    go('consejos');
+  };
+  const finish = async () => {
+    await save({ welcomeDone: true, tutorialDone: true });
+    go('');
   };
   return html`<header class="top page-top slim" onMouseDown=${dragWindow}><span class="grow" /><${Hide} /></header>
-    <main class="scroll welcome">
-      ${step === 0
+    <main class="scroll welcome" data-unsaved=${name === mine.name ? undefined : ''}>
+      ${!named
         ? html`<${Chasqui} state="attentive" size="148" />
             <h1>${t('Hola, soy Chasqui', "Hi, I'm Chasqui")}</h1>
             <p class="soft">${t('Llevo tus archivos y mensajes a los equipos de tu red. Directo, cifrado y sin pasar por internet.', 'I carry your files and messages to the devices on your network. Straight there, encrypted, without going through the internet.')}</p>
@@ -49,7 +55,7 @@ export function Welcome({ mine }) {
               <${Button} kind="primary" type="submit" disabled=${!name.trim()}>${t('Seguir', 'Continue')}<//>
             </form>`
         : html`<h1>${t('Así se usa', 'How it works')}</h1><${Tips} />
-            <${Button} kind="primary" onClick=${() => save({ welcomeDone: true, tutorialDone: true })}>${t('Empezar', 'Get started')}<//>`}
+            <${Button} kind="primary" onClick=${finish}>${t('Empezar', 'Get started')}<//>`}
     </main>
     ${picking && html`<${AvatarSheet} onClose=${() => setPicking(false)} />`}`;
 }

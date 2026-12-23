@@ -343,7 +343,8 @@ async fn cualquiera_de_los_dos_puede_cancelar() {
         assert_eq!(
             (info.state(), incoming.state()),
             (TransferState::Cancelled, TransferState::Cancelled),
-            "cancela quien recibe: {receiver_cancels}"
+            "cancela quien recibe: {receiver_cancels}, {:?}",
+            info.details()
         );
         until("no queda nada a medias", || b.inbox_names().is_empty()).await;
     }

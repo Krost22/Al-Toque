@@ -52,13 +52,13 @@ function Panel() {
     if (page) go('');
     else tell('close_window');
   });
-  if (!mine.settings.welcomeDone) return html`<div class="window"><${Welcome} mine=${mine} /></div>`;
+  if (!mine.settings.welcomeDone) return html`<div class="window"><${Welcome} mine=${mine} named=${page === 'consejos'} /></div>`;
   return html`<div class="window"><${Page} page=${page} rest=${rest} /></div>`;
 }
 
-/** Si no hay nada a medias: ni un texto sin enviar, ni una pregunta abierta, ni la bienvenida. */
+/** Si no hay nada a medias: ni un texto sin enviar, ni un nombre sin guardar, ni una pregunta abierta. */
 const settled = () =>
-  !document.querySelector('dialog[open], .menu, .welcome') &&
+  !document.querySelector('dialog[open], .menu, [data-unsaved]') &&
   [...document.querySelectorAll('textarea, input[type="text"]')].every(field => !field.value);
 
 /** Android lo pregunta antes de soltar la página con la app detrás. */

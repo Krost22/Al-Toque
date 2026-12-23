@@ -11,7 +11,8 @@ $menu = "HKCU:\Software\Classes\*\shell\AlToque"
 $sendTo = Join-Path $env:APPDATA "Microsoft\Windows\SendTo\Al Toque.lnk"
 
 function Wait-For([string] $What, [scriptblock] $Condition) {
-    for ($i = 0; $i -lt 240; $i++) {
+    $end = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $end) {
         if (& $Condition) { return }
         Start-Sleep -Milliseconds 250
     }

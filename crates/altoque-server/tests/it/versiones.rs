@@ -161,7 +161,12 @@ async fn despues_de_actualizarse_abre_la_nueva() {
         let headers = [("x-altoque", "1"), ("content-type", "application/json"), ("cookie", cookie)];
         browser.request(http::Method::POST, &format!("http://127.0.0.1:{port}{path}"), &headers, body.into())
     };
-    let session = cookie(&ask("/api/admin/setup", "", r#"{"name":"Oficina","password":"una clave larga"}"#));
+    // Con «--solo-aqui» hace falta el código, que queda en la carpeta de los datos.
+    let code = dir.path().join("datos").join(altoque_server::SETUP_FILE);
+    until("deja el código", || code.is_file()).await;
+    let code = std::fs::read_to_string(code).unwrap();
+    let body = serde_json::json!({ "name": "Oficina", "password": "una clave larga", "code": code });
+    let session = cookie(&ask("/api/admin/setup", "", &body.to_string()));
     ask("/api/admin/update", &session, "{}");
     let opened = dir.path().join("altoque-servidor.abierto");
     until("abre la nueva", || std::fs::read_to_string(&opened).is_ok_and(|said| said.trim() == arguments.join(" "))).await;

@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio::task::{JoinSet, spawn_blocking};
 
-use super::server::OFFER_TIMEOUT;
+use super::server::{LAST_WORD, OFFER_TIMEOUT};
 use super::{Manifest, OutgoingFile, TransferInfo, TransferState, lent};
 use crate::discovery::code::ConnectionCode;
 use crate::error::{Code, ConnectFailure, Error, Result, codes, known_code};
@@ -361,7 +361,7 @@ impl TransferClient {
         // Si el receptor canceló, su aviso por el canal de control llega casi a la vez que el corte de datos.
         if watching
             && failure.is_connection_loss()
-            && let Ok(Some(reason)) = tokio::time::timeout(Duration::from_secs(1), &mut watch).await
+            && let Ok(Some(reason)) = tokio::time::timeout(LAST_WORD, &mut watch).await
             && reason.to_code() == codes::CANCELLED
         {
             return Err(reason);

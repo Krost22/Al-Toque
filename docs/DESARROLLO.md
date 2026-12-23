@@ -77,8 +77,9 @@ publicar y comprueba que una copia pase sola de la primera a la segunda sin camb
 equipo: `cargo install cargo-audit && cargo audit`. Los que no llegan a Al Toque están en `.cargo/audit.toml`, con el porqué.
 
 **Humo y servicio.** `.github/scripts/humo.*` abren la app ya compilada, esperan a que dibuje su panel, le sacan una foto y la
-cierran. `servicio.*` instalan el servidor como servicio, lo tumban para ver que se levante y lo quitan. En Windows tocan el
-registro y los servicios del equipo: están pensados para una máquina de prueba.
+cierran. En Windows, además, la esconden para comprobar que sale de la barra de tareas y suelta la memoria: el registro dice
+cuánto ocupa abierta y escondida. `servicio.*` instalan el servidor como servicio, lo tumban para ver que se levante y lo
+quitan. En Windows tocan el registro y los servicios del equipo: están pensados para una máquina de prueba.
 
 ## Cómo está hecho
 

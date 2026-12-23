@@ -7,7 +7,7 @@ import { count, duration, files, some, speed } from '/comun/format.js';
 import { Icon } from '/comun/icons.js';
 import { Button } from '/comun/widgets.js';
 import { call, tell, transfers } from './bridge.js';
-import { Face, openCarefully } from './who.js';
+import { Face, find, openCarefully } from './who.js';
 
 /** Qué se manda: el nombre si es uno, o cuántos son. */
 export const what = (name, amount) => (amount === 1 && name ? name : files(amount));
@@ -21,7 +21,7 @@ const cordState = ({ state, finished }) =>
 /** Qué está pasando, en una frase corta. */
 export function status(transfer) {
   const { state, peerName: who, error, errorDetail, filesDone, fileCount, fromStore } = transfer;
-  const mine = transfer.direction === 'send', one = fileCount === 1;
+  const mine = transfer.direction === 'send', one = fileCount === 1, why = reason(error, errorDetail, find(transfer.peerId)?.os);
   if (transfer.stoppedByHub) return t('Lo detuvo quien administra el servidor', "The server's admin stopped it");
   switch (state) {
     case 'preparing':
@@ -47,7 +47,7 @@ export function status(transfer) {
     case 'cancelled':
       return t('Cancelado', 'Cancelled');
     default:
-      return mine ? t(`No le llegó a ${who}: ${reason(error, errorDetail)}`, `${who} didn't get it: ${reason(error, errorDetail)}`) : t(`No llegó: ${reason(error, errorDetail)}`, `It didn't arrive: ${reason(error, errorDetail)}`);
+      return mine ? t(`No le llegó a ${who}: ${why}`, `${who} didn't get it: ${why}`) : t(`No llegó: ${why}`, `It didn't arrive: ${why}`);
   }
 }
 

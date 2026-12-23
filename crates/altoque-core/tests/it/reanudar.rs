@@ -119,6 +119,11 @@ fn leave_behind(who: &TestAgent, relative: &str) -> std::path::PathBuf {
     let path = who.inbox().join(relative);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, [0; 5000]).unwrap();
+    // El antivirus de Windows abre un momento lo recién escrito, y parecería que alguien lo está usando.
+    #[cfg(windows)]
+    while std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::File::options().write(true), 0).open(&path).is_err() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     path
 }
 

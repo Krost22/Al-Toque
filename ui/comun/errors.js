@@ -15,8 +15,8 @@ function broken(detail) {
   return t('las reglas del servidor no lo permiten', "the server's rules don't allow it");
 }
 
-/** `detail`: con una regla del servidor, cuál fue. */
-export const reason = (code, detail) =>
+/** `detail`: con una regla del servidor, cuál fue. `os`: el sistema del otro equipo, si se sabe. */
+export const reason = (code, detail, os) =>
   ({
     E_ACCEPT_TIMEOUT: t('nadie respondió a tiempo', 'nobody answered in time'),
     E_BUSY: t('el otro equipo tenía demasiado a la vez', 'the other device had too much going on'),
@@ -35,5 +35,6 @@ export const reason = (code, detail) =>
     E_STOPPED: t('lo detuvo quien administra el servidor', "the server's admin stopped it"),
     E_TIMEOUT: t('se perdió la conexión', 'the connection was lost'),
     E_TOO_LARGE: t('el nombre o el envío era demasiado grande', 'the name or the transfer was too large'),
-    E_UNREACHABLE: t('el otro equipo no responde', "the other device isn't answering"),
+    // Un teléfono con la app cerrada está en la red, pero dormido.
+    E_UNREACHABLE: os === 'android' ? t('que abra Al Toque en su teléfono', 'ask them to open Al Toque on their phone') : t('el otro equipo no responde', "the other device isn't answering"),
   })[code] || t(`algo falló (${code})`, `something failed (${code})`);

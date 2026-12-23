@@ -133,7 +133,7 @@ const trouble = result =>
 export function RecentRow({ entry }) {
   const { id, mine, peerName, names, oneFolder, fileCount, totalBytes, result, error, errorDetail, time, canRetry, canOpen } = entry;
   const title = fileCount > 1 && names[0] && !oneFolder ? t(`${names[0]} y ${count(fileCount - 1)} más`, `${names[0]} and ${count(fileCount - 1)} more`) : names[0] || files(fileCount);
-  const wrong = trouble(result), why = error && (result === 'failed' || result === 'partial' || error === 'E_STOPPED') && reason(error, errorDetail);
+  const wrong = trouble(result), why = error && (result === 'failed' || result === 'partial' || error === 'E_STOPPED') && reason(error, errorDetail, find(entry.peerId)?.os);
   return html`<li class="recent">
     <${Face} person=${{ character: entry.character, color: entry.color, name: peerName }} size="34" />
     <div class="recent-text">

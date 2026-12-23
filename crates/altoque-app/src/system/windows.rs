@@ -12,8 +12,9 @@ use altoque_core::releases::Releases;
 use altoque_core::{info, ipc, log};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, COREWEBVIEW2_PROCESS_FAILED_KIND,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    ICoreWebView2_19,
 };
 use webview2_com::ProcessFailedEventHandler;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, PROPERTYKEY, WAIT_ABANDONED, WAIT_OBJECT_0};
@@ -468,6 +469,25 @@ pub fn round_corners(window: &WebviewWindow) {
     let _ = unsafe {
         DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const round).cast(), size_of_val(&round) as u32)
     };
+}
+
+/// Lo que no se ve no se dibuja ni ocupa memoria de más. Al visor de Windows hay que decírselo: con la ventana minimizada
+/// seguiría animando la página.
+pub fn rest(window: &WebviewWindow, resting: impl Fn() -> bool + Send + 'static) {
+    let _ = window.with_webview(move |webview| {
+        let (controller, resting) = (webview.controller(), resting());
+        let level =
+            if resting { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+        // SAFETY: tauri llama en el hilo de la interfaz, el único que puede usar el visor.
+        unsafe {
+            let _ = controller.SetIsVisible(!resting);
+            // En un visor viejo no existe, y no pasa nada.
+            let _ = controller
+                .CoreWebView2()
+                .and_then(|web| web.cast::<ICoreWebView2_19>())
+                .and_then(|web| web.SetMemoryUsageTargetLevel(level));
+        }
+    });
 }
 
 /// Avisa si se cae el visor web de esa ventana.

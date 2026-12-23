@@ -59,6 +59,8 @@ pub struct Windows {
     collapsed: Mutex<HashSet<String>>,
     /// Cuándo se cayó el visor web de cada ventana.
     falls: Mutex<HashMap<String, Vec<Instant>>>,
+    /// Las que ya se mostraron, y si ahora descansan porque no se ven.
+    resting: Mutex<HashMap<String, bool>>,
 }
 
 /// La dirección de una página de la app. `route` va después de `#`.
@@ -93,6 +95,10 @@ type Builder<'a> = WebviewWindowBuilder<'a, Wry, AppHandle>;
 fn overlap((a, first): Place, (b, second): Place) -> bool {
     let meet = |from: i32, length: u32, other: i32, extent: u32| from < other + extent as i32 && other < from + length as i32;
     meet(a.x, first.width, b.x, second.width) && meet(a.y, first.height, b.y, second.height)
+}
+
+fn is_open(window: &Window) -> bool {
+    window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
 }
 
 fn main_monitor(handle: &AppHandle) -> Option<Monitor> {
@@ -246,7 +252,29 @@ impl App {
         }
     }
 
+    /// Una página que no se ve descansa (ver [`system::rest`]). Antes de mostrarse por primera vez no: se está dibujando.
+    fn seen(self: &Arc<Self>, label: &str, seen: bool) {
+        {
+            let mut resting = self.windows.resting.lock();
+            match resting.get_mut(label) {
+                Some(rests) if *rests == seen => *rests = !seen,
+                Some(_) => return,
+                None => {
+                    if seen {
+                        resting.insert(label.to_owned(), false);
+                    }
+                    return;
+                }
+            }
+        }
+        let Some(window) = self.handle.get_webview_window(label) else { return };
+        let (app, label) = (self.clone(), label.to_owned());
+        // Se decide al llegar al hilo de la interfaz: si mientras tanto volvió a cambiar, vale lo último.
+        system::rest(&window, move || app.windows.resting.lock().get(&label).copied().unwrap_or(false));
+    }
+
     fn present(self: &Arc<Self>, window: &WebviewWindow, focus: bool) {
+        self.seen(window.label(), true);
         if rehearsal::is_on() {
             let (Ok(position), Ok(size)) = (window.outer_position(), window.outer_size()) else { return };
             system::show_quietly(window, position, size);
@@ -373,6 +401,7 @@ impl App {
         }
         let Some(corner) = self.handle.get_webview_window(CORNER) else { return };
         system::hide_quietly(&corner);
+        self.seen(CORNER, false);
         let app = self.clone();
         self.spawn(async move {
             tokio::time::sleep(CORNER_IDLE).await;
@@ -384,17 +413,19 @@ impl App {
     }
 
     /// Las tarjetas ocupan esta altura: la ventana se ajusta y aparece sin quitarle el foco a nadie.
-    pub fn fit_corner(&self, height: f64) {
+    pub fn fit_corner(self: &Arc<Self>, height: f64) {
         *self.windows.corner_height.lock() = Some(height);
         self.place_corner();
     }
 
-    fn place_corner(&self) {
+    fn place_corner(self: &Arc<Self>) {
         let Some(height) = *self.windows.corner_height.lock() else { return };
         let (Some(corner), Some(monitor)) = (self.handle.get_webview_window(CORNER), main_monitor(&self.handle)) else { return };
         if height < 1.0 || self.corner.is_empty() {
-            return system::hide_quietly(&corner);
+            system::hide_quietly(&corner);
+            return self.seen(CORNER, false);
         }
+        self.seen(CORNER, true);
         let (scale, area) = (monitor.scale_factor(), monitor.work_area());
         let most = f64::from(area.size.height) / scale - 2.0 * MARGIN;
         let size = LogicalSize::new(CORNER_WIDTH, height.min(most).ceil()).to_physical::<u32>(scale);
@@ -528,11 +559,15 @@ impl App {
             }
             WindowEvent::Destroyed => {
                 self.watch(label, None);
+                self.windows.resting.lock().remove(label);
                 if label == PANEL {
                     self.windows.panel_open.store(false, Ordering::Relaxed);
                 }
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+                if label != CORNER {
+                    self.seen(label, is_open(window));
+                }
                 if label == PANEL {
                     self.panel_changed(window);
                 }
@@ -545,7 +580,7 @@ impl App {
     }
 
     fn panel_changed(self: &Arc<Self>, panel: &Window) {
-        let open = panel.is_visible().unwrap_or(false) && !panel.is_minimized().unwrap_or(false);
+        let open = is_open(panel);
         let turned = self.windows.panel_open.swap(open, Ordering::Relaxed) != open;
         self.session.panel_changed(turned, open, panel.is_focused().unwrap_or(false));
         self.place_corner();

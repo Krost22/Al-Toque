@@ -107,6 +107,12 @@ let forced = null;
 /** ¿La persona prefiere menos movimiento? Lo dicen los ajustes de la app o, si no, el sistema. */
 export const reduced = () => forced ?? calm.matches;
 
+let passed = -Infinity;
+addEventListener('pointermove', () => (passed = performance.now()), { passive: true });
+
+/** Si alguien parece estar mirando: la ventana tiene el foco o el ratón pasó por encima hace poco. Los adornos esperan a eso. */
+export const isWatched = () => !document.hidden && !reduced() && (document.hasFocus() || performance.now() - passed < 20_000);
+
 /** `true` o `false` mandan sobre el sistema; `null` lo deja decidir. */
 export function setReduced(value) {
   forced = value;

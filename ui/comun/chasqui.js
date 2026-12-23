@@ -1,7 +1,7 @@
-// Chasqui, la mascota: una carpeta con cara, guantes y zapatillas que reacciona a lo que pasa. En reposo no se dibuja nada; solo
-// hay movimiento mientras tiene algo que contar.
+// Chasqui, la mascota: una carpeta con cara, guantes y zapatillas que reacciona a lo que pasa. Solo se mueve mientras tiene algo
+// que contar: a los pocos segundos descansa, aunque siga esperando, y entonces no se dibuja nada.
 
-import { html, memo, reduced, t, useEffect, useRef } from './core.js';
+import { html, isWatched, memo, reduced, t, useEffect, useRef } from './core.js';
 import { sparkle } from './avatars.js';
 import { mix } from './color.js';
 
@@ -166,10 +166,10 @@ function loop(p, time, start, length, radius) {
 }
 
 const ACTS = {
-  idle(p, time, g, live) {
-    p.y = sin(g * 1.7) * 3 * live;
-    p.turn = sin(g * 0.9) * 3 * live;
-    p.flap = sin(g * 2.4) * 0.35 * live;
+  idle(p, time, g) {
+    p.y = sin(g * 1.7) * 3;
+    p.turn = sin(g * 0.9) * 3;
+    p.flap = sin(g * 2.4) * 0.35;
   },
   attentive(p, time, g) {
     p.scale = 1 + 0.14 * bounce(seg(time, 0, 0.4));
@@ -277,21 +277,24 @@ const STILL = {
   error: { tint: -1, eyes: 'cross', mouth: 'wobble' }, incoming: { eyes: 'wide', mouth: 'o' }, waiting: { look: [0.9, 0.3] },
 };
 
-/** Cuánto dura lo que se ve una sola vez; el resto se repite mientras dure el estado. */
-const ONCE = { success: 1.6, received: 1.3, rejected: 1, error: Infinity, idle: 9 };
+/** Cuánto dura lo que se ve una sola vez. Lo demás se repite hasta que se cansa. */
+const ONCE = { success: 1.6, received: 1.3, rejected: 1 };
+const TIRES = 9, SETTLES = 1.5;
+/** Lo que se mueve poco no necesita más cuadros por segundo, y cada uno cuesta. */
+const FRAME = 1 / 30;
 
 const glyph = (text, x, y, size, color, opacity, turn) =>
   opacity <= 0.01 ? '' : `<text x="${n(x)}" y="${n(y)}" font-size="${n(size)}" font-weight="900" fill="${color}" opacity="${n(opacity)}" text-anchor="middle" dominant-baseline="central" transform="rotate(${turn} ${n(x)} ${n(y)})">${text}</text>`;
 
-function around(state, time, g) {
+function around(state, time, g, live) {
   if (state === 'searching') {
     const rings = [0, 0.5].map(o => {
       const u = (g * 0.55 + o) % 1;
-      return `<circle cx="50" cy="50" r="${n(18 + u * 34)}" fill="none" stroke="#7C7CFF" stroke-opacity="${n((1 - u) * 0.45)}" stroke-width="1.4"/>`;
+      return `<circle cx="50" cy="50" r="${n(18 + u * 34)}" fill="none" stroke="#7C7CFF" stroke-opacity="${n((1 - u) * 0.45 * live)}" stroke-width="1.4"/>`;
     });
-    return [rings.join(''), ''];
+    return [live ? rings.join('') : '', ''];
   }
-  if (state === 'sending' && time > 0.3) {
+  if (state === 'sending' && time > 0.3 && live) {
     const lines = [0, 1, 2].map(i => {
       const u = (g * 1.8 + i * 0.33) % 1, y = n(44 + i * 9 + sin(g * 3) * 3), x = n(26 - u * 26);
       return `<path d="M${x} ${y}h10" stroke="#8F8FFF" stroke-opacity="${n((1 - u) * 0.8)}" stroke-width="2.2" stroke-linecap="round"/>`;
@@ -323,7 +326,7 @@ class Actor {
     this.state = 'idle';
     this.start = this.now();
     this.blinkAt = -9;
-    this.wake = setInterval(() => this.whim(), 1600);
+    this.wake = setInterval(() => this.whim(), 2400);
     this.pointer = event => {
       const box = svg.getBoundingClientRect(), dx = event.clientX - box.x - box.width / 2, dy = event.clientY - box.y - box.height / 2;
       const far = Math.hypot(dx, dy) || 1, reach = Math.min(1, far / (box.width * 1.5));
@@ -347,7 +350,7 @@ class Actor {
 
   /** En reposo: parpadear o dar un saltito de vez en cuando. */
   whim() {
-    if (document.hidden || reduced() || !this.svg.isConnected || Math.random() < 0.35) return;
+    if (!isWatched() || !this.svg.isConnected || Math.random() < 0.35) return;
     this.blinkAt = this.now();
     if (this.state === 'idle' && Math.random() < 0.12) this.hopAt = this.now();
     this.request();
@@ -356,16 +359,23 @@ class Actor {
   request() {
     this.frame ||= requestAnimationFrame(() => {
       this.frame = 0;
-      this.draw();
+      if (this.now() - (this.drawn ?? -1) < FRAME * 0.9) this.request();
+      else this.draw();
     });
   }
 
   draw() {
-    const g = this.now(), time = g - this.start, still = reduced();
+    const g = this.now(), time = g - this.start, still = reduced(), lasts = ONCE[this.state] ?? TIRES;
+    this.drawn = g;
     const pose = { ...REST, look: this.gaze || REST.look };
-    const calm = 1 - seg(time, 6, 2);
+    // Al cansarse vuelve a su sitio poco a poco. Lo que pasa una sola vez se queda como terminó.
+    const live = ONCE[this.state] ? 1 : 1 - inOut(seg(time, TIRES - SETTLES, SETTLES));
     if (still) Object.assign(pose, STILL[this.state]);
-    else ACTS[this.state](pose, time, g, calm);
+    else {
+      ACTS[this.state](pose, time, g);
+      for (const part of ['x', 'y', 'turn', 'flap']) pose[part] *= live;
+      for (const part of ['scale', 'sx', 'sy']) pose[part] = 1 + (pose[part] - 1) * live;
+    }
     const blink = g - this.blinkAt, jump = g - (this.hopAt ?? -9);
     if (blink < 0.15) pose.blink = sin((blink / 0.15) * PI);
     if (this.state === 'idle' && jump < 0.9) {
@@ -373,9 +383,9 @@ class Actor {
       land(pose, jump, 0.5);
       pose.eyes = 'wink';
     }
-    const [behind, front] = still ? ['', ''] : around(this.state, time, g);
+    const [behind, front] = still ? ['', ''] : around(this.state, time, g, live);
     this.svg.innerHTML = behind + paint(pose, g) + front;
-    const moving = !still && (time < (ONCE[this.state] ?? Infinity) || blink < 0.15 || jump < 0.9);
+    const moving = !still && (time < lasts || blink < 0.15 || jump < 0.9);
     if (moving && !document.hidden && this.svg.isConnected) this.request();
   }
 

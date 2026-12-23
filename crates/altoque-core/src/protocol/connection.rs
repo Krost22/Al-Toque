@@ -30,8 +30,8 @@ pub struct Secured {
 
 /// Abre una conexión y comprueba la clave del otro lado con `accept`.
 pub async fn dial(addr: SocketAddr, identity: &DeviceIdentity, alpn: &[u8], accept: AcceptKey) -> Result<Secured> {
-    let unreachable = Error::Connect(ConnectFailure::Unreachable);
-    let Ok(Ok(tcp)) = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await else { return Err(unreachable) };
+    let unreachable = || Error::Connect(ConnectFailure::Unreachable);
+    let Ok(Ok(tcp)) = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await else { return Err(unreachable()) };
     configure(&tcp);
     let rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = rejected.clone();
@@ -50,6 +50,8 @@ pub async fn dial(addr: SocketAddr, identity: &DeviceIdentity, alpn: &[u8], acce
             Ok(Secured { stream: stream.into(), remote_key, alpn: alpn.to_vec() })
         }
         _ if rejected.load(std::sync::atomic::Ordering::Relaxed) => Err(Error::Connect(ConnectFailure::IdentityMismatch)),
+        // El sistema aceptó la conexión, pero la app no contesta: un teléfono que la tiene dormida, por ejemplo.
+        (Err(_), _) => Err(unreachable()),
         _ => Err(Error::Connect(ConnectFailure::Rejected)),
     }
 }

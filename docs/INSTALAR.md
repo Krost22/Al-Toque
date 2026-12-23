@@ -99,11 +99,12 @@ Lo recibido queda en *Descargas › Al Toque*.
 
 ## Si no se encuentran
 
-1. **¿Los dos tienen Al Toque abierto y están en la misma red?** Un teléfono con datos móviles no está en tu Wi-Fi.
+1. **¿Los dos tienen Al Toque abierto y están en la misma red?** Un teléfono con datos móviles no está en tu Wi-Fi, y con la
+   app cerrada no recibe, salvo que tenga encendido *Mantener conectado*.
 2. **¿La red es pública?** Es lo más común en Windows. En redes públicas Al Toque no recibe nada, y el panel lo avisa. Si es
    tu casa u oficina, márcala como privada: *Configuración → Red e Internet → tu red → Red privada*. Si solo confías en ella
    por ahora, pulsa **Confío en esta red** en el aviso.
-3. **¿El firewall?** *Ajustes → Red → Firewall de Windows → Permitir*. Con otro antivirus, permite `AlToque.exe` en él.
+3. **¿El firewall?** *Ajustes → Red e identidad → Firewall de Windows → Permitir*. Con otro antivirus, permite `AlToque.exe` en él.
 4. **Conéctense con un código.** *Conectar → ¿No aparece? Usa su código*: escribe el código corto que ve la otra persona en
    esa misma pantalla, o su dirección IP.
 5. **Wi-Fi de cafés, hoteles o invitados.** Muchos aíslan los equipos entre sí y ahí ninguna app de red local funciona. Usen

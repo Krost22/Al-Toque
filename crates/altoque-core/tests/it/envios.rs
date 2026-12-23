@@ -10,7 +10,7 @@ use altoque_core::discovery::code;
 use altoque_core::pairing::PairingOutcome;
 use altoque_core::paths::AppPaths;
 use altoque_core::protocol::messages::{Decision, DecisionResult, Hello, Offer, OfferFile, StreamOpen};
-use altoque_core::protocol::{FrameType, PeerConnection};
+use altoque_core::protocol::{FrameType, PeerConnection, dial, tls};
 use altoque_core::security::{DeviceIdentity, FilePermissions, base32};
 use altoque_core::storage::{ReceiveMode, TrustedPeer};
 use altoque_core::transfer::{Target, TransferState};
@@ -449,4 +449,13 @@ async fn mas_bytes_de_los_declarados_cierran_la_sesion() {
     until("la sesión se cierra", || !b.seen().finished.is_empty()).await;
     assert_eq!(b.seen().finished[0].state(), TransferState::Failed);
     assert!(b.inbox_names().is_empty());
+}
+
+/// Un teléfono con la app dormida: su sistema acepta la conexión, pero nadie contesta. No es que no quiera recibir.
+#[tokio::test(flavor = "multi_thread")]
+async fn quien_acepta_y_calla_no_responde() {
+    let asleep = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let accept = Arc::new(|_: &[u8]| true);
+    let result = dial(asleep.local_addr().unwrap(), &DeviceIdentity::generate(), tls::PEER_ALPN, accept).await;
+    assert_eq!(result.err().unwrap().to_code(), codes::UNREACHABLE);
 }

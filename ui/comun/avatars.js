@@ -1,7 +1,7 @@
 // Los avatares: cada persona es un personaje sobre una ficha de su color. El cuerpo se dibuja una vez; la cara va aparte
 // para que parpadear o cambiar de humor no obligue a repintarlo todo.
 
-import { cls, html, memo, reduced, useEffect, useLayoutEffect, useRef } from './core.js';
+import { cls, html, isWatched, memo, reduced, useEffect, useLayoutEffect, useRef } from './core.js';
 import { CHARACTERS } from './characters.js';
 import { lighten, rgb, shadowOf } from './color.js';
 
@@ -165,7 +165,7 @@ const Face = memo(({ id, mood }) => {
 
 // ── Vida ────────────────────────────────────────────────────────────────────────
 // Un solo temporizador para todos: de vez en cuando uno parpadea, mira a un lado o mueve las orejas. Entre gesto y gesto no
-// se dibuja nada.
+// se dibuja nada, y si nadie está mirando, tampoco hay gestos.
 
 const living = new Set();
 let timer = 0;
@@ -178,14 +178,14 @@ function gesture(element, name, ms) {
 function live() {
   timer = 0;
   if (!living.size) return;
-  if (!document.hidden && !reduced()) {
+  if (isWatched()) {
     const all = [...living], one = all[Math.floor(Math.random() * all.length)], dice = Math.random();
     if (dice < 0.7) gesture(one, 'blink', 140);
     else if (dice < 0.8) gesture(one, 'look-left', 900);
     else if (dice < 0.9) gesture(one, 'look-right', 900);
     else gesture(one, 'wagging', 1100);
   }
-  timer = setTimeout(live, 700 + (Math.random() * 3200) / Math.min(4, 1 + living.size / 5));
+  timer = setTimeout(live, (1500 + Math.random() * 5000) / Math.min(3, 1 + living.size / 8));
 }
 
 function useLife(ref, awake) {

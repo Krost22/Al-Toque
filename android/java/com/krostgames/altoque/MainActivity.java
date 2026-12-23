@@ -1,6 +1,9 @@
 package com.krostgames.altoque;
 
 import android.Manifest;
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ObjectAnimator;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ComponentName;
@@ -10,6 +13,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -43,10 +47,14 @@ public final class MainActivity extends Activity {
     private static final String INSIDE = "com.krostgames.altoque.Inside";
     private static final String HOME = "https://" + Pages.HOST + "/app/panel.html";
     private static final int PICK = 1;
+    /** Lo más que se espera a la página antes de quitar el logo, en milisegundos. */
+    private static final int PATIENCE = 6000;
 
     /** La que existe ahora, si hay alguna. Solo se toca desde el hilo principal. */
     static MainActivity current;
 
+    /** Si la app ya mostró su pantalla alguna vez: al girar el teléfono no vuelve a salir el logo. */
+    private static boolean begun;
     private static boolean open;
     private static boolean focused;
     private static boolean awake;
@@ -58,6 +66,7 @@ public final class MainActivity extends Activity {
     private volatile String edges = "[0,0]";
     /** Si la página ya escucha. */
     private volatile boolean there;
+    private boolean lifting;
     /** Con qué página se empieza. */
     private String route = "";
 
@@ -98,7 +107,30 @@ public final class MainActivity extends Activity {
             handle(getIntent());
         }
         load();
+        if (saved == null || !begun) {
+            // Android abre la app con su logo en el centro: se queda ahí hasta que la página tenga algo que mostrar.
+            root.setForeground(getDrawable(R.drawable.start).mutate());
+            root.postDelayed(this::lift, PATIENCE);
+        }
+        begun = true;
         keepScreenOn(awake);
+    }
+
+    /** Quita el logo y deja ver la página. */
+    private void lift() {
+        Drawable logo = root.getForeground();
+        if (logo == null || lifting) {
+            return;
+        }
+        lifting = true;
+        ObjectAnimator fade = ObjectAnimator.ofInt(logo, "alpha", 255, 0).setDuration(160);
+        fade.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                root.setForeground(null);
+            }
+        });
+        fade.start();
     }
 
     private void load() {
@@ -354,6 +386,18 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** La página ya tiene su contenido, pero el visor tarda un momento más en poder pintarlo. */
+    private void whenDrawn() {
+        if (web != null) {
+            web.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                @Override
+                public void onComplete(long id) {
+                    lift();
+                }
+            });
+        }
+    }
+
     private void paint(boolean dark) {
         int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : bars, bars);
@@ -367,6 +411,9 @@ public final class MainActivity extends Activity {
             if (!there) {
                 there = true;
                 Core.say("page", "there", true);
+            }
+            if (name.equals("ready")) {
+                runOnUiThread(MainActivity.this::whenDrawn);
             }
             Core.invoke(id, name, args);
         }

@@ -74,6 +74,9 @@ pub fn hide_quietly(window: &WebviewWindow) {
     let _ = window.hide();
 }
 
+/// WebKitGTK se entera solo de que su ventana no se ve, y deja de dibujar.
+pub fn rest(_window: &WebviewWindow, _resting: impl Fn() -> bool + Send + 'static) {}
+
 pub fn round_corners(_window: &WebviewWindow) {}
 
 /// Avisa si se cae el visor web de esa ventana.

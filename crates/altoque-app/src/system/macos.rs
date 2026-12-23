@@ -102,6 +102,9 @@ pub fn hide_quietly(window: &WebviewWindow) {
     let _ = window.hide();
 }
 
+/// WKWebView se entera solo de que su ventana no se ve, y deja de dibujar.
+pub fn rest(_window: &WebviewWindow, _resting: impl Fn() -> bool + Send + 'static) {}
+
 pub fn round_corners(_window: &WebviewWindow) {}
 
 /// En macOS avisa la aplicación entera, no cada ventana (ver `lib.rs`).

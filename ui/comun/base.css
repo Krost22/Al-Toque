@@ -161,6 +161,8 @@ textarea {
   color: inherit;
 }
 button {
+  /* Hasta hace poco Chrome encogía lo que hay dentro de un botón: en un teléfono sin actualizar todavía lo hace. */
+  align-items: normal;
   cursor: pointer;
 }
 [hidden] {

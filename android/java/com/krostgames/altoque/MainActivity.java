@@ -50,6 +50,8 @@ public final class MainActivity extends Activity {
     private static final int PICK = 1;
     /** Lo más que se espera a la página antes de quitar el logo, en milisegundos. */
     private static final int PATIENCE = 6000;
+    /** Con la app detrás, la página se conserva este rato. Son decenas de megas que «Mantener conectado» no necesita. */
+    private static final int KEEP = 60000;
 
     /** La que existe ahora, si hay alguna. Solo se toca desde el hilo principal. */
     static MainActivity current;
@@ -68,6 +70,7 @@ public final class MainActivity extends Activity {
     /** Si la página ya escucha. */
     private volatile boolean there;
     private boolean lifting;
+    private final Runnable release = this::release;
     /** Con qué página se empieza. */
     private String route = "";
 
@@ -109,12 +112,17 @@ public final class MainActivity extends Activity {
         }
         load();
         if (saved == null || !begun) {
-            // Android abre la app con su logo en el centro: se queda ahí hasta que la página tenga algo que mostrar.
-            root.setForeground(getDrawable(R.drawable.start).mutate());
-            root.postDelayed(this::lift, PATIENCE);
+            cover();
         }
         begun = true;
         keepScreenOn(awake);
+    }
+
+    /** Android abre la app con su logo en el centro: se queda ahí hasta que la página tenga algo que mostrar. */
+    private void cover() {
+        lifting = false;
+        root.setForeground(getDrawable(R.drawable.start).mutate());
+        root.postDelayed(this::lift, PATIENCE);
     }
 
     /** Quita el logo y deja ver la página. */
@@ -158,6 +166,22 @@ public final class MainActivity extends Activity {
         web = null;
     }
 
+    /**
+     * Suelta la página, si no hay nada a medias en ella; al volver se carga donde estaba. Sin el servicio en marcha no hace falta:
+     * Android ya duerme la app entera.
+     */
+    private void release() {
+        if (web == null || !there || !TransferService.isWanted()) {
+            return;
+        }
+        web.evaluateJavascript("altoqueSettled()", settled -> {
+            if (web != null && !open && "true".equals(settled)) {
+                route = here();
+                unload();
+            }
+        });
+    }
+
     private static String address(String route) {
         return HOME + "#" + Uri.encode(route, "/");
     }
@@ -181,7 +205,9 @@ public final class MainActivity extends Activity {
         super.onStart();
         open = true;
         Notices.clear(this);
+        root.removeCallbacks(release);
         if (web == null) {
+            cover();
             load();
         }
         web.onResume();
@@ -208,6 +234,7 @@ public final class MainActivity extends Activity {
         open = isChangingConfigurations();
         if (web != null) {
             web.onPause();
+            root.postDelayed(release, KEEP);
         }
         seen();
         super.onStop();

@@ -35,6 +35,10 @@ async fn serve(app: &Arc<App>, page: &str, name: &str, given: Value) -> Result<V
         fit(height: f64) => Ok(app.fit_corner(height)),
         reset_panel() => Ok(app.reset_panel()),
         close_window() => Ok(app.close_window(page)),
+        // Lleva un rato sin que nadie la use, o vuelve a usarse.
+        attended(on: bool) => Ok(app.attended(page, on)),
+        // El panel escondido no tiene nada a medias: se puede soltar, y volverá en esa página.
+        let_go(route: String) => Ok(app.release_panel(route)),
         pin(peer: String) => Ok(app.pin(&peer)),
         unpin(peer: String) => Ok(app.unpin(&peer)),
         collapse(peer: String, on: bool) => Ok(app.collapse_chat(&peer, on)),

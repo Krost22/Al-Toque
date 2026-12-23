@@ -230,7 +230,8 @@ impl Session {
             }
             Event::Pick(paths) => {
                 self.set_pending(paths);
-                self.host().show_panel("");
+                // En su primera página, que es donde se elige a quién.
+                self.host().show_panel("/");
             }
             Event::PickCode(paths) => {
                 self.set_pending(paths);
@@ -360,7 +361,8 @@ impl Session {
             }
         }
         if open && (turned || focused) {
-            changed |= self.corner.retain(|key| !key.starts_with("transfer:") && !key.starts_with("message:"));
+            let seen = ["transfer:", "message:", "hidden:"];
+            changed |= self.corner.retain(|key| !seen.iter().any(|kind| key.starts_with(kind)));
         }
         if changed {
             self.touch(Topic::Corner);

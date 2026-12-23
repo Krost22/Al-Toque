@@ -107,11 +107,19 @@ let forced = null;
 /** ¿La persona prefiere menos movimiento? Lo dicen los ajustes de la app o, si no, el sistema. */
 export const reduced = () => forced ?? calm.matches;
 
-let passed = -Infinity;
-addEventListener('pointermove', () => (passed = performance.now()), { passive: true });
+/** Lo que tarda una ventana en darse por olvidada. */
+export const QUIET = 10_000;
+/** Lo que dice que alguien la está usando. */
+export const SIGNS = ['pointermove', 'pointerdown', 'wheel', 'keydown', 'focus'];
 
-/** Si alguien parece estar mirando: la ventana tiene el foco o el ratón pasó por encima hace poco. Los adornos esperan a eso. */
-export const isWatched = () => !document.hidden && !reduced() && (document.hasFocus() || performance.now() - passed < 20_000);
+let used = performance.now();
+for (const sign of SIGNS) addEventListener(sign, () => (used = performance.now()), { passive: true });
+
+/** Cuánto hace que nadie la toca. */
+export const unused = () => performance.now() - used;
+
+/** Si alguien parece estar mirando. Los adornos esperan a eso. */
+export const isWatched = () => !document.hidden && !reduced() && unused() < QUIET;
 
 /** `true` o `false` mandan sobre el sistema; `null` lo deja decidir. */
 export function setReduced(value) {

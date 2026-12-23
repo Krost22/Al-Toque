@@ -66,6 +66,7 @@ impl App {
         for pinned in settings.pinned_chats.unwrap_or_default() {
             self.open_chat_window(&pinned.peer_id);
         }
+        self.trim_later();
     }
 
     fn settings_changed(self: &Arc<Self>, before: &AppSettings, after: &AppSettings) {

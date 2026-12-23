@@ -67,6 +67,11 @@ impl Tray {
         }
     }
 
+    /// Si se puede volver a abrir el panel desde ahí. En un ensayo no se pone el ícono, pero se hace como si estuviera.
+    pub fn is_there(&self) -> bool {
+        self.icon.get().is_some() || rehearsal::is_on()
+    }
+
     pub fn refresh(&self, app: &Arc<App>) {
         let Some(icon) = self.icon.get() else { return };
         let look = Look::of(app);

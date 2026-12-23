@@ -9,7 +9,7 @@ use objc2_app_kit::{NSPasteboard, NSWindow};
 use objc2_foundation::{NSLocale, NSString};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 
-use super::{Fallen, MenuPeer, Sound};
+use super::{Care, Fallen, MenuPeer, Sound};
 
 #[path = "unix.rs"]
 mod unix;
@@ -103,7 +103,7 @@ pub fn hide_quietly(window: &WebviewWindow) {
 }
 
 /// WKWebView se entera solo de que su ventana no se ve, y deja de dibujar.
-pub fn rest(_window: &WebviewWindow, _resting: impl Fn() -> bool + Send + 'static) {}
+pub fn rest(_window: &WebviewWindow, _care: impl Fn() -> Care + Send + 'static) {}
 
 pub fn round_corners(_window: &WebviewWindow) {}
 

@@ -81,6 +81,8 @@ pub struct AppSettings {
     /// Ya se activó "recibir sin preguntar" para los compañeros emparejados antes de que fuera lo normal.
     pub auto_accept_migrated: bool,
     pub keep_on_top: bool,
+    /// Ya se dijo dónde queda la app al esconder su ventana.
+    pub hide_explained: bool,
     /// El historial de envíos ya se copió a los chats de cada compañero.
     pub chats_imported: bool,
     /// En redes privadas, los equipos cercanos ven el nombre y el avatar para poder pedir conectarse en un clic.
@@ -132,6 +134,7 @@ impl Default for AppSettings {
             tutorial_done: false,
             auto_accept_migrated: false,
             keep_on_top: false,
+            hide_explained: false,
             chats_imported: false,
             visible_nearby: true,
             pinned_chats: None,

@@ -23,14 +23,40 @@ const { sin, cos, abs, PI, exp } = Math;
 const BLUE = ['#52B8FF', '#6A3BF0', '#2D5FEA', '#3B2FC8', '#5A4FF0'];
 const GRAY = ['#DCDCE6', '#9A9AB0', '#A8A8BC', '#7C7C92', '#8E8EA4'];
 const RED = ['#FFA3A6', '#D93A44', '#E5484D', '#A92F34', '#C2363D'];
-const NAVY = '#1C1D4A', PUPIL = '#151A45', EDGE = 'stroke="#AEB2F0" stroke-width=".8"';
+const NAVY = '#1C1D4A', PUPIL = '#151A45', WHITE = { fill: '#fff', stroke: '#AEB2F0', 'stroke-width': 0.8 };
 const FRONT =
   'M23 40Q23 33 30 33L45 33Q48 33 50 36L51 37.5Q52.5 39 55 39L66 39Q72 39 72 45L72 66Q72 73 65 73L30 73Q23 73 23 66Z';
+const SVG = 'http://www.w3.org/2000/svg';
+
+/**
+ * Deja en `parent` esas piezas, cada una `[etiqueta, atributos, lo de dentro]`. Aprovecha las que ya están y solo toca lo que
+ * cambió: rehacer el dibujo en cada cuadro dejaba miles de piezas de basura y doblaba la memoria de la página.
+ */
+function place(parent, pieces) {
+  pieces.forEach(([tag, attributes, inside], i) => {
+    let element = parent.childNodes[i];
+    if (element?.localName !== tag) {
+      const fresh = document.createElementNS(SVG, tag);
+      if (element) element.replaceWith(fresh);
+      else parent.append(fresh);
+      element = fresh;
+      element.drawn = {};
+    }
+    const before = element.drawn;
+    if (before !== attributes) {
+      for (const name in attributes) if (before[name] !== attributes[name]) element.setAttribute(name, attributes[name]);
+      for (const name in before) if (!(name in attributes)) element.removeAttribute(name);
+      element.drawn = attributes;
+    }
+    if (typeof inside === 'string') element.textContent ||= inside;
+    else if (inside) place(element, inside);
+  });
+  while (parent.childNodes.length > pieces.length) parent.lastChild.remove();
+}
 
 const toward = (x, y, degrees, length) => [x + cos((degrees * PI) / 180) * length, y + sin((degrees * PI) / 180) * length];
-const ellipse = (x, y, rx, ry, paint) => `<ellipse cx="${n(x)}" cy="${n(y)}" rx="${n(rx)}" ry="${n(ry)}" ${paint}/>`;
-const stroke = (d, width, color = PUPIL) =>
-  `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+const ellipse = (x, y, rx, ry, paint) => ['ellipse', { cx: n(x), cy: n(y), rx: n(rx), ry: n(ry), ...paint }];
+const stroke = (d, width, color = PUPIL) => ['path', { d, fill: 'none', stroke: color, 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }];
 const curve = (x, y, r, up) =>
   up
     ? `M${n(x - r)} ${n(y + r * 0.4)}Q${n(x)} ${n(y - r * 1.1)} ${n(x + r)} ${n(y + r * 0.4)}`
@@ -39,47 +65,46 @@ const curve = (x, y, r, up) =>
 function arm(x, y, degrees, length, bend) {
   const [hx, hy] = toward(x, y, degrees, length), [mx, my] = toward(x, y, degrees, length / 2);
   const a = (degrees * PI) / 180, [px, py] = toward(hx, hy, degrees, 4);
-  const white = `fill="#fff" ${EDGE}`;
-  return (
-    stroke(`M${n(x)} ${n(y)}Q${n(mx - sin(a) * 2.2 * bend)} ${n(my + cos(a) * 2.2 * bend)} ${n(hx)} ${n(hy)}`, 3.6, NAVY) +
-    ellipse(...toward(px, py, degrees - 38, 4.6), 2.5, 2.5, white) +
-    ellipse(...toward(px, py, degrees + 22, 4.9), 2.5, 2.5, white) +
-    ellipse(px, py, 5.1, 5.1, white) +
-    ellipse(hx, hy, 3.2, 3.2, white)
-  );
+  return [
+    stroke(`M${n(x)} ${n(y)}Q${n(mx - sin(a) * 2.2 * bend)} ${n(my + cos(a) * 2.2 * bend)} ${n(hx)} ${n(hy)}`, 3.6, NAVY),
+    ellipse(...toward(px, py, degrees - 38, 4.6), 2.5, 2.5, WHITE),
+    ellipse(...toward(px, py, degrees + 22, 4.9), 2.5, 2.5, WHITE),
+    ellipse(px, py, 5.1, 5.1, WHITE),
+    ellipse(hx, hy, 3.2, 3.2, WHITE),
+  ];
 }
 
 function leg(x, y, degrees, shoe, toe) {
-  const [ax, ay] = toward(x, y, degrees, 12), white = `fill="#fff" ${EDGE}`, left = ax - 5.5 + toe * 1.5, right = ax + 5.5 + toe * 1.5;
-  return (
-    stroke(`M${x} ${y}L${n(ax)} ${n(ay)}`, 3.6, NAVY) +
-    `<path d="M${n(left)} ${n(ay + 2.4)}C${n(left)} ${n(ay - 3.8)} ${n(right)} ${n(ay - 3.8)} ${n(right)} ${n(ay + 2.4)}Z" fill="${shoe}"/>` +
-    ellipse(ax + toe * 6.4, ay + 1.6, 3.6, 2.9, white) +
-    `<rect x="${n(ax - 7.4 + toe * 3)}" y="${n(ay + 2.2)}" width="14.8" height="4.2" rx="2.1" ${white}/>` +
-    ellipse(ax + toe * 0.4, ay - 1.4, 2.6, 1.3, white)
-  );
+  const [ax, ay] = toward(x, y, degrees, 12), left = ax - 5.5 + toe * 1.5, right = ax + 5.5 + toe * 1.5;
+  return [
+    stroke(`M${x} ${y}L${n(ax)} ${n(ay)}`, 3.6, NAVY),
+    ['path', { d: `M${n(left)} ${n(ay + 2.4)}C${n(left)} ${n(ay - 3.8)} ${n(right)} ${n(ay - 3.8)} ${n(right)} ${n(ay + 2.4)}Z`, fill: shoe }],
+    ellipse(ax + toe * 6.4, ay + 1.6, 3.6, 2.9, WHITE),
+    ['rect', { x: n(ax - 7.4 + toe * 3), y: n(ay + 2.2), width: 14.8, height: 4.2, rx: 2.1, ...WHITE }],
+    ellipse(ax + toe * 0.4, ay - 1.4, 2.6, 1.3, WHITE),
+  ];
 }
 
 function eye(pose, x, y, right, skin, time) {
   const eyes = pose.eyes === 'wink' ? (right ? 'happy' : 'normal') : pose.eyes;
-  if (eyes === 'happy') return stroke(curve(x, y, 3.6, true), 1.8);
-  if (eyes === 'cross') return stroke(`M${n(x - 2.6)} ${n(y - 2.6)}l5.2 5.2m0-5.2l-5.2 5.2`, 1.8);
+  if (eyes === 'happy') return [stroke(curve(x, y, 3.6, true), 1.8)];
+  if (eyes === 'cross') return [stroke(`M${n(x - 2.6)} ${n(y - 2.6)}l5.2 5.2m0-5.2l-5.2 5.2`, 1.8)];
   if (eyes === 'dizzy') {
     const points = Array.from({ length: 25 }, (_, i) => {
       const u = i / 24, a = time * 9 + right + u * PI * 4;
       return `${n(x + cos(a) * 3.8 * u)} ${n(y + sin(a) * 3.8 * u)}`;
     });
-    return stroke(`M${points.join('L')}`, 1.3);
+    return [stroke(`M${points.join('L')}`, 1.3)];
   }
   const rx = eyes === 'wide' ? 4.8 : 4.2, ry = (eyes === 'wide' ? 6 : 5.3) * (1 - pose.blink);
-  if (ry < 1) return stroke(curve(x, y, 3.3, false), 1.8);
-  let drawn = ellipse(x, y, rx, ry, `fill="${PUPIL}"`) + ellipse(x + 1.1, y - ry * 0.4, rx * 0.33, rx * 0.33, 'fill="#fff"');
+  if (ry < 1) return [stroke(curve(x, y, 3.3, false), 1.8)];
+  const drawn = [ellipse(x, y, rx, ry, { fill: PUPIL }), ellipse(x + 1.1, y - ry * 0.4, rx * 0.33, rx * 0.33, { fill: '#fff' })];
   // Los párpados, del color de la carpeta, tapan parte del ojo.
   const lid = { focused: right ? [-3, -0.8] : [-0.8, -3], sleepy: [0.4, 0.4], meh: [-1.4, -1.4] }[eyes];
-  if (lid) drawn += `<path d="M${n(x - 6)} ${n(y - 7)}h12v${n(7 + lid[1])}L${n(x - 6)} ${n(y + lid[0])}Z" fill="${skin}"/>`;
+  if (lid) drawn.push(['path', { d: `M${n(x - 6)} ${n(y - 7)}h12v${n(7 + lid[1])}L${n(x - 6)} ${n(y + lid[0])}Z`, fill: skin }]);
   if (eyes === 'worried') {
     const side = right ? -1 : 1;
-    drawn += stroke(`M${n(x - 3.4 * side)} ${n(y - 7)}L${n(x + 2.6 * side)} ${n(y - 9.2)}`, 1.4);
+    drawn.push(stroke(`M${n(x - 3.4 * side)} ${n(y - 7)}L${n(x + 2.6 * side)} ${n(y - 9.2)}`, 1.4));
   }
   return drawn;
 }
@@ -88,41 +113,45 @@ function mouth(kind, x, y) {
   const at = (dx, dy) => `${n(x + dx)} ${n(y + dy)}`;
   switch (kind) {
     case 'open':
-      return (
-        `<path d="M${at(-4, -1.6)}Q${at(0, -0.6)} ${at(4, -1.6)}C${at(3.6, 4.6)} ${at(-3.6, 4.6)} ${at(-4, -1.6)}Z" fill="${PUPIL}"/>` +
-        ellipse(x, y + 2.1, 1.9, 0.9, 'fill="#F06BC8"')
-      );
+      return [
+        ['path', { d: `M${at(-4, -1.6)}Q${at(0, -0.6)} ${at(4, -1.6)}C${at(3.6, 4.6)} ${at(-3.6, 4.6)} ${at(-4, -1.6)}Z`, fill: PUPIL }],
+        ellipse(x, y + 2.1, 1.9, 0.9, { fill: '#F06BC8' }),
+      ];
     case 'o':
-      return ellipse(x, y + 0.8, 1.8, 2.2, `fill="${PUPIL}"`);
+      return [ellipse(x, y + 0.8, 1.8, 2.2, { fill: PUPIL })];
     case 'wobble':
-      return stroke(`M${at(-3.6, 0.6)}Q${at(-1.8, -1.2)} ${at(0, 0.6)}Q${at(1.8, 2.4)} ${at(3.6, 0.6)}`, 1.5);
+      return [stroke(`M${at(-3.6, 0.6)}Q${at(-1.8, -1.2)} ${at(0, 0.6)}Q${at(1.8, 2.4)} ${at(3.6, 0.6)}`, 1.5)];
     case 'flat':
-      return stroke(`M${at(-2.4, 0.8)}h4.8`, 1.5);
+      return [stroke(`M${at(-2.4, 0.8)}h4.8`, 1.5)];
     default:
-      return stroke(`M${at(-3.4, -0.6)}Q${at(0, 3)} ${at(3.4, -0.6)}`, 1.5);
+      return [stroke(`M${at(-3.4, -0.6)}Q${at(0, 3)} ${at(3.4, -0.6)}`, 1.5)];
   }
 }
 
-function paint(pose, time) {
+const group = pieces => ['g', {}, pieces];
+
+function paint(pose, time, id) {
   const other = pose.tint > 0 ? GRAY : RED, k = Math.min(1, abs(pose.tint));
   const [light, dark, back, side, shoe] = BLUE.map((color, i) => (k < 0.01 ? color : mix(color, other[i], k)));
   const middle = mix(light, dark, 0.55), skin = mix(light, dark, 0.45);
   const flip = pose.flip ? -1 : 1, swing = clamp(pose.flap, -1, 1);
   const look = [clamp(pose.look[0], -1, 1) * 1.3, clamp(pose.look[1], -1, 1) * 1.3];
-  const id = `chasqui-${light.slice(1)}`;
-  return `<defs><linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="23" y1="33" x2="72" y2="73">
-      <stop offset="0" stop-color="${light}"/><stop offset=".55" stop-color="${middle}"/><stop offset="1" stop-color="${dark}"/></linearGradient></defs>
-    ${ellipse(50 + pose.x * 0.6, 93.5, 24 + Math.min(0, pose.y) * 0.5, 3, 'fill="#4646C8" opacity=".16"')}
-    <g transform="translate(${n(50 + pose.x)} ${n(50 + pose.y)}) rotate(${n(flip * pose.turn)}) scale(${n(flip * pose.scale * pose.sx)} ${n(pose.scale * pose.sy)}) translate(-50 -50) rotate(5 50 55)">
-      ${leg(41, 70, 100 + swing * 16, shoe, -1)}${leg(58, 71, 80 - swing * 16, shoe, 1)}
-      ${arm(26, 52, -128 + swing * 26, 16.5, -1)}${arm(71, 60, 8 - swing * 18, 13, 1)}
-      <rect x="31" y="19.5" width="20" height="9" rx="3" fill="${back}"/><rect x="29" y="24" width="47" height="43" rx="6" fill="${back}"/>
-      <rect x="66" y="34" width="11" height="34" rx="5" fill="${side}"/>
-      <rect x="42" y="28" width="27" height="13" rx="2.5" fill="#F3F4FF" stroke="#C9CCF5" stroke-width=".6"/>
-      <path d="${FRONT}" fill="url(#${id})" stroke="#fff" stroke-opacity=".31" stroke-width=".8"/>
-      ${eye(pose, 38 + look[0], 53.5 + look[1], 0, skin, time)}${eye(pose, 59 + look[0], 53.5 + look[1], 1, skin, time)}
-      ${mouth(pose.mouth, 48.5 + look[0] * 0.6, 59 + look[1] * 0.6)}
-    </g>`;
+  const stop = (offset, color) => ['stop', { offset, 'stop-color': color }];
+  const transform = `translate(${n(50 + pose.x)} ${n(50 + pose.y)}) rotate(${n(flip * pose.turn)}) scale(${n(flip * pose.scale * pose.sx)} ${n(pose.scale * pose.sy)}) translate(-50 -50) rotate(5 50 55)`;
+  return [
+    ['defs', {}, [['linearGradient', { id, gradientUnits: 'userSpaceOnUse', x1: 23, y1: 33, x2: 72, y2: 73 }, [stop(0, light), stop(0.55, middle), stop(1, dark)]]]],
+    ellipse(50 + pose.x * 0.6, 93.5, 24 + Math.min(0, pose.y) * 0.5, 3, { fill: '#4646C8', opacity: 0.16 }),
+    ['g', { transform }, [
+      ...leg(41, 70, 100 + swing * 16, shoe, -1), ...leg(58, 71, 80 - swing * 16, shoe, 1),
+      ...arm(26, 52, -128 + swing * 26, 16.5, -1), ...arm(71, 60, 8 - swing * 18, 13, 1),
+      ['rect', { x: 31, y: 19.5, width: 20, height: 9, rx: 3, fill: back }], ['rect', { x: 29, y: 24, width: 47, height: 43, rx: 6, fill: back }],
+      ['rect', { x: 66, y: 34, width: 11, height: 34, rx: 5, fill: side }],
+      ['rect', { x: 42, y: 28, width: 27, height: 13, rx: 2.5, fill: '#F3F4FF', stroke: '#C9CCF5', 'stroke-width': 0.6 }],
+      ['path', { d: FRONT, fill: `url(#${id})`, stroke: '#fff', 'stroke-opacity': 0.31, 'stroke-width': 0.8 }],
+      group(eye(pose, 38 + look[0], 53.5 + look[1], 0, skin, time)), group(eye(pose, 59 + look[0], 53.5 + look[1], 1, skin, time)),
+      group(mouth(pose.mouth, 48.5 + look[0] * 0.6, 59 + look[1] * 0.6)),
+    ]],
+  ];
 }
 
 // ── Actuación ───────────────────────────────────────────────────────────────────
@@ -283,46 +312,48 @@ const TIRES = 9, SETTLES = 1.5;
 /** Lo que se mueve poco no necesita más cuadros por segundo, y cada uno cuesta. */
 const FRAME = 1 / 30;
 
-const glyph = (text, x, y, size, color, opacity, turn) =>
-  opacity <= 0.01 ? '' : `<text x="${n(x)}" y="${n(y)}" font-size="${n(size)}" font-weight="900" fill="${color}" opacity="${n(opacity)}" text-anchor="middle" dominant-baseline="central" transform="rotate(${turn} ${n(x)} ${n(y)})">${text}</text>`;
-
+/** Lo que lo rodea: `[detrás, delante]`. */
 function around(state, time, g, live) {
-  if (state === 'searching') {
-    const rings = [0, 0.5].map(o => {
+  if (state === 'searching' && live) {
+    return [[0, 0.5].map(o => {
       const u = (g * 0.55 + o) % 1;
-      return `<circle cx="50" cy="50" r="${n(18 + u * 34)}" fill="none" stroke="#7C7CFF" stroke-opacity="${n((1 - u) * 0.45 * live)}" stroke-width="1.4"/>`;
-    });
-    return [live ? rings.join('') : '', ''];
+      return ['circle', { cx: 50, cy: 50, r: n(18 + u * 34), fill: 'none', stroke: '#7C7CFF', 'stroke-opacity': n((1 - u) * 0.45 * live), 'stroke-width': 1.4 }];
+    }), []];
   }
   if (state === 'sending' && time > 0.3 && live) {
-    const lines = [0, 1, 2].map(i => {
+    return [[0, 1, 2].map(i => {
       const u = (g * 1.8 + i * 0.33) % 1, y = n(44 + i * 9 + sin(g * 3) * 3), x = n(26 - u * 26);
-      return `<path d="M${x} ${y}h10" stroke="#8F8FFF" stroke-opacity="${n((1 - u) * 0.8)}" stroke-width="2.2" stroke-linecap="round"/>`;
-    });
-    return [lines.join(''), ''];
+      return ['path', { d: `M${x} ${y}h10`, stroke: '#8F8FFF', 'stroke-opacity': n((1 - u) * 0.8), 'stroke-width': 2.2, 'stroke-linecap': 'round' }];
+    }), []];
   }
-  if (state === 'incoming') return ['', glyph('!', 77, 13, 24 * bounce(seg(time, 0, 0.35)) * (1 + sin(g * 6) * 0.06), '#F2B705', 1, 10)];
+  if (state === 'incoming') {
+    const size = 24 * bounce(seg(time, 0, 0.35)) * (1 + sin(g * 6) * 0.06);
+    return [[], [['text', { x: 77, y: 13, 'font-size': n(size), 'font-weight': 900, fill: '#F2B705', 'text-anchor': 'middle', 'dominant-baseline': 'central', transform: 'rotate(10 77 13)' }, '!']]];
+  }
   if (state === 'waiting') {
-    return ['', [0, 1, 2].map(i => {
+    return [[], [0, 1, 2].map(i => {
       const a = 0.35 + 0.65 * Math.max(0, sin(g * 5 - i * 0.7));
-      return ellipse(70 + i * 7, 16 - a * 2, 2.4, 2.4, `fill="#8F8FFF" opacity="${n(a)}"`);
-    }).join('')];
+      return ellipse(70 + i * 7, 16 - a * 2, 2.4, 2.4, { fill: '#8F8FFF', opacity: n(a) });
+    })];
   }
   if (state === 'success' || state === 'received') {
     const u = seg(time, state === 'success' ? 0.8 : 0.45, 0.9);
-    if (u <= 0 || u >= 1) return ['', ''];
-    return ['', Array.from({ length: 12 }, (_, i) => {
+    if (u <= 0 || u >= 1) return [[], []];
+    return [[], Array.from({ length: 12 }, (_, i) => {
       const a = i * 0.5236 + 0.4, far = outCubic(u) * (34 + (i % 3) * 7);
       const x = 50 + cos(a) * far, y = 46 + sin(a) * far + u * u * 14;
-      return `<path d="${sparkle(x, y, 3.6 * sin(u * PI))}" fill="${['#FFD166', '#8F8FFF', '#FF8FB1', '#7BE0B0'][i % 4]}"/>`;
-    }).join('')];
+      return ['path', { d: sparkle(x, y, 3.6 * sin(u * PI)), fill: ['#FFD166', '#8F8FFF', '#FF8FB1', '#7BE0B0'][i % 4] }];
+    })];
   }
-  return ['', ''];
+  return [[], []];
 }
+
+let actors = 0;
 
 class Actor {
   constructor(svg) {
     this.svg = svg;
+    this.id = `chasqui-${++actors}`;
     this.state = 'idle';
     this.start = this.now();
     this.blinkAt = -9;
@@ -383,8 +414,8 @@ class Actor {
       land(pose, jump, 0.5);
       pose.eyes = 'wink';
     }
-    const [behind, front] = still ? ['', ''] : around(this.state, time, g, live);
-    this.svg.innerHTML = behind + paint(pose, g) + front;
+    const [behind, front] = still ? [[], []] : around(this.state, time, g, live);
+    place(this.svg, [group(behind), ...paint(pose, g, this.id), group(front)]);
     const moving = !still && (time < lasts || blink < 0.15 || jump < 0.9);
     if (moving && !document.hidden && this.svg.isConnected) this.request();
   }

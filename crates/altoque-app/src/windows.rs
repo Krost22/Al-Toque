@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use altoque_core::log;
 use altoque_core::storage::{MAX_PINNED, PinnedChat};
-use altoque_session::Topic;
+use altoque_session::{Card, Topic};
 use parking_lot::Mutex;
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{
@@ -18,7 +18,7 @@ use tauri::{
 
 use crate::app::App;
 use crate::rehearsal;
-use crate::system::{self, Fallen};
+use crate::system::{self, Care, Fallen};
 
 /// Las páginas llegan por un protocolo propio.
 pub const SCHEME: &str = "altoque";
@@ -42,8 +42,20 @@ const BUILD_TRIES: usize = 12;
 const BUILD_WAIT: Duration = Duration::from_millis(400);
 /// Si el visor web se cae más veces que esto en un minuto, no se insiste: la ventana vuelve cuando la persona la pida.
 const MAX_FALLS: usize = 3;
-/// La esquina vacía se conserva un rato: suele haber otra tarjeta enseguida.
-const CORNER_IDLE: Duration = Duration::from_secs(120);
+/// Lo que ya no se ve se conserva un rato, por si vuelve enseguida: el panel escondido, tal como estaba, y la esquina vacía.
+/// Después se suelta entero, y con la última página se va también el visor web, que es casi toda la memoria que usa la app.
+const KEEP: Duration = Duration::from_secs(30);
+/// Lo que tarda en irse el visor web cuando ya no lo usa nadie.
+const FAREWELL: Duration = Duration::from_secs(5);
+/// Al tocar el ícono de la bandeja, el panel pierde el foco un instante antes de que llegue el toque.
+const JUST_NOW: Duration = Duration::from_millis(400);
+/// Opciones del visor web de Windows. Para dibujar una ventana pequeña no hace falta la tarjeta gráfica, y tenerla lista ocupa
+/// más que la app entera; tampoco hacen falta los servicios con los que un navegador se pone al día por internet. Las dos primeras
+/// son las que pone Tauri si no se le da ninguna.
+#[cfg(windows)]
+const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required \
+    --disable-gpu --disable-background-networking --disable-component-update --disable-domain-reliability --disable-extensions \
+    --disable-sync";
 
 #[derive(Default)]
 pub struct Windows {
@@ -59,15 +71,27 @@ pub struct Windows {
     collapsed: Mutex<HashSet<String>>,
     /// Cuándo se cayó el visor web de cada ventana.
     falls: Mutex<HashMap<String, Vec<Instant>>>,
-    /// Las que ya se mostraron, y si ahora descansan porque no se ven.
-    resting: Mutex<HashMap<String, bool>>,
+    /// Las que ya se mostraron, y cuánta atención reciben.
+    care: Mutex<HashMap<String, Care>>,
+    /// Cambia cada vez que el panel se ve o se deja de ver.
+    panel_turn: AtomicU64,
+    left: Mutex<Left>,
+}
+
+/// Cómo estaba el panel, para volver a abrirlo igual.
+#[derive(Debug, Clone, Default)]
+struct Left {
+    route: String,
+    at: Option<PhysicalPosition<i32>>,
+    maximized: bool,
+    /// Cuándo perdió el foco.
+    since: Option<Instant>,
 }
 
 /// La dirección de una página de la app. `route` va después de `#`.
-fn url(page: &str, route: &str) -> WebviewUrl {
+fn url(page: &str, route: &str) -> Url {
     let origin = if cfg!(windows) { "http://altoque.localhost" } else { "altoque://localhost" };
-    let url = Url::parse(&format!("{origin}/app/{page}.html#{route}")).expect("dirección propia");
-    WebviewUrl::CustomProtocol(url)
+    Url::parse(&format!("{origin}/app/{page}.html#{route}")).expect("dirección propia")
 }
 
 /// Solo se navega entre las páginas de la app.
@@ -141,7 +165,7 @@ impl App {
         route: &str,
         shape: impl Fn(Builder) -> Builder,
     ) -> tauri::Result<WebviewWindow> {
-        let builder = WebviewWindowBuilder::new(&self.handle, label, url(page, route))
+        let builder = WebviewWindowBuilder::new(&self.handle, label, WebviewUrl::CustomProtocol(url(page, route)))
             .title("Al Toque")
             .visible(false)
             .decorations(false)
@@ -159,6 +183,10 @@ impl App {
             builder
         };
         let mut builder = shape(builder);
+        #[cfg(windows)]
+        {
+            builder = builder.additional_browser_args(BROWSER);
+        }
         if rehearsal::is_on() {
             builder = builder.skip_taskbar(true).focused(false);
         }
@@ -245,7 +273,7 @@ impl App {
         }
     }
 
-    /// La ventana del panel no se cierra: se esconde (ver [`Self::on_window_event`]).
+    /// La ventana del panel no se cierra: se esconde (ver [`Self::hide_panel`]).
     pub fn close_window(&self, label: &str) {
         if let Some(window) = self.handle.get_webview_window(label) {
             let _ = window.close();
@@ -254,23 +282,106 @@ impl App {
 
     /// Una página que no se ve descansa (ver [`system::rest`]). Antes de mostrarse por primera vez no: se está dibujando.
     fn seen(self: &Arc<Self>, label: &str, seen: bool) {
-        {
-            let mut resting = self.windows.resting.lock();
-            match resting.get_mut(label) {
-                Some(rests) if *rests == seen => *rests = !seen,
-                Some(_) => return,
-                None => {
-                    if seen {
-                        resting.insert(label.to_owned(), false);
-                    }
-                    return;
-                }
+        if seen {
+            self.windows.care.lock().entry(label.to_owned()).or_insert(Care::Used);
+        }
+        let changed = self.set_care(label, |now| match (seen, now) {
+            (true, Care::Unseen) => Care::Used,
+            (true, _) => now,
+            (false, _) => Care::Unseen,
+        });
+        if changed && label == PANEL {
+            let turn = self.windows.panel_turn.fetch_add(1, Ordering::Relaxed) + 1;
+            if !seen {
+                self.release_later(turn);
             }
         }
-        let Some(window) = self.handle.get_webview_window(label) else { return };
-        let (app, label) = (self.clone(), label.to_owned());
-        // Se decide al llegar al hilo de la interfaz: si mientras tanto volvió a cambiar, vale lo último.
-        system::rest(&window, move || app.windows.resting.lock().get(&label).copied().unwrap_or(false));
+    }
+
+    /// La página avisa cuando lleva un rato sin que nadie la use, y cuando vuelve a usarse.
+    pub fn attended(self: &Arc<Self>, label: &str, on: bool) {
+        self.set_care(label, |now| match now {
+            Care::Unseen => now,
+            _ if on => Care::Used,
+            _ => Care::Idle,
+        });
+    }
+
+    fn set_care(self: &Arc<Self>, label: &str, change: impl FnOnce(Care) -> Care) -> bool {
+        {
+            let mut all = self.windows.care.lock();
+            let Some(care) = all.get_mut(label) else { return false };
+            let next = change(*care);
+            if std::mem::replace(care, next) == next {
+                return false;
+            }
+        }
+        if let Some(window) = self.handle.get_webview_window(label) {
+            let (app, label) = (self.clone(), label.to_owned());
+            // Se decide al llegar al hilo de la interfaz: si mientras tanto volvió a cambiar, vale lo último.
+            system::rest(&window, move || app.windows.care.lock().get(&label).copied().unwrap_or(Care::Used));
+        }
+        true
+    }
+
+    // ── Esconder el panel ───────────────────────────────────────────────────────
+
+    /// Sale de la pantalla y de la barra de tareas: la app se queda en el ícono de la bandeja. Hay escritorios de Linux que no
+    /// tienen bandeja, y ahí la barra es la única forma de volver: solo se minimiza.
+    fn hide_panel(self: &Arc<Self>) {
+        let Some(panel) = self.handle.get_webview_window(PANEL) else { return };
+        if !self.tray.is_there() {
+            let _ = panel.minimize();
+            return;
+        }
+        if rehearsal::is_on() {
+            system::hide_quietly(&panel);
+        } else {
+            let _ = panel.hide();
+        }
+        // Esconderla no siempre produce un suceso.
+        self.seen(PANEL, false);
+        self.panel_changed(&panel.as_ref().window());
+        // Quien no la encuentre en la barra creería que se cerró: la primera vez se dice dónde está.
+        if !self.agent.shared.settings.read(|s| s.hide_explained) {
+            self.agent.shared.update_settings(|s| s.hide_explained = true);
+            self.corner.put(Card::hidden());
+            self.touch(Topic::Corner);
+        }
+    }
+
+    /// Si el panel sigue escondido al cabo de un rato, se le pregunta a su página si se puede ir. Contesta con «let_go», salvo que
+    /// haya algo a medio escribir o una pregunta abierta.
+    fn release_later(self: &Arc<Self>, turn: u64) {
+        if !self.tray.is_there() {
+            return;
+        }
+        let app = self.clone();
+        self.spawn(async move {
+            tokio::time::sleep(rehearsal::keep().unwrap_or(KEEP)).await;
+            if app.windows.panel_turn.load(Ordering::Relaxed) == turn {
+                let _ = app.handle.emit_to(PANEL, "rest", ());
+            }
+        });
+    }
+
+    /// Cierra el panel de verdad. La próxima vez se abre en `route`.
+    pub fn release_panel(self: &Arc<Self>, route: String) {
+        let Some(panel) = self.handle.get_webview_window(PANEL).filter(|_| !self.is_panel_open()) else { return };
+        self.windows.left.lock().route = route;
+        let _ = panel.destroy();
+        self.trim_later();
+    }
+
+    /// Cuando el visor web se fue, se devuelve también lo que Al Toque usó para manejarlo.
+    pub fn trim_later(self: &Arc<Self>) {
+        let app = self.clone();
+        self.spawn(async move {
+            tokio::time::sleep(FAREWELL).await;
+            if app.handle.webview_windows().is_empty() {
+                system::trim();
+            }
+        });
     }
 
     fn present(self: &Arc<Self>, window: &WebviewWindow, focus: bool) {
@@ -286,6 +397,10 @@ impl App {
             }
         }
         if window.label() == PANEL {
+            // Escondida no se puede maximizar: aparecería a medio dibujar.
+            if self.windows.left.lock().maximized && !window.is_maximized().unwrap_or(true) {
+                let _ = window.maximize();
+            }
             // Mostrarla sin que tome el foco no siempre produce un suceso.
             self.panel_changed(&window.as_ref().window());
         }
@@ -312,14 +427,20 @@ impl App {
         self.agent.query();
         self.open_window(move |app| {
             if let Some(panel) = app.handle.get_webview_window(PANEL) {
+                // Recién creada todavía no escucha, y aparecerá sola en cuanto esté dibujada.
+                let is_new = app.windows.waiting.lock().iter().any(|(label, _)| label == PANEL);
                 if !route.is_empty() {
-                    let _ = panel.emit_to(PANEL, "go", &route);
+                    let _ = if is_new { panel.navigate(url("panel", &route)) } else { panel.emit_to(PANEL, "go", &route) };
                 }
-                app.present(&panel, focus);
+                if !is_new {
+                    app.present(&panel, focus);
+                }
                 return;
             }
             let settings = app.settings();
             let (width, height) = settings.panel_width.zip(settings.panel_height).unwrap_or(PANEL_SIZE);
+            let left = app.windows.left.lock().clone();
+            let route = if route.is_empty() { left.route } else { route };
             let panel = app.build(PANEL, "panel", &route, |b| {
                 let b = b.min_inner_size(340.0, 460.0).inner_size(width, height).always_on_top(settings.keep_on_top);
                 #[cfg(target_os = "macos")]
@@ -327,15 +448,18 @@ impl App {
                 b
             });
             let Some(panel) = panel else { return };
-            app.place(&panel, width, height, None);
+            app.windows.left.lock().route.clear();
+            app.place(&panel, width, height, left.at);
             app.show_when_ready(PANEL, focus);
         });
     }
 
+    /// Un toque en el ícono de la bandeja: lo esconde si se estaba usando, y si no lo trae al frente.
     pub fn toggle_panel(self: &Arc<Self>) {
-        match self.handle.get_webview_window(PANEL).filter(|_| self.is_panel_open()) {
-            Some(panel) if panel.is_focused().unwrap_or(false) => drop(panel.minimize()),
-            _ => self.show_panel(""),
+        let was_used = self.windows.left.lock().since.is_some_and(|since| since.elapsed() < JUST_NOW) || self.is_panel_focused();
+        match self.handle.get_webview_window(PANEL).filter(|_| self.is_panel_open() && was_used) {
+            Some(_) => self.hide_panel(),
+            None => self.show_panel(""),
         }
     }
 
@@ -404,10 +528,11 @@ impl App {
         self.seen(CORNER, false);
         let app = self.clone();
         self.spawn(async move {
-            tokio::time::sleep(CORNER_IDLE).await;
+            tokio::time::sleep(rehearsal::keep().unwrap_or(KEEP)).await;
             if app.windows.corner_turn.load(Ordering::Relaxed) == turn {
                 app.windows.corner_height.lock().take();
                 let _ = corner.destroy();
+                app.trim_later();
             }
         });
     }
@@ -550,7 +675,7 @@ impl App {
                 // Cerrar no apaga nada: se sigue recibiendo.
                 api.prevent_close();
                 self.clear_pending();
-                let _ = window.minimize();
+                self.hide_panel();
             }
             WindowEvent::CloseRequested { .. } => {
                 if let Some(peer) = peer {
@@ -559,17 +684,29 @@ impl App {
             }
             WindowEvent::Destroyed => {
                 self.watch(label, None);
-                self.windows.resting.lock().remove(label);
+                self.windows.care.lock().remove(label);
                 if label == PANEL {
                     self.windows.panel_open.store(false, Ordering::Relaxed);
                 }
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+                if label == PANEL && matches!(event, WindowEvent::Focused(false)) {
+                    self.windows.left.lock().since = Some(Instant::now());
+                }
+                // Minimizarla desde la barra de tareas o con el teclado es lo mismo que esconderla. En macOS va al Dock, que es
+                // donde se la busca.
+                let shrunk = label == PANEL && window.is_visible().unwrap_or(false) && window.is_minimized().unwrap_or(false);
+                if shrunk && !cfg!(target_os = "macos") && self.tray.is_there() {
+                    return self.hide_panel();
+                }
                 if label != CORNER {
                     self.seen(label, is_open(window));
                 }
                 if label == PANEL {
                     self.panel_changed(window);
+                    if is_open(window) {
+                        self.note_place(window);
+                    }
                 }
                 if (label == PANEL || peer.is_some()) && !matches!(event, WindowEvent::Focused(_)) {
                     self.remember(window);
@@ -584,6 +721,16 @@ impl App {
         let turned = self.windows.panel_open.swap(open, Ordering::Relaxed) != open;
         self.session.panel_changed(turned, open, panel.is_focused().unwrap_or(false));
         self.place_corner();
+    }
+
+    fn note_place(&self, panel: &Window) {
+        let mut left = self.windows.left.lock();
+        left.maximized = panel.is_maximized().unwrap_or(false);
+        if !left.maximized
+            && let Ok(at) = panel.outer_position()
+        {
+            left.at = Some(at);
+        }
     }
 
     /// Guarda el tamaño (y el lugar, en los chats) cuando la ventana se queda quieta.

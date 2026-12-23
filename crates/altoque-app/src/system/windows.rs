@@ -29,7 +29,12 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::System::DataExchange::{GetClipboardSequenceNumber, IsClipboardFormatAvailable, RegisterClipboardFormatW};
-use windows::Win32::System::Threading::{CreateMutexW, GetExitCodeProcess, INFINITE, ReleaseMutex, WaitForSingleObject};
+use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
+use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+use windows::Win32::System::SystemServices::{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION};
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcess, GetExitCodeProcess, INFINITE, ReleaseMutex, WaitForSingleObject,
+};
 use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
@@ -38,12 +43,12 @@ use windows::Win32::UI::Shell::{
     ShellExecuteExW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_TOPMOST, SW_HIDE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
+    HWND_TOPMOST, IsIconic, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
 };
 use windows::core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, w};
 use windows_registry::CURRENT_USER;
 
-use super::{Fallen, MenuPeer, Sound};
+use super::{Care, Fallen, MenuPeer, Sound};
 
 const MAX_MENU_PEERS: usize = 6;
 const CLASSES: &str = r"Software\Classes";
@@ -231,7 +236,11 @@ pub fn firewall_setup(port: u16, public: bool) -> bool {
     let Some(exe) = super::exe() else { return false };
     let profiles = if public { "private,domain,public" } else { "private,domain" };
     let netsh = |arguments: String| {
-        Command::new(paths::windows_program("netsh.exe")).raw_arg(arguments).creation_flags(NO_WINDOW).status().is_ok_and(|status| status.success())
+        Command::new(paths::windows_program("netsh.exe"))
+            .raw_arg(arguments)
+            .creation_flags(NO_WINDOW)
+            .status()
+            .is_ok_and(|status| status.success())
     };
     [("TCP", port), ("UDP", info::DISCOVERY_PORT)].into_iter().fold(true, |ok, (protocol, port)| {
         let name = format!("name=\"{} ({protocol})\"", info::NAME);
@@ -349,7 +358,7 @@ pub fn set_startup(exe: &Path, on: bool) {
     }
 }
 
-/// Clic derecho en la barra de tareas › «Salir de Al Toque»: cerrar la ventana solo la minimiza.
+/// Clic derecho en la barra de tareas › «Salir de Al Toque»: cerrar la ventana solo la esconde.
 pub fn set_quit_task(exe: &Path, title: &str) {
     const TITLE: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xF29F85E0_4FF9_1068_AB91_08002B27B3D9), pid: 2 };
     let install = || -> windows::core::Result<()> {
@@ -444,11 +453,16 @@ fn handle(window: &WebviewWindow) -> Option<HWND> {
     window.hwnd().ok()
 }
 
-/// Muestra la ventana encima de todo, sin activarla: quien está escribiendo en otro programa sigue escribiendo ahí.
+/// Muestra la ventana encima de todo, sin activarla: quien está escribiendo en otro programa sigue escribiendo ahí. Una
+/// minimizada vuelve a donde estaba.
 pub fn show_quietly(window: &WebviewWindow, position: PhysicalPosition<i32>, size: PhysicalSize<u32>) {
     let Some(hwnd) = handle(window) else { return };
     // SAFETY: la ventana es nuestra y existe.
     unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            return;
+        }
         let (width, height) = (size.width as i32, size.height as i32);
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), position.x, position.y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
@@ -471,16 +485,18 @@ pub fn round_corners(window: &WebviewWindow) {
     };
 }
 
-/// Lo que no se ve no se dibuja ni ocupa memoria de más. Al visor de Windows hay que decírselo: con la ventana minimizada
-/// seguiría animando la página.
-pub fn rest(window: &WebviewWindow, resting: impl Fn() -> bool + Send + 'static) {
+/// Lo que no se ve no se dibuja, y lo que nadie usa no ocupa memoria de más. Al visor de Windows hay que decírselo: con la
+/// ventana minimizada seguiría animando la página.
+pub fn rest(window: &WebviewWindow, care: impl Fn() -> Care + Send + 'static) {
     let _ = window.with_webview(move |webview| {
-        let (controller, resting) = (webview.controller(), resting());
-        let level =
-            if resting { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+        let (controller, care) = (webview.controller(), care());
+        let level = match care {
+            Care::Used => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+            Care::Idle | Care::Unseen => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        };
         // SAFETY: tauri llama en el hilo de la interfaz, el único que puede usar el visor.
         unsafe {
-            let _ = controller.SetIsVisible(!resting);
+            let _ = controller.SetIsVisible(care != Care::Unseen);
             // En un visor viejo no existe, y no pasa nada.
             let _ = controller
                 .CoreWebView2()
@@ -488,6 +504,16 @@ pub fn rest(window: &WebviewWindow, resting: impl Fn() -> bool + Send + 'static)
                 .and_then(|web| web.SetMemoryUsageTargetLevel(level));
         }
     });
+}
+
+/// Le devuelve al sistema la memoria que quedó libre o que no se va a usar en un rato.
+pub fn trim() {
+    let give_back = HEAP_OPTIMIZE_RESOURCES_INFORMATION { Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, Flags: 0 };
+    // SAFETY: son ajustes de este proceso; lo que haga falta después vuelve solo.
+    unsafe {
+        let _ = HeapSetInformation(None, HeapOptimizeResources, Some((&raw const give_back).cast()), size_of_val(&give_back));
+        let _ = EmptyWorkingSet(GetCurrentProcess());
+    }
 }
 
 /// Avisa si se cae el visor web de esa ventana.

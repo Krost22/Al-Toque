@@ -1,5 +1,6 @@
 # Prueba de humo en Windows: abre la app de verdad, comprueba que atiende, que dibuja su panel y que se integra con el
-# Explorador; le saca una foto y la cierra desde la línea de comandos. Usa los datos y el registro de quien la corre.
+# Explorador; le saca una foto, la esconde para ver que deja libres la barra de tareas y la memoria, la vuelve a abrir y la
+# cierra desde la línea de comandos. Usa los datos y el registro de quien la corre.
 #
 #   humo.ps1 <programa> <foto.png>
 param([Parameter(Mandatory)] [string] $Program, [Parameter(Mandatory)] [string] $Shot)
@@ -19,6 +20,43 @@ function Wait-For([string] $What, [scriptblock] $Condition) {
 }
 function Test-Log([string] $Text) { (Test-Path $log) -and (Select-String -LiteralPath $log -SimpleMatch $Text -Encoding utf8 -Quiet) }
 
+Add-Type @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class Windows {
+    delegate bool Each(IntPtr window, IntPtr with);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr with);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, int[] box);
+    [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr one, IntPtr two);
+    // El panel que se ve ahora de ese proceso: mide más de 400 de alto, y las tarjetas de la esquina menos.
+    public static IntPtr Panel(uint process) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, _) => {
+            uint owner; GetWindowThreadProcessId(window, out owner);
+            var text = new StringBuilder(64); GetWindowTextW(window, text, 64);
+            var box = new int[4]; GetWindowRect(window, box);
+            if (owner == process && text.ToString() == "Al Toque" && IsWindowVisible(window) && box[3] - box[1] > 400) found = window;
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+    // Lo mismo que hace la barra de tareas al tocar el botón de una ventana abierta.
+    public static void Minimize(IntPtr window) { PostMessageW(window, 0x0112, (IntPtr)0xF020, IntPtr.Zero); }
+}
+'@
+# Lo que enseña el Administrador de tareas, con los procesos del visor web.
+function Get-Megabytes([int] $Root) {
+    $all = Get-CimInstance Win32_Process
+    $ids = @($Root)
+    do { $count = $ids.Count; $ids += @($all | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId }).ProcessId } while ($ids.Count -gt $count)
+    $sizes = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess }
+    [pscustomobject]@{ Megabytes = [math]::Round(($sizes | Measure-Object WorkingSetPrivate -Sum).Sum / 1MB); Processes = $ids.Count }
+}
+
 $app = Start-Process $exe -PassThru
 Wait-For "la app atiende" { Test-Log "Escuchando en el puerto" }
 Wait-For "el panel se dibuja" { Test-Log "La interfaz está lista" }
@@ -31,6 +69,20 @@ $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $picture = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
 [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
 $picture.Save((Join-Path $PWD $Shot))
+
+$open = Get-Megabytes $app.Id
+Write-Host "Abierta: $($open.Megabytes) MB en $($open.Processes) procesos."
+$panel = [Windows]::Panel($app.Id)
+if ($panel -eq [IntPtr]::Zero) { throw "El panel no está a la vista" }
+[Windows]::Minimize($panel)
+Wait-For "minimizada desaparece de la barra de tareas" { [Windows]::Panel($app.Id) -eq [IntPtr]::Zero }
+Wait-For "escondida suelta el visor web" { (Get-Megabytes $app.Id).Processes -eq 1 }
+Start-Sleep -Seconds 8
+$hidden = Get-Megabytes $app.Id
+Write-Host "Escondida: $($hidden.Megabytes) MB en $($hidden.Processes) procesos."
+if ($app.HasExited -or $hidden.Megabytes -gt 25) { throw "Escondida debía seguir viva y ligera" }
+Start-Process $exe -ArgumentList "show" -Wait
+Wait-For "vuelve a la vista" { [Windows]::Panel($app.Id) -ne [IntPtr]::Zero }
 
 $send = Start-Process $exe -ArgumentList "send", "--pick", "`"$((Resolve-Path README.md).Path)`"" -Wait -PassThru
 if ($send.ExitCode -ne 0) { throw "El clic derecho no pudo hablar con la app ($($send.ExitCode))" }

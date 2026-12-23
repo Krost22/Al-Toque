@@ -6,7 +6,7 @@ import { bytes, count, duration, files } from '/comun/format.js';
 import { Icon } from '/comun/icons.js';
 import { kindIcon } from '/comun/kinds.js';
 import { Button, Check, Path, Safe, openMenu } from '/comun/widgets.js';
-import { call, corner, offers, pairing, people, tell, transfers } from './bridge.js';
+import { call, corner, me, offers, pairing, people, tell, transfers } from './bridge.js';
 import { Compare } from './connect.js';
 import { phone } from './host.js';
 import { AnyRow, isBad, isGood } from './transfers.js';
@@ -169,7 +169,21 @@ function Copy({ card, hovering }) {
   </article>`;
 }
 
-const CARDS = { offer: Offer, pairing: Pair, message: Message, transfer: Transfer, copy: Copy };
+// ── Dónde quedó la app ──────────────────────────────────────────────────────────
+
+/** La primera vez que se esconde el panel: quien no lo vea en la barra de tareas creería que se cerró. */
+function Hidden({ card, hovering }) {
+  const { platform } = me.use();
+  useLeave(card.key, 12_000, hovering);
+  const where = {
+    windows: t('Para abrirlo, toca su ícono en la flechita, junto al reloj.', 'To open it, click its icon in the little arrow next to the clock.'),
+    macos: t('Para abrirlo, toca su ícono en la barra de menús o en el Dock.', 'To open it, click its icon in the menu bar or the Dock.'),
+  }[platform] ?? t('Para abrirlo, toca su ícono junto al reloj.', 'To open it, click its icon next to the clock.');
+  return html`<article class="card"><header class="card-head"><img src="/comun/logo.svg" width="44" height="44" alt="" />
+    <div class="grow"><h2>${t('Al Toque sigue encendido', 'Al Toque is still on')}</h2><p class="hint">${where}</p></div><${Close} id=${card.key} /></header></article>`;
+}
+
+const CARDS = { offer: Offer, pairing: Pair, message: Message, transfer: Transfer, copy: Copy, hidden: Hidden };
 
 /** En el teléfono, arriba, como cualquier aviso. Con la app fuera de la vista no se van solas: son los avisos del sistema. */
 export function HeadsUp() {

@@ -47,6 +47,8 @@ pub fn firewall_setup(_port: u16, _public: bool) -> bool {
     false
 }
 
+pub fn trim() {}
+
 /// Lanza un programa y no lo espera.
 pub fn launch(program: &str, arguments: &[&OsStr]) -> io::Result<()> {
     let mut child =

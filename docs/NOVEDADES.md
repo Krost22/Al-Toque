@@ -11,6 +11,8 @@ compañeros, chats y ajustes se quedan como están.
 - La misma interfaz en la computadora y en el teléfono.
 - La conversación se puede fijar en una esquina de la pantalla, y ahí mismo ves las fotos y respondes.
 - Claro u oscuro según tu sistema, o como prefieras.
+- Al esconderla deja libre la barra de tareas: queda en su ícono, junto al reloj, y sigue recibiendo.
+- Ligera: escondida se queda en unos pocos megas de memoria, y al abrirla sigue donde estaba.
 
 **Versión servidor**
 

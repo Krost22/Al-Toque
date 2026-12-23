@@ -32,7 +32,8 @@ function Content({ item, url, onFail }) {
     case 'image':
       return html`<img src=${url} alt=${item.name} onError=${onFail} />`;
     case 'video':
-      return html`<video src=${url} controls autoplay onError=${onFail} />`;
+      // De un formato que no se conoce puede oírse el sonido y no verse nada.
+      return html`<video src=${url} controls autoplay onError=${onFail} onLoadedMetadata=${e => e.currentTarget.videoWidth || onFail()} />`;
     case 'audio':
       return html`<div class="viewer-audio"><${Icon} name="music" size="64" stroke="1.25" /><audio src=${url} controls autoplay onError=${onFail} /></div>`;
     case 'pdf':

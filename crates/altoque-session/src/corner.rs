@@ -24,7 +24,7 @@ pub struct CopyView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
-    /// "offer:…", "pairing:…", "message:…", "transfer:…" o "copy:".
+    /// "offer:…", "pairing:…", "message:…", "transfer:…", "copy:" o "hidden:".
     pub key: String,
     pub kind: &'static str,
     pub id: String,
@@ -51,6 +51,11 @@ impl Card {
 
     pub fn transfer(id: &str) -> Self {
         Self::new("transfer", id)
+    }
+
+    /// Dónde quedó la app al esconder su ventana.
+    pub fn hidden() -> Self {
+        Self::new("hidden", "")
     }
 
     pub fn copy(view: CopyView) -> Self {

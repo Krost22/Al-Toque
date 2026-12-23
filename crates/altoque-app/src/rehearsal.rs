@@ -4,7 +4,7 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use altoque_core::{log, paths};
 
@@ -19,6 +19,11 @@ pub fn is_on() -> bool {
 /// Las copias de un ensayo se encuentran entre ellas, y no con las de otro que corra a la vez.
 pub fn port() -> Option<u16> {
     std::env::var(VARIABLE).ok().filter(|_| is_on())?.parse().ok()
+}
+
+/// Cuánto se conserva una ventana que ya no se ve: en un ensayo, los milisegundos de `ALTOQUE_SUELTA`.
+pub fn keep() -> Option<Duration> {
+    std::env::var("ALTOQUE_SUELTA").ok().filter(|_| is_on())?.parse().ok().map(Duration::from_millis)
 }
 
 /// Deja anotado lo que se habría abierto.

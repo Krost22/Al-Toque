@@ -32,6 +32,16 @@ pub enum Fallen {
     Whole,
 }
 
+/// Cuánta atención recibe una ventana: de eso depende cuánta memoria se le deja a su página.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum Care {
+    Used,
+    /// Se ve, pero hace rato que nadie la usa.
+    Idle,
+    Unseen,
+}
+
 /// Compañero que aparece en el menú del clic derecho.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuPeer {

@@ -1,6 +1,6 @@
 // El puente con el programa: pedirle cosas y enterarse de lo que cambia.
 
-import { setLanguage, setReduced, shared, t } from '/comun/core.js';
+import { QUIET, SIGNS, setLanguage, setReduced, shared, t, unused } from '/comun/core.js';
 import { reason } from '/comun/errors.js';
 import { capital } from '/comun/format.js';
 import { attempt } from '/comun/widgets.js';
@@ -58,6 +58,25 @@ function receive(name, value) {
   topics[name].set(value);
 }
 
+/** Una ventana olvidada le devuelve su memoria al sistema hasta que la vuelvan a usar. */
+function restWhenUnused() {
+  let resting = false;
+  const check = () => {
+    const left = QUIET - unused();
+    if (left > 0) return setTimeout(check, left);
+    resting = true;
+    core.invoke('attended', { on: false });
+  };
+  const wake = () => {
+    if (!resting) return;
+    resting = false;
+    core.invoke('attended', { on: true });
+    setTimeout(check, QUIET);
+  };
+  for (const sign of SIGNS) addEventListener(sign, wake, { passive: true });
+  setTimeout(check, QUIET);
+}
+
 /** Trae los temas que usa esta página, la dibuja y avisa que ya puede mostrarse la ventana. */
 export async function start(names, draw) {
   document.documentElement.classList.toggle('is-phone', phone);
@@ -73,6 +92,7 @@ export async function start(names, draw) {
   draw();
   await document.fonts.ready;
   setTimeout(() => core.invoke('ready'), 30);
+  if (!phone) restWhenUnused();
 }
 
 /** Mover la ventana desde su cabecera. */

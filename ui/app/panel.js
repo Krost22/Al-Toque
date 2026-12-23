@@ -43,6 +43,8 @@ function Panel() {
       go('');
     });
     onEvent('go', to => go(...to.split('/').filter(Boolean)));
+    // Lleva un rato escondido: se puede soltar, y volverá a esta misma página.
+    onEvent('rest', () => document.hidden && settled() && tell('let_go', { route: location.hash.slice(1) }));
     onEvent('refused', () => toast(t('El servidor de tu red no permite recibir de cualquiera.', "Your network's server doesn't allow receiving from everyone."), { kind: 'error' }));
   }, []);
   useEvent(window, 'keydown', event => {
@@ -53,6 +55,14 @@ function Panel() {
   if (!mine.settings.welcomeDone) return html`<div class="window"><${Welcome} mine=${mine} /></div>`;
   return html`<div class="window"><${Page} page=${page} rest=${rest} /></div>`;
 }
+
+/** Si no hay nada a medias: ni un texto sin enviar, ni una pregunta abierta, ni la bienvenida. */
+const settled = () =>
+  !document.querySelector('dialog[open], .menu, .welcome') &&
+  [...document.querySelectorAll('textarea, input[type="text"]')].every(field => !field.value);
+
+/** Android lo pregunta antes de soltar la página con la app detrás. */
+window.altoqueSettled = settled;
 
 /** El gesto de volver del teléfono: lo que en el escritorio hace Esc. */
 window.altoqueBack = () => {

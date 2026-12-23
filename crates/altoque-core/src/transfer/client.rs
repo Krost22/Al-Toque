@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio::task::{JoinSet, spawn_blocking};
 
-use super::server::{LAST_WORD, OFFER_TIMEOUT};
+use super::server::OFFER_TIMEOUT;
 use super::{Manifest, OutgoingFile, TransferInfo, TransferState, lent};
 use crate::discovery::code::ConnectionCode;
 use crate::error::{Code, ConnectFailure, Error, Result, codes, known_code};
@@ -334,39 +334,7 @@ impl TransferClient {
             let conn = self.connect(target, Some(control.remote_key.clone())).await?;
             running.spawn(send_files(conn, queue.clone(), progress.clone(), *self.chunk_delay.lock()));
         }
-        let watch = watch_control(control, &progress.info);
-        tokio::pin!(watch);
-        let mut watching = true;
-        let mut failure = None;
-        loop {
-            tokio::select! {
-                joined = running.join_next() => match joined {
-                    None => break,
-                    Some(Ok(Err(error))) => {
-                        failure.get_or_insert(error);
-                        running.abort_all();
-                    }
-                    Some(_) => {}
-                },
-                remote = &mut watch, if watching => {
-                    watching = false;
-                    if let Some(error) = remote {
-                        failure.get_or_insert(error);
-                        running.abort_all();
-                    }
-                }
-            }
-        }
-        let Some(failure) = failure else { return Ok(()) };
-        // Si el receptor canceló, su aviso por el canal de control llega casi a la vez que el corte de datos.
-        if watching
-            && failure.is_connection_loss()
-            && let Ok(Some(reason)) = tokio::time::timeout(LAST_WORD, &mut watch).await
-            && reason.to_code() == codes::CANCELLED
-        {
-            return Err(reason);
-        }
-        Err(failure)
+        settle(running, watch_control(control, &progress.info)).await
     }
 
     /// Comprueba que el puerto responde y devuelve quién contesta (para "Conectar por IP").
@@ -405,6 +373,45 @@ async fn read_decision(conn: &PeerConnection, offer: &Offer) -> Result<Decision>
         return Err(Error::Transfer { code, detail: decision.missing_bytes.map(|m| m.to_string()) });
     }
     Ok(decision)
+}
+
+/// Espera a las conexiones de datos; la primera falla corta las demás. Si el receptor canceló, eso es lo que pasó, aunque el corte
+/// de los datos se note antes que su aviso: los dos llegan casi a la vez.
+async fn settle(mut running: JoinSet<Result<()>>, watch: impl Future<Output = Option<Error>>) -> Result<()> {
+    let explains = |reason: &Error, failure: &Error| failure.is_connection_loss() && reason.to_code() == codes::CANCELLED;
+    tokio::pin!(watch);
+    let mut watching = true;
+    let mut failure: Option<Error> = None;
+    loop {
+        tokio::select! {
+            joined = running.join_next() => match joined {
+                None => break,
+                Some(Ok(Err(error))) => {
+                    failure.get_or_insert(error);
+                    running.abort_all();
+                }
+                Some(_) => {}
+            },
+            remote = &mut watch, if watching => {
+                watching = false;
+                if let Some(error) = remote {
+                    if failure.as_ref().is_none_or(|failure| explains(&error, failure)) {
+                        failure = Some(error);
+                    }
+                    running.abort_all();
+                }
+            }
+        }
+    }
+    let Some(failure) = failure else { return Ok(()) };
+    if watching
+        && failure.is_connection_loss()
+        && let Ok(Some(reason)) = tokio::time::timeout(Duration::from_secs(1), &mut watch).await
+        && explains(&reason, &failure)
+    {
+        return Err(reason);
+    }
+    Err(failure)
 }
 
 /// Vigila el canal de control durante la transferencia: `None` si el receptor se despidió bien.
@@ -642,5 +649,26 @@ impl std::io::Write for HashWriter<'_> {
 
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn told(cut: Error, notice: Error) -> Code {
+        let mut running = JoinSet::new();
+        running.spawn(async { Err(cut) });
+        // Los dos quedan listos a la vez: cuál se mira antes es cosa de suerte.
+        tokio::task::yield_now().await;
+        settle(running, async { Some(notice) }).await.unwrap_err().to_code()
+    }
+
+    #[tokio::test]
+    async fn si_el_receptor_cancelo_se_dice_aunque_el_corte_se_note_antes() {
+        for _ in 0..100 {
+            assert_eq!(told(Error::Closed, Error::code(codes::CANCELLED)).await, codes::CANCELLED);
+            assert_eq!(told(Error::Closed, Error::Closed).await, codes::UNREACHABLE);
+        }
     }
 }

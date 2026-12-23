@@ -54,6 +54,45 @@ async fn aguanta_varios_cortes_seguidos() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn lo_que_se_cancela_no_vuelve_a_llegar() {
+    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&laura, &andres).await;
+    make_quick(&laura);
+    let big = laura.write("video.mp4", 40 << 20);
+    // Varias veces: el corte de los datos y el aviso llegan casi a la vez, y no siempre en el mismo orden.
+    for turn in 0..8 {
+        let info = laura.agent.begin_send(trusted(&andres), vec![big.clone()], None);
+        until("empieza a llegar", || andres.seen().started.get(turn).is_some_and(|t| t.transferred() > 0)).await;
+        let incoming = andres.seen().started[turn].clone();
+        incoming.cancel.cancel();
+        finished(&info).await;
+        assert_eq!(info.state(), TransferState::Cancelled, "{:?}", info.details());
+    }
+    assert!(!laura.seen().states.contains(&TransferState::Reconnecting));
+    assert_eq!(andres.seen().started.len(), 8);
+    until("no queda nada a medias", || andres.inbox_names().is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelar_durante_un_corte_tambien_vale() {
+    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&laura, &andres).await;
+    make_quick(&laura);
+    *laura.agent.client.reconnect_delays.lock() = vec![Duration::from_millis(700); 4];
+    let info = laura.agent.begin_send(trusted(&andres), vec![laura.write("video.mp4", 40 << 20)], None);
+    until("va por la mitad", || info.transferred() > 12 * MIB).await;
+    let incoming = andres.seen().started[0].clone();
+    andres.agent.server.drop_connections();
+    until("Andrés nota el corte", || incoming.state() == TransferState::Reconnecting).await;
+    // El aviso no puede llegar. Cuando Laura vuelve y quiere seguir, se le dice que no.
+    incoming.cancel.cancel();
+    finished(&info).await;
+    assert_eq!(info.state(), TransferState::Cancelled, "{:?}", info.details());
+    assert_eq!(andres.seen().started.len(), 1);
+    until("no queda nada a medias", || andres.inbox_names().is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn si_el_emisor_no_vuelve_se_descarta_lo_recibido() {
     let (laura, andres) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
     pair(&laura, &andres).await;

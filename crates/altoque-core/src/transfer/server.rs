@@ -33,9 +33,6 @@ use crate::shared::Shared;
 use crate::storage::ReceiveMode;
 
 pub const OFFER_TIMEOUT: Duration = Duration::from_secs(120);
-/// Tras un corte de los datos, cuánto se espera el aviso de que el otro lado canceló. Suele llegar a la vez, pero un equipo muy
-/// ocupado tarda en leerlo.
-pub const LAST_WORD: Duration = Duration::from_secs(3);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const FOREVER: Duration = Duration::from_secs(86_400);
@@ -46,6 +43,7 @@ const MAX_ACTIVE_SESSIONS: usize = 3;
 const MAX_OFFERS_PER_MINUTE: usize = 5;
 /// Un compañero puede mandar muchas cosas seguidas; esto solo frena a un programa que se volvió loco.
 const MAX_FROM_CONTACT: usize = 60;
+const REMEMBERED_CANCELS: usize = 64;
 /// Archivos que se terminan de guardar a la vez por conexión: con miles de archivos chicos, el disco no frena a la red.
 const PARALLEL_SAVES: usize = 8;
 
@@ -66,6 +64,8 @@ pub struct TransferServer {
     listener: Mutex<Option<Listener>>,
     sessions: Mutex<HashMap<String, Arc<ReceiveSession>>>,
     offer_times: Mutex<HashMap<String, VecDeque<Instant>>>,
+    /// Lo que se canceló aquí. Si el emisor no se enteró, creerá que fue un corte y querrá seguir.
+    cancelled: Mutex<VecDeque<String>>,
     park_timeout: Mutex<Duration>,
     stop: CancellationToken,
 }
@@ -80,6 +80,7 @@ impl TransferServer {
             listener: Mutex::new(None),
             sessions: Mutex::default(),
             offer_times: Mutex::default(),
+            cancelled: Mutex::default(),
             park_timeout: Mutex::new(PARK_TIMEOUT),
             stop: CancellationToken::new(),
         });
@@ -140,6 +141,11 @@ impl TransferServer {
         tokio::select! {
             () = session.finished.cancelled() => return,
             () = session.info.cancel.cancelled() => {}
+        }
+        {
+            let mut cancelled = self.cancelled.lock();
+            cancelled.push_front(session.id.clone());
+            cancelled.truncate(REMEMBERED_CANCELS);
         }
         if let Some(control) = session.control() {
             control.try_send(FrameType::Cancel, &session.info.farewell()).await;
@@ -213,6 +219,9 @@ impl TransferServer {
         let offer: Offer = conn.expect(Duration::from_secs(30), &[FrameType::Offer]).await?.parse()?;
         if !base32::is_valid(&offer.session_id, 26) {
             return Err(Error::protocol("identificador de sesión inválido"));
+        }
+        if self.cancelled.lock().contains(&offer.session_id) {
+            return decline(conn, &offer, codes::CANCELLED, None).await;
         }
         // El emisor vuelve tras un corte con la misma sesión: se sigue desde donde quedó, sin volver a preguntar.
         if offer.resume == Some(true) && trusted {
@@ -517,7 +526,7 @@ impl TransferServer {
             Err(Error::Closed) if session.can_park => {}
             Err(Error::Closed) => {
                 // Un momento por si el emisor avisó que cancelaba: el aviso llega casi a la vez que el corte.
-                let _ = tokio::time::timeout(LAST_WORD, session.finished.cancelled()).await;
+                let _ = tokio::time::timeout(Duration::from_millis(1500), session.finished.cancelled()).await;
                 session.fail(codes::UNREACHABLE, None);
             }
             Err(error) => session.fail(error.to_code(), Some(error.to_string())),

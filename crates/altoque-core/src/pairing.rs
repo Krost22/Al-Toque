@@ -251,12 +251,19 @@ impl PairingService {
 
     /// Si esa persona ya pidió conectarse, no hay que pedírselo: espera a ver en qué queda. `None` si no hay nada en curso.
     pub async fn follow(&self, peer: &str) -> Option<PairingOutcome> {
+        let asked = Utc::now();
         self.expect(peer);
-        self.join(peer).await
+        self.join(peer, asked).await
     }
 
-    /// Espera a que termine lo que haya en curso con esa persona, si hay algo.
-    async fn join(&self, peer: &str) -> Option<PairingOutcome> {
+    /// ¿Quedó conectada esa persona después de `asked`?
+    pub fn paired_since(&self, peer: &str, asked: DateTime<Utc>) -> bool {
+        self.shared.trust.find(peer).is_some_and(|p| p.paired_at >= asked)
+    }
+
+    /// Espera a que termine lo que haya en curso con esa persona, si hay algo. Lo del otro lado pudo empezar y terminar mientras
+    /// aquí se marcaba: si ya quedaron conectadas, es eso.
+    async fn join(&self, peer: &str, asked: DateTime<Utc>) -> Option<PairingOutcome> {
         let current = || self.state.lock().attempts.iter().rev().find(|a| a.peer == peer && !a.dropped.is_cancelled()).cloned();
         let mut outcome = None;
         while outcome != Some(PairingOutcome::Paired)
@@ -264,14 +271,15 @@ impl PairingService {
         {
             outcome = Some(attempt.ended().await);
         }
-        outcome
+        if self.paired_since(peer, asked) { Some(PairingOutcome::Paired) } else { outcome }
     }
 
-    /// Anota un intento que empieza aquí, salvo que ya haya otro con esa persona.
+    /// Anota un intento que empieza aquí, salvo que ya no se quiera conectar con esa persona o ya haya otro con ella.
     fn begin(&self, peer: &str) -> Option<Running<'_>> {
         let mut state = self.state.lock();
+        let wanted = state.expected_until.get(peer).is_some_and(|until| *until > Instant::now());
         let busy = state.attempts.iter().any(|a| a.peer == peer && !a.dropped.is_cancelled());
-        (!busy).then(|| self.run(&mut state, Attempt::new(peer, true)))
+        (wanted && !busy).then(|| self.run(&mut state, Attempt::new(peer, true)))
     }
 
     fn run(&self, state: &mut State, attempt: Arc<Attempt>) -> Running<'_> {
@@ -423,11 +431,17 @@ impl PairingService {
     /// Lado iniciador: pide conectarse a un equipo con «Conectar» abierto o que acepta solicitudes. Si esa persona ya lo pidió, o lo
     /// pide a la vez, es lo mismo: vuelve cuando quedan conectados o no hay más que esperar.
     pub async fn pair_with(&self, addr: SocketAddrV4, expected_id: Option<String>) -> PairingOutcome {
+        let asked = Utc::now();
         if let Some(peer) = &expected_id
             && let Some(outcome) = self.follow(peer).await
         {
             return outcome;
         }
+        self.dial(addr, expected_id, asked).await
+    }
+
+    /// Llama a ese equipo por lo que se pidió en `asked`: si desde entonces ya se conectaron, no se vuelve a preguntar.
+    pub async fn dial(&self, addr: SocketAddrV4, expected_id: Option<String>, asked: DateTime<Utc>) -> PairingOutcome {
         let accept = {
             let expected = expected_id.clone();
             Arc::new(move |key: &[u8]| expected.as_deref().is_none_or(|id| keys::device_id(key) == id))
@@ -440,7 +454,7 @@ impl PairingService {
                 let outcome = if rejected { PairingOutcome::NotPairing } else { PairingOutcome::Failed };
                 // Puede que a ese equipo no se llegue y él sí llegue a este.
                 return match &expected_id {
-                    Some(peer) => self.join(peer).await.unwrap_or(outcome),
+                    Some(peer) => self.join(peer, asked).await.unwrap_or(outcome),
                     None => outcome,
                 };
             }
@@ -450,10 +464,9 @@ impl PairingService {
             self.expect(&peer);
         }
         // Mientras se marcaba pudo arrepentirse, o llegar la solicitud del otro lado.
-        let mine = if self.expects(&peer) { self.begin(&peer) } else { None };
-        let Some(mine) = mine else {
+        let Some(mine) = self.begin(&peer) else {
             conn.close().await;
-            return self.join(&peer).await.unwrap_or(PairingOutcome::Failed);
+            return self.join(&peer, asked).await.unwrap_or(PairingOutcome::Failed);
         };
         let outcome = tokio::select! {
             outcome = self.initiate(&conn, &mine.attempt) => outcome.unwrap_or(PairingOutcome::Failed),
@@ -465,7 +478,7 @@ impl PairingService {
             return outcome;
         }
         // Si se dejó por el del otro lado, o el de aquí no se admitió y el suyo sí, sigue ese.
-        self.join(&peer).await.unwrap_or(outcome)
+        self.join(&peer, asked).await.unwrap_or(outcome)
     }
 
     async fn initiate(&self, conn: &PeerConnection, mine: &Attempt) -> Result<PairingOutcome> {

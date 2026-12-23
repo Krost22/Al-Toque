@@ -77,7 +77,12 @@ impl TestAgent {
     }
 
     pub async fn stop(&self) {
+        let port = self.agent.server.port();
         self.agent.shutdown().await;
+        // Se suelta un instante después. En la app, al terminar el programa.
+        if let Some(port) = port {
+            until("suelta el puerto", || TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()).await;
+        }
     }
 
     /// Cierra el agente y lo vuelve a abrir con sus mismos datos, como reiniciar la PC; si se quiere, en otro puerto.
@@ -212,9 +217,13 @@ pub async fn pair(a: &TestAgent, b: &TestAgent) {
 
 /// Sin descubrimiento: cada uno se entera de dónde está el otro como si llegara su anuncio.
 pub fn introduce(who: &TestAgent, other: &TestAgent) {
+    announce(who, other.id(), other.addr());
+}
+
+pub fn announce(who: &TestAgent, id: &str, addr: SocketAddrV4) {
     who.agent.shared.peers.on_hint(Hint {
-        device_id: other.id().into(),
-        addr: other.addr(),
+        device_id: id.into(),
+        addr,
         alias: None,
         os: Some("linux".into()),
         avatar: None,

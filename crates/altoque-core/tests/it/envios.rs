@@ -1,7 +1,7 @@
 //! Dos agentes de verdad enviándose archivos por TLS.
 
 use std::collections::HashSet;
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -184,14 +184,12 @@ async fn si_el_codigo_no_coincide_nadie_queda_conectado() {
     assert_eq!(a.agent.pairing.pair_with(b.addr(), None).await, PairingOutcome::NotPairing);
     a.seen().confirm = Some(true);
     b.seen().confirm = Some(false);
-    b.agent.open_pairing();
-    assert_eq!(a.agent.pairing.pair_with(b.addr(), None).await, PairingOutcome::RemoteRejected);
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(a.agent.shared.trust.all().is_empty() && b.agent.shared.trust.all().is_empty());
     // A los tres fallos se bloquea un rato.
-    for _ in 0..2 {
+    for times in 1..=3 {
         b.agent.open_pairing();
-        a.agent.pairing.pair_with(b.addr(), None).await;
+        assert_eq!(a.agent.pairing.pair_with(b.addr(), None).await, PairingOutcome::RemoteRejected);
+        until("en el de Andrés también termina", || b.seen().paired.len() == times).await;
+        assert!(a.agent.shared.trust.all().is_empty() && b.agent.shared.trust.all().is_empty());
     }
     b.agent.open_pairing();
     assert_eq!(a.agent.pairing.pair_with(b.addr(), None).await, PairingOutcome::Locked);
@@ -247,6 +245,19 @@ async fn a_un_companero_se_le_manda_por_su_identidad() {
     until("se anota", || a.agent.shared.history.recent(1).iter().any(|h| h.result == "failed" && h.paths.is_some())).await;
 }
 
+/// Su firewall la deja salir pero no deja que entren: se la ve, y no hay forma de entregarle nada.
+#[tokio::test(flavor = "multi_thread")]
+async fn si_se_le_ve_y_no_deja_entrar_se_dice() {
+    let (a, b) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&a, &b).await;
+    let addr = b.addr();
+    b.stop().await;
+    announce(&a, b.id(), addr);
+    let info = a.agent.begin_send(Destination::Peer(b.id().into()), vec![a.write("plano.pdf", 10)], None);
+    until("no hay forma", || info.is_finished()).await;
+    assert_eq!(info.details().error.as_deref(), Some(codes::BLOCKED));
+}
+
 /// En una red que no deja pasar los anuncios, uno escribió la dirección del otro. Desde ahí se mandan cosas en las dos
 /// direcciones, y se reencuentran al volver a abrir la app.
 #[tokio::test(flavor = "multi_thread")]
@@ -282,6 +293,8 @@ async fn en_red_publica_no_se_recibe_hasta_permitirlo() {
         code: None,
         from_cache: false,
     };
+    // El puerto se suelta un instante después de pausarse.
+    until("se cierra", || TcpStream::connect(closed.addr).is_err()).await;
     assert_eq!(a.send(closed, &[a.write("x.txt", 10)]).await.details().error.as_deref(), Some(codes::UNREACHABLE));
     // "Recibir igual en esta red".
     b.agent.allow_public_network();

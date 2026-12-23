@@ -81,8 +81,8 @@ fn allow_network(app: &Arc<App>) {
 }
 
 async fn allow_firewall(app: &App) -> Result<bool> {
-    let settings = app.settings();
-    apart(move || system::request_firewall(settings.port(), settings.allow_public_networks)).await
+    let public = app.settings().allow_public_networks;
+    apart(move || system::request_firewall(public)).await
 }
 
 /// Guarda una copia de una foto donde la persona elija.

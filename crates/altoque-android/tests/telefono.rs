@@ -182,6 +182,7 @@ async fn se_eligen_fotos_y_llegan_sin_copiarlas() {
     on.phone.tell(News::Picked { items: vec![on.item("gato.png", PHOTO), on.item("gato.png", b"no es una foto")] });
     assert_eq!(choosing.await.unwrap(), true);
     until("llegan las dos", || on.at_pc("gato (1).png").exists()).await;
+    until("se anota", || !on.phone.session.shown().is_empty()).await;
     let sent = on.phone.session.shown().pop().unwrap();
     until("termina", || sent.is_finished()).await;
     assert_eq!(sent.state(), TransferState::Completed);
@@ -279,7 +280,8 @@ async fn los_avisos_salen_solo_cuando_no_se_mira() {
     let arrived = || on.asked.last("notice").filter(|n| n["channel"] == "recibidos");
     until("avisa de que llegó", || arrived().is_some()).await;
     assert_eq!(arrived().unwrap()["title"], "PC te envió factura.pdf");
-    assert_eq!(on.asked.last("received").unwrap().as_array().unwrap().len(), 1);
+    let published = || on.asked.last("received").and_then(|files| files.as_array().map(Vec::len));
+    until("sale en la galería", || published() == Some(1)).await;
 
     // Al abrir la app se quitan, y lo que pase después se ve en la página.
     on.phone.tell(News::Seen { open: true, focused: true });

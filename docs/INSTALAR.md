@@ -117,6 +117,8 @@ Lo recibido queda en *Descargas › Al Toque*.
 1. **Actualicen los dos.** Antes de la 0.3.1 fallaba si ambos pulsaban **Conectar** a la vez, o si se insistía con quien no había
    respondido.
 2. **Que lo pida la otra persona.** Un firewall puede dejar pasar en un solo sentido: que toque **Conectar** junto a tu nombre.
+   Si así funciona, en el equipo al que no se llegaba pulsen *Ajustes → Red e identidad → Firewall de Windows → Permitir*: sin
+   eso no le llegarán los archivos.
 3. **¿Ya eran compañeros?** Si alguien reinstaló su equipo o quitó al otro, clic derecho en la persona → **Volver a conectar**.
 4. **¿Sigue igual?** El archivo `altoque.log` del equipo que no responde dice qué pasó. Está en `AlToque.data\logs` junto al
    programa en la versión portable, y en `%APPDATA%\AlToque\logs` en la instalada.

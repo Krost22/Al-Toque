@@ -205,10 +205,10 @@ pub fn is_public_network() -> bool {
 }
 
 /// Pide permiso de administrador una vez y agrega las reglas del firewall. Falso si la persona no lo autorizó.
-pub fn request_firewall(port: u16, public: bool) -> bool {
+pub fn request_firewall(public: bool) -> bool {
     let Some(exe) = super::exe() else { return false };
     let (verb, file) = (wide("runas"), wide(exe));
-    let arguments = wide(format!("firewall-setup {port}{}", if public { " public" } else { "" }));
+    let arguments = wide(if public { "firewall-setup public" } else { "firewall-setup" });
     let mut request = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS,
@@ -232,7 +232,7 @@ pub fn request_firewall(port: u16, public: bool) -> bool {
 }
 
 /// Se ejecuta ya como administrador. Redes privadas y de dominio; las públicas solo si se pidió.
-pub fn firewall_setup(port: u16, public: bool) -> bool {
+pub fn firewall_setup(public: bool) -> bool {
     let Some(exe) = super::exe() else { return false };
     let profiles = if public { "private,domain,public" } else { "private,domain" };
     let netsh = |arguments: String| {
@@ -242,7 +242,8 @@ pub fn firewall_setup(port: u16, public: bool) -> bool {
             .status()
             .is_ok_and(|status| status.success())
     };
-    [("TCP", port), ("UDP", info::DISCOVERY_PORT)].into_iter().fold(true, |ok, (protocol, port)| {
+    // El de TCP puede ser cualquiera: si el suyo está ocupado, la app escucha en otro. La regla solo vale para este programa.
+    [("TCP", "any".into()), ("UDP", info::DISCOVERY_PORT.to_string())].into_iter().fold(true, |ok, (protocol, port)| {
         let name = format!("name=\"{} ({protocol})\"", info::NAME);
         netsh(format!("advfirewall firewall delete rule {name}"));
         netsh(format!(

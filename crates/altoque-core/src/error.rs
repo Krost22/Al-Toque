@@ -27,6 +27,8 @@ pub mod codes {
     pub const PAIRING_LOCKED: &str = "E_PAIRING_LOCKED";
     pub const TIMEOUT: &str = "E_TIMEOUT";
     pub const SKIPPED: &str = "E_SKIPPED";
+    /// Está a la vista, pero no hay forma de entrar en su equipo: casi siempre es un firewall. Se anota aquí, no viaja.
+    pub const BLOCKED: &str = "E_BLOCKED";
 
     /// Una regla del servidor de la red no permite ese envío.
     pub const RULES: &str = "E_RULES";

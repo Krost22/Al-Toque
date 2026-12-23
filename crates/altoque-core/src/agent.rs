@@ -262,7 +262,9 @@ impl Agent {
             && (self.shared.effective_mode() != ReceiveMode::Nobody || self.pairing.is_window_open());
         if should_listen {
             self.server.listen(self.shared.settings.read(AppSettings::port));
-        } else {
+        }
+        // Quizá se está cerrando la app en este mismo momento.
+        if !should_listen || self.stop.is_cancelled() {
             self.server.stop_listening();
         }
         self.announce();

@@ -56,10 +56,10 @@ function Pairing({ person, onAgain, onClose }) {
       call('leave_pairing', { peer });
     };
   }, []);
-  // Lo pidió la otra persona después de que aquí no saliera.
+  // Lo pidió la otra persona, después de que aquí no saliera o mientras todavía se le buscaba.
   const later = prompt?.outcome;
   useEffect(() => {
-    if (later) setOutcome(now => now && later);
+    if (later) setOutcome(now => (now || later === 'paired' ? later : now));
   }, [later]);
   // No recibía solicitudes, y acaba de abrir «Conectar».
   useEffect(() => {

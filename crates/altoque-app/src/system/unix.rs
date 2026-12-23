@@ -39,11 +39,11 @@ pub fn is_public_network() -> bool {
     false
 }
 
-pub fn request_firewall(_port: u16, _public: bool) -> bool {
+pub fn request_firewall(_public: bool) -> bool {
     false
 }
 
-pub fn firewall_setup(_port: u16, _public: bool) -> bool {
+pub fn firewall_setup(_public: bool) -> bool {
     false
 }
 

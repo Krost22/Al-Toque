@@ -143,6 +143,7 @@ impl TransferClient {
         let run = self.run(target, manifest, &info, relocate, &control);
         let result = info.cancel.clone().run_until_cancelled(run).await.unwrap_or(Err(Error::Cancelled));
         let control = control.into_inner();
+        let in_sight = || info.details().peer_id.and_then(|id| self.shared.peers.resolve(&id)).is_some_and(|(_, online)| online);
         let (state, error) = match result {
             Ok(last_error) => {
                 info.finish(last_error);
@@ -159,6 +160,9 @@ impl TransferClient {
             }
             Err(Error::Connect(ConnectFailure::IdentityMismatch)) if from_cache => {
                 (TransferState::Failed, Some(Error::Connect(ConnectFailure::Unreachable)))
+            }
+            Err(Error::Connect(ConnectFailure::Unreachable)) if in_sight() => {
+                (TransferState::Failed, Some(Error::code(codes::BLOCKED)))
             }
             Err(error) => {
                 let state = match error.to_code().as_ref() {

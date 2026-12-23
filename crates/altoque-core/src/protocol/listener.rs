@@ -60,30 +60,20 @@ impl Drop for Listener {
 }
 
 /// Con `::` atiende IPv6 e IPv4 a la vez.
+///
+/// En Windows va con las opciones de fábrica: otra cuenta no le puede quitar el puerto, y al volver a escuchar es el mismo aunque
+/// siga abierta una conexión que entró por él. Con `SO_EXCLUSIVEADDRUSE` sería otro, que quizá el firewall no deje pasar.
 pub fn bind(ip: IpAddr, port: u16) -> io::Result<TcpListener> {
     let socket = Socket::new(Domain::for_address((ip, port).into()), Type::STREAM, Some(Protocol::TCP))?;
     if ip.is_ipv6() {
         socket.set_only_v6(false)?;
     }
-    #[cfg(windows)]
-    exclusive(&socket)?;
     #[cfg(not(windows))]
     socket.set_reuse_address(true)?;
     socket.set_nonblocking(true)?;
     socket.bind(&SocketAddr::from((ip, port)).into())?;
     socket.listen(128)?;
     TcpListener::from_std(socket.into())
-}
-
-/// Que otro programa no pueda escuchar en el mismo puerto y quedarse con las conexiones.
-#[cfg(windows)]
-fn exclusive(socket: &Socket) -> io::Result<()> {
-    use std::os::windows::io::AsRawSocket;
-    use windows_sys::Win32::Networking::WinSock::{SO_EXCLUSIVEADDRUSE, SOL_SOCKET, setsockopt};
-    let on = 1i32;
-    // SAFETY: el valor es un entero de 4 bytes que vive durante la llamada, con su tamaño exacto.
-    let result = unsafe { setsockopt(socket.as_raw_socket() as _, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (&raw const on).cast(), 4) };
-    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
 async fn accept_loop(listener: TcpListener, config: Arc<ListenerConfig>) {

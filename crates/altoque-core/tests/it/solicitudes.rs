@@ -1,6 +1,6 @@
 //! Conectar en pocos clics: pedir conexión a un equipo cercano sin que abra «Conectar».
 
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,6 +9,7 @@ use altoque_core::pairing::{PairingOutcome, PairingPrompt};
 use altoque_core::protocol::messages::{PairCommit, purposes};
 use altoque_core::protocol::{FrameType, Listener, ListenerConfig, PeerConnection, tls};
 use altoque_core::storage::ReceiveMode;
+use chrono::Utc;
 use tokio::task::JoinHandle;
 
 use crate::comun::*;
@@ -44,6 +45,7 @@ async fn si_las_dos_lo_piden_a_la_vez_quedan_conectadas() {
         let first = ask(&a, &b);
         tokio::time::sleep(Duration::from_millis(lead)).await;
         let second = ask(&b, &a);
+        until("lo piden las dos", || a.agent.pairing.expects(b.id()) && b.agent.pairing.expects(a.id())).await;
         let [on_a, on_b] = same_code(&a, &b).await;
         // Miran el código un momento antes de responder: tiene que seguir siendo ese.
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -65,6 +67,38 @@ async fn pedirlo_a_quien_ya_lo_pidio_es_lo_mismo() {
     on_b.confirm(true);
     on_a.confirm(true);
     assert_eq!((first.await.unwrap(), second.await.unwrap()), (PairingOutcome::Paired, PairingOutcome::Paired));
+    assert_eq!((a.seen().prompts.len(), b.seen().prompts.len()), (1, 1));
+}
+
+/// Un firewall calla la llamada en un sentido. Mientras se espera, la otra persona lo pide y lo confirman: no es que haya fallado.
+#[tokio::test(flavor = "multi_thread")]
+async fn si_se_conectan_mientras_se_marca_ya_estan_conectadas() {
+    let (a, b) = (person("Laura"), person("Andrés"));
+    let silent = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let (agent, id) = (a.agent.clone(), b.id().to_owned());
+    let nobody = SocketAddrV4::new(Ipv4Addr::LOCALHOST, silent.local_addr().unwrap().port());
+    let calling = tokio::spawn(async move { agent.pairing.pair_with(nobody, Some(id)).await });
+    until("la espera", || a.agent.pairing.expects(b.id())).await;
+    let asked = ask(&b, &a);
+    let [on_a, on_b] = same_code(&a, &b).await;
+    on_a.confirm(true);
+    on_b.confirm(true);
+    assert_eq!((calling.await.unwrap(), asked.await.unwrap()), (PairingOutcome::Paired, PairingOutcome::Paired));
+    assert_eq!((a.seen().prompts.len(), b.seen().prompts.len()), (1, 1));
+}
+
+/// Lo pide y, mientras la app busca su equipo, la otra persona también lo pidió y ya está: no se les pregunta otra vez.
+#[tokio::test(flavor = "multi_thread")]
+async fn si_ya_se_conectaron_no_se_vuelve_a_preguntar() {
+    let (a, b) = (person("Laura"), person("Andrés"));
+    let since = Utc::now();
+    assert_eq!(a.agent.pairing.follow(b.id()).await, None);
+    let asked = ask(&b, &a);
+    let [on_a, on_b] = same_code(&a, &b).await;
+    on_a.confirm(true);
+    on_b.confirm(true);
+    assert_eq!(asked.await.unwrap(), PairingOutcome::Paired);
+    assert_eq!(a.agent.pairing.dial(b.addr(), Some(b.id().into()), since).await, PairingOutcome::Paired);
     assert_eq!((a.seen().prompts.len(), b.seen().prompts.len()), (1, 1));
 }
 

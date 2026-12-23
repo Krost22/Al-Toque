@@ -95,7 +95,7 @@ impl App {
         }
         let app = self.clone();
         self.agent.shared.runtime.spawn_blocking(move || {
-            if system::request_firewall(app.settings().port(), true) {
+            if system::request_firewall(true) {
                 app.agent.shared.update_settings(|s| s.public_firewall_rule_added = true);
             }
         });

@@ -37,7 +37,6 @@ pub enum Action {
     },
     Unintegrate,
     Firewall {
-        port: u16,
         public: bool,
     },
     Print(String),
@@ -53,10 +52,7 @@ pub fn parse(arguments: &[String]) -> Action {
         Some("quit") => ask("quit", false),
         Some("clipboard") => ask("clipboard", false),
         Some("unintegrate") => Action::Unintegrate,
-        Some("firewall-setup") => match arguments.get(1).and_then(|p| p.parse().ok()).filter(|p| *p > 0) {
-            Some(port) => Action::Firewall { port, public: arguments.get(2).is_some_and(|a| a == "public") },
-            None => Action::Wrong("Falta el puerto.".into()),
-        },
+        Some("firewall-setup") => Action::Firewall { public: has("public") },
         Some("--version") => {
             Action::Print(format!("{} {} (protocolo {})", info::NAME, info::VERSION, String::from_utf8_lossy(info::ALPN)))
         }
@@ -102,7 +98,7 @@ pub fn execute(action: Action) -> u8 {
             system::leave();
             0
         }
-        Action::Firewall { port, public } => u8::from(!system::firewall_setup(port, public)),
+        Action::Firewall { public } => u8::from(!system::firewall_setup(public)),
         Action::Print(text) => {
             print(&text);
             0
@@ -174,7 +170,7 @@ mod tests {
     fn lo_mal_escrito_se_explica() {
         assert_eq!(action("send"), Action::Wrong("Faltan rutas.".into()));
         assert_eq!(action("send --nada a.txt"), Action::Wrong("Opción desconocida: --nada".into()));
-        assert!(matches!(action("send --to"), Action::Wrong(_)) && matches!(action("firewall-setup x"), Action::Wrong(_)));
+        assert!(matches!(action("send --to"), Action::Wrong(_)));
     }
 
     #[test]
@@ -182,6 +178,7 @@ mod tests {
         assert_eq!(action(""), Action::Run { background: false, restart: false });
         assert_eq!(action("--background --restart"), Action::Run { background: true, restart: true });
         assert!(matches!(action("quit"), Action::Ask { start: false, .. }) && matches!(action("--version"), Action::Print(_)));
-        assert_eq!(action("firewall-setup 45831 public"), Action::Firewall { port: 45831, public: true });
+        assert_eq!(action("firewall-setup"), Action::Firewall { public: false });
+        assert_eq!(action("firewall-setup public"), Action::Firewall { public: true });
     }
 }

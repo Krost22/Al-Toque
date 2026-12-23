@@ -16,9 +16,12 @@ function broken(detail) {
 }
 
 /** `detail`: con una regla del servidor, cuál fue. `os`: el sistema del otro equipo, si se sabe. */
-export const reason = (code, detail, os) =>
-  ({
+export const reason = (code, detail, os) => {
+  // Un teléfono con la app cerrada está en la red, pero dormido.
+  const asleep = os === 'android' && t('que abra Al Toque en su teléfono', 'ask them to open Al Toque on their phone');
+  return {
     E_ACCEPT_TIMEOUT: t('nadie respondió a tiempo', 'nobody answered in time'),
+    E_BLOCKED: asleep || t('puede que el firewall de su equipo no lo deje entrar', "the firewall on their device may be blocking it"),
     E_BUSY: t('el otro equipo tenía demasiado a la vez', 'the other device had too much going on'),
     E_CANCELLED: t('se canceló', 'it was cancelled'),
     E_DECLINED: t('no lo aceptaron', 'it was declined'),
@@ -35,6 +38,6 @@ export const reason = (code, detail, os) =>
     E_STOPPED: t('lo detuvo quien administra el servidor', "the server's admin stopped it"),
     E_TIMEOUT: t('se perdió la conexión', 'the connection was lost'),
     E_TOO_LARGE: t('el nombre o el envío era demasiado grande', 'the name or the transfer was too large'),
-    // Un teléfono con la app cerrada está en la red, pero dormido.
-    E_UNREACHABLE: os === 'android' ? t('que abra Al Toque en su teléfono', 'ask them to open Al Toque on their phone') : t('el otro equipo no responde', "the other device isn't answering"),
-  })[code] || t(`algo falló (${code})`, `something failed (${code})`);
+    E_UNREACHABLE: asleep || t('el otro equipo no responde', "the other device isn't answering"),
+  }[code] || t(`algo falló (${code})`, `something failed (${code})`);
+};

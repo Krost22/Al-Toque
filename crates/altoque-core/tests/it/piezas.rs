@@ -1,6 +1,6 @@
 //! Piezas sueltas: nombres, planes de recepción, tramas, códigos, almacenes de datos y anuncios.
 
-use std::net::SocketAddrV4;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use altoque_core::discovery::{Advert, DiscoveryHandler, DiscoveryService, Hint, 
 use altoque_core::pairing::compute_code;
 use altoque_core::paths::AppPaths;
 use altoque_core::protocol::messages::{ErrorMessage, FileResult, Hello, Offer, OfferFile, caps, purposes};
-use altoque_core::protocol::{FrameReader, FrameType, FrameWriter};
+use altoque_core::protocol::{FrameReader, FrameType, FrameWriter, bind};
 use altoque_core::security::{
     DeviceIdentity, FilePermissions, Sealer, SecretProtector, base32, default_protector, keys, random_bytes, visuals,
 };
@@ -289,6 +289,18 @@ async fn el_json_es_estricto() {
     for bad in [r#"{"fileId":"1","ok":true,"admin":true}"#, r#"{"ok":true}"#, r#"{"fileId":null,"ok":true}"#] {
         assert!(matches!(parse(bad).await, Err(Error::Protocol(_))), "{bad}");
     }
+}
+
+/// Al dejar de recibir y volver, aunque siga abierta una conexión que entró por él: un firewall puede dejar pasar solo ese.
+#[tokio::test]
+async fn se_vuelve_a_escuchar_en_el_mismo_puerto() {
+    let everywhere = Ipv4Addr::UNSPECIFIED.into();
+    let listener = bind(everywhere, 0).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let _open = tokio::try_join!(tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)), listener.accept()).unwrap();
+    assert!(bind(everywhere, port).is_err());
+    drop(listener);
+    bind(everywhere, port).unwrap();
 }
 
 #[test]

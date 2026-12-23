@@ -278,7 +278,11 @@ pub async fn serve(
         Progress::Done => Ok(ServeFile::new(path).oneshot(request).await.expect("ServeFile no falla").map(axum::body::Body::new)),
         Progress::Failed => Err(Failure::gone()),
         Progress::Bytes(_) => {
-            let file = tokio::fs::File::open(part(&path)).await?;
+            // Si acaba de terminar, ya tiene su nombre definitivo.
+            let file = match tokio::fs::File::open(part(&path)).await {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => tokio::fs::File::open(&path).await?,
+                opened => opened?,
+            };
             let stream = follow(file, progress, asset.size);
             Ok(([(header::CONTENT_LENGTH, asset.size.to_string())], axum::body::Body::from_stream(stream)).into_response())
         }

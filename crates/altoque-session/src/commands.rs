@@ -14,6 +14,7 @@ use altoque_core::storage::{ConflictPolicy, groups};
 use altoque_core::text::clean_alias;
 use altoque_core::transfer::{Target, kinds};
 use altoque_core::{Agent, Destination, Error, codes, info};
+use chrono::Utc;
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -364,6 +365,7 @@ fn send_to_found(on: &Arc<Session>, message: Option<String>) -> Result {
 
 /// Pide conectarse con alguien. Vuelve cuando los dos respondieron. `keep`: lo pendiente sale solo al quedar conectados.
 async fn pair(on: &Arc<Session>, peer: &str, keep: bool, message: Option<String>) -> PairingOutcome {
+    let asked = Utc::now();
     on.enter_pairing(peer);
     if keep {
         on.sending.wait_for_pairing(peer, message);
@@ -378,7 +380,9 @@ async fn pair(on: &Arc<Session>, peer: &str, keep: bool, message: Option<String>
     };
     match target {
         // Mientras se le buscaba, quizá se cerró la hoja.
-        Some(target) if on.agent.pairing.expects(peer) => on.agent.pairing.pair_with(target.addr, Some(peer.to_owned())).await,
+        Some(target) if on.agent.pairing.expects(peer) => on.agent.pairing.dial(target.addr, Some(peer.to_owned()), asked).await,
+        // O lo pidió la otra persona, y ya está.
+        _ if on.agent.pairing.paired_since(peer, asked) => PairingOutcome::Paired,
         _ => PairingOutcome::Failed,
     }
 }

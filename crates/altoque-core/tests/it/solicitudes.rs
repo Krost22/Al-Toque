@@ -1,15 +1,182 @@
-//! Conectar en pocos clics: pedir conexión a un equipo cercano sin que abra «Emparejar».
+//! Conectar en pocos clics: pedir conexión a un equipo cercano sin que abra «Conectar».
 
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::Arc;
 use std::time::Duration;
 
 use altoque_core::discovery::Hint;
-use altoque_core::pairing::PairingOutcome;
+use altoque_core::pairing::{PairingOutcome, PairingPrompt};
 use altoque_core::protocol::messages::{PairCommit, purposes};
-use altoque_core::protocol::{FrameType, PeerConnection};
+use altoque_core::protocol::{FrameType, Listener, ListenerConfig, PeerConnection, tls};
 use altoque_core::storage::ReceiveMode;
+use tokio::task::JoinHandle;
 
 use crate::comun::*;
+
+/// Como la app de escritorio: muestra las solicitudes, y responde la persona, no la prueba.
+fn person(alias: &str) -> TestAgent {
+    TestAgent::with(alias, false, true)
+}
+
+fn ask(from: &TestAgent, to: &TestAgent) -> JoinHandle<PairingOutcome> {
+    let (agent, addr, id) = (from.agent.clone(), to.addr(), to.id().to_owned());
+    tokio::spawn(async move { agent.pairing.pair_with(addr, Some(id)).await })
+}
+
+/// Lo que cada una tiene delante, cuando las dos ven el mismo código.
+async fn same_code(a: &TestAgent, b: &TestAgent) -> [Arc<PairingPrompt>; 2] {
+    let last = || [a, b].map(|t| t.seen().prompts.last().cloned());
+    let both = || if let [Some(a), Some(b)] = last() { Some([a, b]) } else { None };
+    until("las dos ven el mismo código", || both().is_some_and(|[a, b]| a.code == b.code)).await;
+    both().unwrap()
+}
+
+fn trust_each_other(a: &TestAgent, b: &TestAgent) -> bool {
+    a.agent.shared.trust.contains(b.id()) && b.agent.shared.trust.contains(a.id())
+}
+
+/// Lo normal cuando dos personas quedan en conectarse: cada una pulsa «Conectar» junto al nombre de la otra.
+#[tokio::test(flavor = "multi_thread")]
+async fn si_las_dos_lo_piden_a_la_vez_quedan_conectadas() {
+    // Según a quién le toque el identificador menor, y con cuánta ventaja, se cruzan de un modo o de otro.
+    for (i, lead) in [0, 0, 0, 1, 2, 5, 10, 20, 50, 200].into_iter().enumerate() {
+        let (a, b) = (person("Laura"), person("Andrés"));
+        let first = ask(&a, &b);
+        tokio::time::sleep(Duration::from_millis(lead)).await;
+        let second = ask(&b, &a);
+        let [on_a, on_b] = same_code(&a, &b).await;
+        // Miran el código un momento antes de responder: tiene que seguir siendo ese.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        on_a.confirm(true);
+        on_b.confirm(true);
+        assert_eq!((first.await.unwrap(), second.await.unwrap()), (PairingOutcome::Paired, PairingOutcome::Paired), "vuelta {i}");
+        assert!(trust_each_other(&a, &b));
+        assert!(!a.agent.pairing.expects_someone() && !b.agent.pairing.expects_someone());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pedirlo_a_quien_ya_lo_pidio_es_lo_mismo() {
+    let (a, b) = (person("Laura"), person("Andrés"));
+    let first = ask(&a, &b);
+    let [on_a, on_b] = same_code(&a, &b).await;
+    let second = ask(&b, &a);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    on_b.confirm(true);
+    on_a.confirm(true);
+    assert_eq!((first.await.unwrap(), second.await.unwrap()), (PairingOutcome::Paired, PairingOutcome::Paired));
+    assert_eq!((a.seen().prompts.len(), b.seen().prompts.len()), (1, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn si_nadie_responde_se_puede_volver_a_pedir() {
+    let (a, b) = (person("Laura"), person("Andrés"));
+    b.agent.pairing.set_answer_time(Duration::from_millis(100));
+    assert_eq!(ask(&a, &b).await.unwrap(), PairingOutcome::RemoteRejected);
+    b.agent.pairing.set_answer_time(LIMIT);
+    a.seen().confirm = Some(true);
+    b.seen().confirm = Some(true);
+    assert_eq!(ask(&a, &b).await.unwrap(), PairingOutcome::Paired);
+    assert_eq!(b.seen().prompts.len(), 2);
+}
+
+/// Aunque se insista varias veces con quien no está delante: que no responda no es un «No», y su equipo sigue atendiendo.
+#[tokio::test(flavor = "multi_thread")]
+async fn insistir_con_quien_no_esta_no_lo_deja_sin_atender() {
+    let (a, b) = (person("Laura"), person("Andrés"));
+    // El tiempo se le acaba antes a quien pide, que avisa como si fuera un «No».
+    a.agent.pairing.set_answer_time(Duration::from_millis(100));
+    b.agent.pairing.set_answer_time(Duration::from_secs(1));
+    for times in 1..=4 {
+        assert_eq!(ask(&a, &b).await.unwrap(), PairingOutcome::Timeout);
+        until("en el de Andrés también se acaba", || b.seen().paired.len() == times).await;
+    }
+    assert!(b.seen().paired.iter().all(|o| *o == PairingOutcome::Timeout) && !b.agent.pairing.is_locked());
+}
+
+/// Quien bloqueó a alguien y después se conecta con esa persona ya no la tiene bloqueada.
+#[tokio::test(flavor = "multi_thread")]
+async fn conectarse_quita_el_bloqueo() {
+    let (a, b) = (person("Laura"), person("Andrés"));
+    b.agent.shared.block(a.id());
+    assert_eq!(ask(&a, &b).await.unwrap(), PairingOutcome::NotPairing);
+    a.seen().confirm = Some(true);
+    b.seen().confirm = Some(true);
+    assert_eq!(ask(&b, &a).await.unwrap(), PairingOutcome::Paired);
+    assert!(!b.agent.shared.is_blocked(a.id()));
+}
+
+/// Se cierra la hoja, o se corta la red, y se vuelve a pedir antes de que el otro lado se entere.
+#[tokio::test(flavor = "multi_thread")]
+async fn al_volver_a_pedirlo_vale_lo_ultimo() {
+    let (a, b) = (person("Laura"), person("Andrés"));
+    let lost = PeerConnection::connect(b.addr().into(), &a.agent.shared.identity, Arc::new(|_| true)).await.unwrap();
+    lost.send(FrameType::Hello, &a.agent.shared.hello(purposes::PAIR)).await.unwrap();
+    lost.expect(LIMIT, &[FrameType::Hello]).await.unwrap();
+    let again = ask(&a, &b);
+    let [on_a, on_b] = same_code(&a, &b).await;
+    on_a.confirm(true);
+    on_b.confirm(true);
+    assert_eq!(again.await.unwrap(), PairingOutcome::Paired);
+    assert_eq!(b.seen().prompts.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn se_atiende_a_varias_personas_a_la_vez() {
+    let b = person("Andrés");
+    let team = ["Laura", "Marta", "Luis"].map(person);
+    let asked = team.each_ref().map(|t| ask(t, &b));
+    until("a Andrés le salen las tres", || b.seen().prompts.len() == 3).await;
+    until("todas ven su código", || team.iter().all(|t| !t.seen().prompts.is_empty())).await;
+    let shown = b.seen().prompts.clone();
+    shown.iter().for_each(|p| p.confirm(true));
+    team.iter().for_each(|t| t.seen().prompts[0].confirm(true));
+    for outcome in asked {
+        assert_eq!(outcome.await.unwrap(), PairingOutcome::Paired);
+    }
+    until("todas confían", || team.iter().all(|t| trust_each_other(t, &b))).await;
+}
+
+/// Un compañero que perdió su lista (reinstaló, o borró a esta persona) puede volver aunque aquí no se vea a nadie nuevo.
+#[tokio::test(flavor = "multi_thread")]
+async fn quien_perdio_su_lista_puede_volver() {
+    let (a, b) = (person("Laura"), person("Andrés"));
+    pair(&a, &b).await;
+    b.agent.update_settings(|s| s.visible_nearby = false);
+    a.agent.forget_peer(b.id()).unwrap();
+    assert!(!trust_each_other(&a, &b));
+    assert_eq!(ask(&a, &b).await.unwrap(), PairingOutcome::Paired);
+    until("vuelven a confiar", || trust_each_other(&a, &b)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn si_se_arrepiente_no_sigue() {
+    let (a, b) = (person("Laura"), person("Andrés"));
+    // Un equipo que contesta la llamada y se queda callado.
+    let silent = {
+        let config = ListenerConfig {
+            identity: b.agent.shared.identity.clone(),
+            alpn: vec![tls::PEER_ALPN],
+            allow_key: Arc::new(|_| true),
+            allow_local: Arc::new(|_| true),
+            handler: Arc::new(|secured| {
+                Box::pin(async move {
+                    tokio::time::sleep(LIMIT).await;
+                    drop(secured);
+                })
+            }),
+        };
+        Listener::start(own_port(), config).unwrap()
+    };
+    let agent = a.agent.clone();
+    let (addr, id) = (SocketAddrV4::new(Ipv4Addr::LOCALHOST, silent.port), b.id().to_owned());
+    let asking = tokio::spawn(async move { agent.pairing.pair_with(addr, Some(id)).await });
+    until("lo espera", || a.agent.pairing.expects(b.id())).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    a.agent.pairing.give_up(b.id());
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), asking).await.unwrap().unwrap(), PairingOutcome::Failed);
+    assert!(!a.agent.pairing.expects(b.id()));
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn un_equipo_cercano_puede_pedir_conectarse() {
@@ -27,7 +194,7 @@ async fn un_equipo_cercano_puede_pedir_conectarse() {
 #[tokio::test(flavor = "multi_thread")]
 async fn quien_no_acepta_solicitudes_no_las_ve() {
     let a = TestAgent::new("Laura");
-    // Sin interfaz para solicitudes, en «Nadie» u oculto: hay que abrir «Emparejar».
+    // Sin interfaz para solicitudes, en «Nadie» u oculto: hay que abrir «Conectar».
     let plain = TestAgent::new("Teléfono");
     assert_eq!(a.agent.pairing.pair_with(plain.addr(), None).await, PairingOutcome::NotPairing);
     let hidden = TestAgent::with("Oculto", false, true);
@@ -41,30 +208,42 @@ async fn quien_no_acepta_solicitudes_no_las_ve() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tras_un_ahora_no_hay_que_esperar() {
-    let (a, b) = (TestAgent::new("Laura"), TestAgent::with("Andrés", false, true));
+async fn tras_un_no_hay_que_esperar() {
+    let (a, b) = (person("Laura"), person("Andrés"));
     a.seen().confirm = Some(true);
     b.seen().confirm = Some(false);
-    assert_eq!(a.agent.pairing.pair_with(b.addr(), None).await, PairingOutcome::RemoteRejected);
+    assert_eq!(ask(&a, &b).await.unwrap(), PairingOutcome::RemoteRejected);
     // Insistir enseguida no vuelve a molestar a Andrés.
-    assert_eq!(a.agent.pairing.pair_with(b.addr(), None).await, PairingOutcome::NotPairing);
+    assert_eq!(ask(&a, &b).await.unwrap(), PairingOutcome::Declined);
     assert_eq!(b.seen().prompts.len(), 1);
-    // Con «Emparejar» abierto a propósito, sí puede.
+    // Con «Conectar» abierto a propósito, sí puede.
     b.agent.open_pairing();
-    assert_eq!(a.agent.pairing.pair_with(b.addr(), None).await, PairingOutcome::RemoteRejected);
+    assert_eq!(ask(&a, &b).await.unwrap(), PairingOutcome::RemoteRejected);
     assert_eq!(b.seen().prompts.len(), 2);
+    b.agent.close_pairing();
+    // Y si Andrés cambia de idea, lo pide él.
+    b.seen().confirm = Some(true);
+    assert_eq!(ask(&b, &a).await.unwrap(), PairingOutcome::Paired);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn solo_unas_pocas_solicitudes_por_minuto() {
-    let b = TestAgent::with("Andrés", false, true);
-    b.seen().confirm = Some(false);
-    for i in 0..4 {
-        let asker = TestAgent::new(&format!("Equipo {i}"));
-        asker.seen().confirm = Some(true);
-        asker.agent.pairing.pair_with(b.addr(), None).await;
+async fn hay_un_tope_de_solicitudes_por_minuto() {
+    let (a, b) = (person("Laura"), person("Andrés"));
+    b.agent.pairing.set_answer_time(Duration::ZERO);
+    let mut outcomes = vec![];
+    for _ in 0..21 {
+        outcomes.push(ask(&a, &b).await.unwrap());
     }
-    assert_eq!(b.seen().prompts.len(), 3);
+    assert_eq!(outcomes.pop(), Some(PairingOutcome::Busy));
+    assert!(outcomes.iter().all(|o| *o == PairingOutcome::RemoteRejected), "{outcomes:?}");
+    // A quien Andrés busca no se le hace esperar.
+    b.agent.pairing.set_answer_time(LIMIT);
+    [&a, &b].iter().for_each(|t| t.seen().prompts.clear());
+    let asked = ask(&b, &a);
+    let [on_a, on_b] = same_code(&a, &b).await;
+    on_a.confirm(true);
+    on_b.confirm(true);
+    assert_eq!(asked.await.unwrap(), PairingOutcome::Paired);
 }
 
 /// Quien se pone en medio puede calcular el código en cuanto ve el número del otro. Si pudiera irse sin mostrar el suyo cuantas
@@ -128,10 +307,12 @@ async fn la_visibilidad_sigue_al_modo_la_red_y_el_ajuste() {
     });
     assert_eq!(state(), (false, false));
 
+    // En una red pública, solo si se confía en ella.
     let cafe = TestAgent::with("En el café", true, true);
-    cafe.agent.update_settings(|s| s.allow_public_networks = true);
     until("nota la red pública", || cafe.agent.shared.is_public_network()).await;
     assert!(!cafe.agent.shared.is_visible_nearby());
+    cafe.agent.allow_public_network();
+    assert!(cafe.agent.shared.accepts_requests());
     // Sin interfaz para avisos, se ve pero no acepta solicitudes.
     let phone = TestAgent::new("Teléfono");
     assert_eq!((phone.agent.shared.is_visible_nearby(), phone.agent.shared.accepts_requests()), (true, false));

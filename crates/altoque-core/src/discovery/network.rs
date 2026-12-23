@@ -14,6 +14,8 @@ pub struct LocalInterface {
     pub name: String,
     pub address: Ipv4Addr,
     pub mask: Ipv4Addr,
+    /// Una VPN, o la red de Docker o de una máquina virtual.
+    pub is_virtual: bool,
 }
 
 impl LocalInterface {
@@ -70,6 +72,11 @@ pub fn listen_address() -> Ipv4Addr {
 }
 
 #[cfg(not(target_os = "android"))]
+fn has_gateway(nic: &Interface) -> bool {
+    nic.gateway.as_ref().is_some_and(|g| g.ipv4.iter().any(|ip| !ip.is_unspecified()))
+}
+
+#[cfg(not(target_os = "android"))]
 fn is_virtual(nic: &Interface) -> bool {
     use netdev::interface::types::InterfaceType;
     if matches!(nic.if_type, InterfaceType::Tunnel | InterfaceType::Ppp) {
@@ -77,10 +84,13 @@ fn is_virtual(nic: &Interface) -> bool {
     }
     let description = nic.description.as_deref().unwrap_or_default().to_lowercase();
     let name = nic.friendly_name.as_deref().unwrap_or(&nic.name).to_lowercase();
+    // La Wi-Fi que comparte esta misma PC con Windows: quien se une a ella está al lado.
+    if description.contains("wi-fi direct") || description.contains("hosted network") {
+        return false;
+    }
     // Con un conmutador externo de Hyper-V la red real de la PC pasa por "vEthernet (…)": si tiene puerta de enlace, es
     // la red de verdad y no un adaptador interno (WSL, Docker, "Default Switch").
-    let has_gateway = nic.gateway.as_ref().is_some_and(|g| g.ipv4.iter().any(|ip| !ip.is_unspecified()));
-    if (name.starts_with("vethernet") || description.contains("hyper-v")) && has_gateway {
+    if (name.starts_with("vethernet") || description.contains("hyper-v")) && has_gateway(nic) {
         return false;
     }
     VIRTUAL_HINTS.iter().any(|h| description.contains(h) || name.contains(h))
@@ -89,43 +99,53 @@ fn is_virtual(nic: &Interface) -> bool {
 
 /// Por dónde se descubre y se recibe.
 pub fn interfaces(exclude_virtual: bool) -> Vec<LocalInterface> {
+    let mut list = all();
+    list.retain(|i| !(exclude_virtual && i.is_virtual));
+    list
+}
+
+fn all() -> Vec<LocalInterface> {
     if is_only_here() {
-        return vec![LocalInterface { name: "loopback".into(), address: Ipv4Addr::LOCALHOST, mask: Ipv4Addr::new(255, 0, 0, 0) }];
+        let (address, mask) = (Ipv4Addr::LOCALHOST, Ipv4Addr::new(255, 0, 0, 0));
+        return vec![LocalInterface { name: "loopback".into(), address, mask, is_virtual: false }];
     }
-    adapters(exclude_virtual)
+    adapters()
 }
 
 /// En un teléfono, los datos móviles no son la red del lugar.
 #[cfg(target_os = "android")]
-fn adapters(exclude_virtual: bool) -> Vec<LocalInterface> {
+fn adapters() -> Vec<LocalInterface> {
     const MOBILE: [&str; 6] = ["rmnet", "rev_rmnet", "ccmni", "v4-", "clat", "pdp"];
     let is = |list: &[&str], name: &str| list.iter().any(|prefix| name.starts_with(prefix));
     if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter(|nic| !nic.is_loopback() && !is(&MOBILE, &nic.name))
-        .filter(|nic| !(exclude_virtual && is(&VIRTUAL_PREFIXES, &nic.name)))
         .filter_map(|nic| match nic.addr {
-            if_addrs::IfAddr::V4(v4) => Some(LocalInterface { name: nic.name, address: v4.ip, mask: v4.netmask }),
+            if_addrs::IfAddr::V4(v4) => {
+                let is_virtual = is(&VIRTUAL_PREFIXES, &nic.name);
+                Some(LocalInterface { name: nic.name, address: v4.ip, mask: v4.netmask, is_virtual })
+            }
             if_addrs::IfAddr::V6(_) => None,
         })
         .collect()
 }
 
 #[cfg(not(target_os = "android"))]
-fn adapters(exclude_virtual: bool) -> Vec<LocalInterface> {
+fn adapters() -> Vec<LocalInterface> {
     use netdev::interface::state::OperState;
-    netdev::get_interfaces()
-        .into_iter()
+    let mut nics = netdev::get_interfaces();
+    // Primero la que lleva a internet: de ella sale la dirección que se muestra y la del código, no de la Wi-Fi que se comparte.
+    nics.sort_by_key(|nic| !has_gateway(nic));
+    nics.into_iter()
         .filter(|nic| {
             !nic.is_loopback() && !matches!(nic.oper_state, OperState::Down | OperState::NotPresent | OperState::LowerLayerDown)
         })
-        .filter(|nic| !(exclude_virtual && is_virtual(nic)))
         .flat_map(|nic| {
-            let name = nic.friendly_name.clone().unwrap_or_else(|| nic.name.clone());
+            let (name, is_virtual) = (nic.friendly_name.clone().unwrap_or_else(|| nic.name.clone()), is_virtual(&nic));
             nic.ipv4.into_iter().map(move |net| {
                 let mask = if net.prefix_len() == 0 { Ipv4Addr::new(255, 255, 255, 0) } else { net.netmask() };
-                LocalInterface { name: name.clone(), address: net.addr(), mask }
+                LocalInterface { name: name.clone(), address: net.addr(), mask, is_virtual }
             })
         })
         .collect()
@@ -133,26 +153,24 @@ fn adapters(exclude_virtual: bool) -> Vec<LocalInterface> {
 
 /// Direcciones de este equipo en la red, para mostrarlas.
 pub fn addresses(exclude_virtual: bool) -> Vec<Ipv4Addr> {
-    adapters(exclude_virtual).into_iter().map(|i| i.address).collect()
+    adapters().into_iter().filter(|i| !(exclude_virtual && i.is_virtual)).map(|i| i.address).collect()
 }
 
-struct Cached {
-    at: Instant,
-    exclude_virtual: bool,
-    list: Vec<LocalInterface>,
-}
+static CACHE: Mutex<Option<(Instant, Vec<LocalInterface>)>> = Mutex::new(None);
 
-static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
-
-/// Versión con caché de unos segundos, para el camino caliente de conexiones entrantes.
-pub fn interfaces_cached(exclude_virtual: bool) -> Vec<LocalInterface> {
-    if let Some(c) =
-        CACHE.lock().as_ref().filter(|c| c.exclude_virtual == exclude_virtual && c.at.elapsed() < Duration::from_secs(5))
-    {
-        return c.list.clone();
+/// Lo de hace unos segundos vale, para el camino caliente: lo que llega por la red.
+fn all_cached() -> Vec<LocalInterface> {
+    if let Some((_, list)) = CACHE.lock().as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(5)) {
+        return list.clone();
     }
-    let list = interfaces(exclude_virtual);
-    *CACHE.lock() = Some(Cached { at: Instant::now(), exclude_virtual, list: list.clone() });
+    let list = all();
+    *CACHE.lock() = Some((Instant::now(), list.clone()));
+    list
+}
+
+pub fn interfaces_cached(exclude_virtual: bool) -> Vec<LocalInterface> {
+    let mut list = all_cached();
+    list.retain(|i| !(exclude_virtual && i.is_virtual));
     list
 }
 
@@ -166,6 +184,16 @@ pub fn is_eligible(local: Ipv4Addr, exclude_virtual: bool) -> bool {
         return is_only_here() || ALSO_HERE.load(Ordering::Relaxed);
     }
     interfaces_cached(exclude_virtual).iter().any(|i| i.address == local)
+}
+
+/// ¿Lo que manda ese equipo llega por una red que no se usa? Por ella nadie podría conectarse.
+pub fn is_unused(other: Ipv4Addr, exclude_virtual: bool) -> bool {
+    exclude_virtual && comes_through_virtual(&all_cached(), other)
+}
+
+fn comes_through_virtual(list: &[LocalInterface], other: Ipv4Addr) -> bool {
+    let within = |is_virtual| list.iter().any(|i| i.is_virtual == is_virtual && i.contains(other));
+    within(true) && !within(false)
 }
 
 /// Dirección principal, para el código de conexión.
@@ -186,4 +214,27 @@ pub fn address_snapshot() -> Vec<Ipv4Addr> {
         .collect();
     list.sort_unstable();
     list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn se_sabe_quien_llega_por_una_vpn() {
+        let nic = |name: &str, address: [u8; 4], is_virtual| LocalInterface {
+            name: name.into(),
+            address: address.into(),
+            mask: [255, 255, 255, 0].into(),
+            is_virtual,
+        };
+        let list = [nic("Wi-Fi", [192, 168, 1, 10], false), nic("Radmin VPN", [26, 5, 5, 1], true)];
+        assert!(comes_through_virtual(&list, [26, 5, 5, 9].into()));
+        assert!(!comes_through_virtual(&list, [192, 168, 1, 20].into()));
+        // De una subred que no es de ninguna: llegó por un camino que no se conoce, y no se descarta.
+        assert!(!comes_through_virtual(&list, [10, 0, 0, 5].into()));
+        // La misma subred en las dos (la de una máquina virtual y la de verdad): puede ser la buena.
+        let both = [nic("Ethernet", [192, 168, 56, 7], false), nic("VirtualBox", [192, 168, 56, 1], true)];
+        assert!(!comes_through_virtual(&both, [192, 168, 56, 20].into()));
+    }
 }

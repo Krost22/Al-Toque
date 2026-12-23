@@ -28,7 +28,7 @@ export const reason = (code, detail, os) =>
     E_IDENTITY_MISMATCH: t('el otro equipo no es quien decía ser', "the other device isn't who it said it was"),
     E_IO: t('no se pudo leer o guardar el archivo', "the file couldn't be read or saved"),
     E_NETWORK_PUBLIC: t('la red está marcada como pública', 'the network is set as public'),
-    E_POLICY: t('el otro equipo no recibe de este', "the other device doesn't accept from this one"),
+    E_POLICY: t('el otro equipo no tiene a este entre sus compañeros: vuelvan a conectarse', "this device isn't among the other one's contacts: connect again"),
     E_RATE_LIMIT: t('demasiadas solicitudes seguidas', 'too many requests in a row'),
     E_RULES: broken(detail),
     E_SOURCE_CHANGED: t('el archivo cambió mientras se enviaba', 'the file changed while it was being sent'),

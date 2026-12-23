@@ -170,8 +170,10 @@ impl TransferServer {
         self.shared.trust.is_trusted_key(key)
             || self.shared.effective_mode() == ReceiveMode::Everyone
             || self.pairing.is_window_open()
-            // Un equipo cercano puede pedir conectarse (solo sirve para emparejar: lo demás exige confianza).
+            // Un equipo cercano puede pedir conectarse, y más si aquí también se quiere (solo sirve para emparejar: lo demás exige
+            // confianza).
             || self.shared.accepts_request_from(&id)
+            || self.pairing.expects(&id)
             || self.sessions.lock().values().any(|s| s.is_active() && s.is_sender(key))
     }
 

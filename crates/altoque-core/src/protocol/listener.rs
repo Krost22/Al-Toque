@@ -89,7 +89,7 @@ fn exclusive(socket: &Socket) -> io::Result<()> {
 async fn accept_loop(listener: TcpListener, config: Arc<ListenerConfig>) {
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
-        let Ok((tcp, _)) = listener.accept().await else {
+        let Ok((tcp, from)) = listener.accept().await else {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             continue;
         };
@@ -99,7 +99,7 @@ async fn accept_loop(listener: TcpListener, config: Arc<ListenerConfig>) {
             let _slot = slot;
             let local = tcp.local_addr().map(|a| a.ip());
             if !matches!(local, Ok(IpAddr::V4(ip)) if (config.allow_local)(ip)) {
-                return;
+                return log::write(format!("Conexión de {} descartada: llegó por una VPN o una red virtual.", from.ip()));
             }
             if let Some(secured) = receive(tcp, &config.identity, &config.alpn, config.allow_key.clone()).await {
                 (config.handler)(secured).await;

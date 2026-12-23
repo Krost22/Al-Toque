@@ -116,8 +116,9 @@ pub async fn invoke(on: &Arc<Session>, page: &str, name: &str, given: Value) -> 
         // ── Conectarse
         find(text: String) => find(on, &text).await,
         send_to_found(message: Option<String>) => send_to_found(on, message),
-        pair(peer: String, keep: bool, message: Option<String>) => pair(on, &peer, keep, message).await,
+        pair(peer: String, keep: bool, message: Option<String>) => Ok(outcome_name(pair(on, &peer, keep, message).await)),
         answer_pairing(peer: String, matches: bool) => Ok(on.answer_prompt(&peer, matches)),
+        leave_pairing(peer: String) => Ok(on.leave_pairing(&peer)),
         pairing_window(open: bool) => Ok(pairing_window(on, open)),
 
         // ── Compañeros y grupos
@@ -357,23 +358,24 @@ fn send_to_found(on: &Arc<Session>, message: Option<String>) -> Result {
 }
 
 /// Pide conectarse con alguien. Vuelve cuando los dos respondieron. `keep`: lo pendiente sale solo al quedar conectados.
-async fn pair(on: &Arc<Session>, peer: &str, keep: bool, message: Option<String>) -> Result<&'static str> {
+async fn pair(on: &Arc<Session>, peer: &str, keep: bool, message: Option<String>) -> PairingOutcome {
+    on.enter_pairing(peer);
+    if keep {
+        on.sending.wait_for_pairing(peer, message);
+    }
+    if let Some(outcome) = on.agent.pairing.follow(peer).await {
+        return outcome;
+    }
     let known = on.found.0.lock().clone().filter(|t| t.expected_id.as_deref() == Some(peer));
     let target = match known {
         Some(target) => Some(target),
         None => on.agent.locate(peer, Duration::from_secs(2)).await,
     };
-    let target = target.ok_or_else(|| failure(codes::UNREACHABLE))?;
-    if keep {
-        on.sending.wait_for_pairing(peer, message);
+    match target {
+        // Mientras se le buscaba, quizá se cerró la hoja.
+        Some(target) if on.agent.pairing.expects(peer) => on.agent.pairing.pair_with(target.addr, Some(peer.to_owned())).await,
+        _ => PairingOutcome::Failed,
     }
-    let outcome = on.agent.pairing.pair_with(target.addr, Some(peer.to_owned())).await;
-    if outcome == PairingOutcome::Paired {
-        on.clear_pending();
-    } else {
-        on.sending.take_waiting(peer);
-    }
-    Ok(outcome_name(outcome))
 }
 
 fn pairing_window(on: &Session, open: bool) {

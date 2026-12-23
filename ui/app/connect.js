@@ -10,14 +10,19 @@ import { phone } from './host.js';
 import { go } from './route.js';
 import { Face, nearby } from './who.js';
 
-const WHY = () => ({
+/** Mientras la hoja está abierta, los demás pueden pedir conectarse. Se cierra sola a los dos minutos, así que se renueva. */
+const RENEW = 60_000;
+
+const WHY = name => ({
   rejected: t('Dijiste que los códigos no coinciden. No se guardó nada.', "You said the codes don't match. Nothing was saved."),
-  remoteRejected: t('Del otro lado no confirmaron. No se guardó nada.', "The other side didn't confirm. Nothing was saved."),
+  remoteRejected: t(`${name} no confirmó el código. No se guardó nada.`, `${name} didn't confirm the code. Nothing was saved.`),
   tampered: t('Algo interfirió en la conexión. No se guardó nada.', 'Something interfered with the connection. Nothing was saved.'),
   timeout: t('Se acabó el tiempo para confirmar.', 'Time to confirm ran out.'),
-  locked: t('Hubo demasiados intentos. Espera cinco minutos.', 'Too many attempts. Wait five minutes.'),
-  notPairing: t('Ese equipo no acepta solicitudes ahora. Pídele que abra Al Toque y toque «Conectar».', "That device isn't accepting requests. Ask them to open Al Toque and tap “Connect”."),
-  failed: t('No se pudo llegar a ese equipo. Comprueba que siga encendido y en la misma red.', "That device couldn't be reached. Check it's still on and on the same network."),
+  locked: t(`Hubo demasiados intentos. Espera cinco minutos o pídele a ${name} que toque «Conectar» junto a tu nombre.`, `Too many attempts. Wait five minutes, or ask ${name} to tap “Connect” next to your name.`),
+  declined: t(`${name} dijo que no hace un momento. Si cambia de idea, que toque «Conectar» junto a tu nombre.`, `${name} said no a moment ago. If they change their mind, they can tap “Connect” next to your name.`),
+  busy: t(`A ${name} le están llegando muchas solicitudes. Prueba de nuevo en un minuto.`, `${name} is getting a lot of requests. Try again in a minute.`),
+  notPairing: t(`${name} no recibe solicitudes ahora. Pídele que abra Al Toque y toque «Conectar» junto a tu nombre.`, `${name} isn't accepting requests right now. Ask them to open Al Toque and tap “Connect” next to your name.`),
+  failed: t(`No se pudo llegar a su equipo. Pídele a ${name} que toque «Conectar» junto a tu nombre: a veces solo funciona en un sentido.`, `Their device couldn't be reached. Ask ${name} to tap “Connect” next to your name: sometimes it only works one way.`),
 });
 
 /** Los dos códigos a comparar. La usan quien pide y quien responde, en el panel o en la esquina. */
@@ -34,43 +39,64 @@ export function Compare({ prompt }) {
     </div>`;
 }
 
-/** Desde que se pide hasta que quedan conectados. */
+/** Desde que se pide hasta que quedan conectados. Si no sale, esta hoja sigue esperando a que lo pida la otra persona. */
 function Pairing({ person, onAgain, onClose }) {
-  const mine = me.use(), waiting = pending.use(), prompt = pairing.use().prompts.find(p => p.peerId === person.deviceId);
+  const mine = me.use(), waiting = pending.use(), peer = person.deviceId, { name } = person;
+  const prompt = pairing.use().prompts.find(p => p.peerId === peer), open = !!people.use().list.find(p => p.deviceId === peer)?.pairing;
   const [outcome, setOutcome] = useState(null), alive = useRef(true);
   const begin = async () => {
     setOutcome(null);
-    const result = await attempt(() => call('pair', { peer: person.deviceId, keep: !!waiting }));
+    const result = await attempt(() => call('pair', { peer, keep: !!waiting }));
     if (alive.current) setOutcome(result || 'failed');
   };
   useEffect(() => {
     begin();
     return () => {
       alive.current = false;
-      // Cerrar la hoja a la mitad es decir que no.
-      const left = pairing.get().prompts.find(p => p.peerId === person.deviceId);
-      if (left && !left.answered && !left.outcome) call('answer_pairing', { peer: person.deviceId, matches: false });
+      call('leave_pairing', { peer });
     };
   }, []);
-  const done = outcome === 'paired', wrong = outcome && !done;
+  // Lo pidió la otra persona después de que aquí no saliera.
+  const later = prompt?.outcome;
+  useEffect(() => {
+    if (later) setOutcome(now => now && later);
+  }, [later]);
+  // No recibía solicitudes, y acaba de abrir «Conectar».
+  useEffect(() => {
+    if (open && ['notPairing', 'declined', 'busy'].includes(outcome)) begin();
+  }, [open]);
+  const live = prompt && !prompt.outcome, done = !live && outcome === 'paired', wrong = !live && outcome && !done;
   return html`<div class="pairing">
     <div class="pairing-faces">
       <${Avatar} id=${mine.avatar} color=${mine.color} name=${mine.name} size="76" mood=${done ? 'happy' : wrong ? 'sad' : 'idle'} cheer=${done ? 1 : 0} />
       <i class=${done ? 'tie done' : wrong ? 'tie broken' : 'tie'} />
       <${Face} person=${person} size="76" mood=${done ? 'happy' : wrong ? 'sad' : 'idle'} cheer=${done ? 1 : 0} />
     </div>
-    ${done
-      ? html`<h2>${t(`Tú y ${person.name} ya están conectados`, `You and ${person.name} are connected`)}</h2>
-          <p class="soft">${t('Desde ahora se envían archivos y mensajes sin pedir permiso cada vez.', 'From now on you can send files and messages without asking each time.')}</p>
-          <div class="pair-answer"><${Button} onClick=${() => void onClose()}>${t('Listo', 'Done')}<//>
-            <${Button} kind="primary" data-focus icon="message" onClick=${() => void (onClose(), go('chat', person.deviceId))}>${t('Escribirle', 'Say hi')}<//></div>`
-      : wrong
-        ? html`<h2>${t('No se conectaron', "You didn't connect")}</h2><p class="soft">${WHY()[outcome]}</p>
-            <div class="pair-answer"><${Button} onClick=${() => void onAgain()}>${t('Volver', 'Back')}<//><${Button} kind="primary" icon="retry" onClick=${() => void begin()}>${t('Reintentar', 'Try again')}<//></div>`
-        : prompt
-          ? html`<${Compare} prompt=${prompt} />`
-          : html`<p class="soft wait-line"><span class="spinner" />${t(`Avisando a ${person.name}`, `Letting ${person.name} know`)}</p>`}
+    ${live
+      ? html`<${Compare} prompt=${prompt} />`
+      : done
+        ? html`<h2>${t(`Tú y ${name} ya están conectados`, `You and ${name} are connected`)}</h2>
+            <p class="soft">${t('Desde ahora se envían archivos y mensajes sin pedir permiso cada vez.', 'From now on you can send files and messages without asking each time.')}</p>
+            <div class="pair-answer"><${Button} onClick=${() => void onClose()}>${t('Listo', 'Done')}<//>
+              <${Button} kind="primary" data-focus icon="message" onClick=${() => void (onClose(), go('chat', peer))}>${t('Escribirle', 'Say hi')}<//></div>`
+        : wrong
+          ? html`<h2>${t('No se conectaron', "You didn't connect")}</h2><p class="soft">${WHY(name)[outcome]}</p>
+              <div class="pair-answer"><${Button} onClick=${() => void onAgain()}>${t('Volver', 'Back')}<//><${Button} kind="primary" icon="retry" onClick=${() => void begin()}>${t('Reintentar', 'Try again')}<//></div>`
+          : html`<p class="soft wait-line"><span class="spinner" />${t(`Avisando a ${name}`, `Letting ${name} know`)}</p>`}
   </div>`;
+}
+
+/** Alguien lo pidió mientras esta hoja estaba abierta. */
+function Asked({ prompt, onClose }) {
+  const { peerId: peer, name, outcome } = prompt, done = outcome === 'paired';
+  // Cerrarla a la mitad es decir que no.
+  useEffect(() => () => void call('leave_pairing', { peer }), []);
+  return html`<${Sheet} title=${t(`${name} quiere conectarse`, `${name} wants to connect`)} onClose=${onClose}>
+    <div class="pairing"><${Face} person=${prompt} size="76" mood=${done ? 'happy' : outcome ? 'sad' : 'idle'} cheer=${done ? 1 : 0} />
+      ${outcome
+        ? html`<p>${done ? t(`Tú y ${name} ya están conectados.`, `You and ${name} are connected.`) : WHY(name)[outcome]}</p>
+            <${Button} kind="primary" onClick=${() => void onClose()}>${t('Listo', 'Done')}<//>`
+        : html`<${Compare} prompt=${prompt} />`}</div><//>`;
 }
 
 /** Conectar con alguien de la lista, sin pasar por la hoja. */
@@ -104,10 +130,14 @@ function Found({ found, onPair, onClose }) {
 export function Connect({ onClose }) {
   const { myCode, addresses, prompts } = pairing.use(), near = nearby(people.use().list);
   const [person, setPerson] = useState(null), [text, setText] = useState(''), [found, setFound] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  // Mientras esta hoja está abierta, los demás también pueden pedir conectarse.
   useEffect(() => {
-    call('pairing_window', { open: true });
-    return () => void call('pairing_window', { open: false });
+    const welcome = () => call('pairing_window', { open: true });
+    welcome();
+    const again = setInterval(welcome, RENEW);
+    return () => {
+      clearInterval(again);
+      call('pairing_window', { open: false });
+    };
   }, []);
   const asking = prompts.find(p => !p.initiator && !p.request);
   const look = async event => {
@@ -130,12 +160,7 @@ export function Connect({ onClose }) {
     return html`<${Sheet} key="pair" title=${t(`Conectar con ${person.name}`, `Connect with ${person.name}`)} onClose=${onClose}>
       <${Pairing} person=${person} onAgain=${() => setPerson(null)} onClose=${onClose} /><//>`;
   }
-  if (asking) {
-    return html`<${Sheet} key="asked" title=${t(`${asking.name} quiere conectarse`, `${asking.name} wants to connect`)} onClose=${onClose}>
-      <div class="pairing"><${Face} person=${asking} size="76" mood=${asking.outcome === 'paired' ? 'happy' : 'idle'} cheer=${asking.outcome === 'paired' ? 1 : 0} />
-        ${asking.outcome ? html`<p>${asking.outcome === 'paired' ? t(`Tú y ${asking.name} ya están conectados.`, `You and ${asking.name} are connected.`) : WHY()[asking.outcome]}</p>
-          <${Button} kind="primary" onClick=${() => void onClose()}>${t('Listo', 'Done')}<//>` : html`<${Compare} prompt=${asking} />`}</div><//>`;
-  }
+  if (asking) return html`<${Asked} key=${asking.peerId} prompt=${asking} onClose=${onClose} />`;
   return html`<${Sheet} key="list" title=${t('Conectar con alguien', 'Connect with someone')} onClose=${onClose}>
     ${near.length
       ? html`<ul class="near-list">${near.map(

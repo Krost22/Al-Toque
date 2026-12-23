@@ -1,5 +1,22 @@
 # Novedades
 
+## 0.3.1
+
+**Conectarse con alguien, a la primera**
+
+- Si las dos personas pulsan **Conectar** casi a la vez, ahora es una sola conexión y a las dos les sale el mismo número. Antes se
+  cruzaban dos y a una de ellas le fallaba.
+- Si nadie respondió a tiempo se puede volver a pedir enseguida. Antes el otro equipo dejaba de atender durante diez minutos, y al
+  reintentar salía «Ese equipo no acepta solicitudes ahora».
+- Cerrar la ventana y volver a pedirlo ya no le borra el aviso a la otra persona.
+- Varias personas pueden pedirte conectar al mismo tiempo.
+- Cuando no se puede, la app dice por qué y qué hacer.
+- **Volver a conectar**, en el menú de cada compañero, por si a uno de los dos se le borró el otro. La conversación se conserva.
+- Ya no aparece quien solo se ve por una VPN, con quien no habría forma de conectarse. Y si tu PC comparte su Wi-Fi, quien se une a
+  ella ya puede conectarse contigo.
+
+Para notarlo todo conviene que los dos equipos tengan esta versión, aunque se sigue entendiendo con la 0.3.0 y con la 0.2.2.
+
 ## 0.3.0
 
 Al Toque está hecho de nuevo por dentro y por fuera. Si ya lo tenías en Windows, Linux o macOS se actualiza solo, y tus

@@ -86,10 +86,15 @@ fn offer(session: &Session, id: &str) -> Option<Notice> {
 
 fn pairing(session: &Session, peer: &str) -> Option<Notice> {
     let prompt = session.prompts().into_iter().find(|p| p.peer_id == peer && !p.answered && p.outcome.is_none())?;
+    let title = if prompt.initiator {
+        format!("{} {}", session.t("Conectar con", "Connect with"), prompt.name)
+    } else {
+        format!("{} {}", prompt.name, session.t("quiere conectarse contigo", "wants to connect with you"))
+    };
     Some(Notice {
         key: format!("pairing:{peer}"),
         channel: "solicitudes",
-        title: format!("{} {}", prompt.name, session.t("quiere conectarse contigo", "wants to connect with you")),
+        title,
         text: format!("{} {}", session.t("Toca para comprobar que a los dos les sale", "Tap to check you both see"), prompt.code),
         lines: Vec::new(),
         route: String::new(),

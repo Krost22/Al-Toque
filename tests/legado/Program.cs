@@ -1,10 +1,12 @@
-// Órdenes por stdin (separadas por tabuladores) y sucesos en JSON por stdout. Acepta todo lo que le preguntan.
+// Órdenes por stdin (separadas por tabuladores) y sucesos en JSON por stdout. Acepta todo lo que le preguntan, salvo los códigos
+// después de "hold": esos esperan a "confirm".
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
 using AlToque.Core;
 using AlToque.Core.Agent;
 using AlToque.Core.Discovery;
+using AlToque.Core.Pairing;
 using AlToque.Core.Storage;
 using AlToque.Core.Transfer;
 
@@ -42,10 +44,15 @@ host.Settings.Update(s =>
     s.Avatar = "rana";
     s.LastVersion = AppInfo.Version;
 });
+PairingPrompt? held = null;
+var hold = false;
 host.Pairing.PromptRequested += p =>
 {
+    if (hold)
+        held = p;
+    else
+        p.Confirm(true);
     Say("prompt", new { code = p.Code, peer = p.PeerName });
-    p.Confirm(true);
 };
 host.OfferReceived += o =>
 {
@@ -75,6 +82,12 @@ while (Console.ReadLine() is { } line)
         case "window":
             host.Pairing.OpenWindow();
             Say("window");
+            break;
+        case "hold":
+            hold = true;
+            break;
+        case "confirm":
+            held?.Confirm(true);
             break;
         case "pair":
             _ = Task.Run(async () => Say("paired", (await host.Pairing.PairWithAsync(new IPEndPoint(IPAddress.Loopback, int.Parse(p[1])), p[2], CancellationToken.None)).ToString()));

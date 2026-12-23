@@ -26,8 +26,11 @@ pub mod caps {
     pub const HUB: &str = "hub";
     /// Conoce las reglas de un servidor: entiende E_RULES.
     pub const RULES: &str = "rules";
+    /// Si las dos personas piden conectarse a la vez, sabe dejar su intento por el del otro. También entiende por qué no se le
+    /// atiende: E_DECLINED y E_BUSY.
+    pub const PAIR_YIELDS: &str = "pairyield";
 
-    pub const LOCAL: [&str; 6] = ["burst", "metadata", "message", CHAT, RESUME, RULES];
+    pub const LOCAL: [&str; 7] = ["burst", "metadata", "message", CHAT, RESUME, RULES, PAIR_YIELDS];
 
     /// Prefijo con el que el avatar viaja dentro de las capacidades del HELLO.
     const AVATAR_PREFIX: &str = "av:";

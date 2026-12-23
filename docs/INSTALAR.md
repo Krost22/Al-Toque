@@ -8,6 +8,7 @@ Esta guía es para la versión personal, la de cada quien. La que se instala una
 
 - [¿Ya lo tenías?](#ya-lo-tenías) · [Windows](#windows) · [Linux](#linux) · [macOS](#macos) · [Android](#android)
 - [Conectarse](#conectarse-una-sola-vez-con-cada-persona) · [Enviar](#enviar) · [Si no se encuentran](#si-no-se-encuentran) ·
+  [Si no se conectan](#si-se-ven-pero-no-se-conectan) ·
   [Actualizaciones](#actualizaciones) · [Desinstalar](#desinstalar)
 
 Todo se descarga de [*Releases*](https://github.com/Krost22/Al-Toque/releases/latest).
@@ -110,6 +111,15 @@ Lo recibido queda en *Descargas › Al Toque*.
    esa misma pantalla, o su dirección IP.
 5. **Wi-Fi de cafés, hoteles o invitados.** Muchos aíslan los equipos entre sí y ahí ninguna app de red local funciona. Usen
    el punto de acceso de un teléfono u otra red.
+
+## Si se ven, pero no se conectan
+
+1. **Actualicen los dos.** Antes de la 0.3.1 fallaba si ambos pulsaban **Conectar** a la vez, o si se insistía con quien no había
+   respondido.
+2. **Que lo pida la otra persona.** Un firewall puede dejar pasar en un solo sentido: que toque **Conectar** junto a tu nombre.
+3. **¿Ya eran compañeros?** Si alguien reinstaló su equipo o quitó al otro, clic derecho en la persona → **Volver a conectar**.
+4. **¿Sigue igual?** El archivo `altoque.log` del equipo que no responde dice qué pasó. Está en `AlToque.data\logs` junto al
+   programa en la versión portable, y en `%APPDATA%\AlToque\logs` en la instalada.
 
 ## Actualizaciones
 

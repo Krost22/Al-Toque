@@ -86,10 +86,11 @@ function Pair({ id, card, hovering }) {
   const prompt = pairing.use().prompts.find(p => p.peerId === id);
   useLeave(card.key, prompt ? 0 : 1, hovering);
   if (!prompt) return null;
-  const { name, outcome } = prompt, done = outcome === 'paired';
+  const { name, outcome, initiator } = prompt, done = outcome === 'paired';
   return html`<article class="card">
     <header class="card-head"><${Face} person=${prompt} size="44" mood=${done ? 'happy' : outcome ? 'sad' : 'idle'} cheer=${done ? 1 : 0} />
-      <h2 class="grow">${done ? t(`Tú y ${name} ya están conectados`, `You and ${name} are connected`) : outcome ? t(`No te conectaste con ${name}`, `You didn't connect with ${name}`) : t(`${name} quiere conectarse contigo`, `${name} wants to connect with you`)}</h2>
+      <h2 class="grow">${done ? t(`Tú y ${name} ya están conectados`, `You and ${name} are connected`) : outcome ? t(`No te conectaste con ${name}`, `You didn't connect with ${name}`)
+        : initiator ? t(`Conectar con ${name}`, `Connect with ${name}`) : t(`${name} quiere conectarse contigo`, `${name} wants to connect with you`)}</h2>
       ${outcome && html`<${Close} id=${card.key} />`}</header>
     ${!outcome && html`<div class="pairing small"><${Compare} prompt=${prompt} /></div>`}
   </article>`;

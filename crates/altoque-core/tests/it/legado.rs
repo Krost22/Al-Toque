@@ -143,6 +143,41 @@ async fn legado_se_empareja_en_los_dos_sentidos() {
     until("Rust guarda la confianza", || other.agent.shared.trust.contains(&legacy.id)).await;
 }
 
+/// Las dos personas pulsan «Conectar», y se cruzan dos códigos. La 0.2.2 no sabe dejar el suyo: cede quien está al día, y las dos
+/// acaban mirando el mismo.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "necesita el agente en C#"]
+async fn legado_si_las_dos_lo_piden_a_la_vez_quedan_conectadas() {
+    for lead in [0, 0, 5, 20, 300] {
+        let (rust, dir) = (TestAgent::with("Rust", false, true), home());
+        let mut legacy = Legacy::start(dir.path(), Some("Laura (C#)")).await;
+        legacy.order(&["hold"]).await;
+        let (agent, target) = (rust.agent.clone(), legacy.target());
+        let asking = tokio::spawn(async move { agent.pairing.pair_with(target.addr, target.expected_id).await });
+        tokio::time::sleep(Duration::from_millis(lead)).await;
+        legacy.order(&["pair", &rust.addr().port().to_string(), rust.id()]).await;
+        let same = || {
+            let here = rust.seen().prompts.last().map(|p| p.code.clone());
+            let there = legacy.events.lock().unwrap().iter().rfind(|e| e["ev"] == "prompt").map(|e| e["data"]["code"].clone());
+            here.zip(there).is_some_and(|(here, there)| there == here.as_str())
+        };
+        // Que sea el que queda, no uno que coincide de paso.
+        let mut steady = 0;
+        while steady < 10 {
+            until("las dos ven el mismo código", same).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            steady = if same() { steady + 1 } else { 0 };
+        }
+        let prompt = rust.seen().prompts.last().cloned().unwrap();
+        prompt.confirm(true);
+        legacy.order(&["confirm"]).await;
+        assert_eq!(asking.await.unwrap(), PairingOutcome::Paired, "con {lead} ms de ventaja");
+        assert_eq!(legacy.wait("paired").await, "Paired");
+        assert!(rust.agent.shared.trust.contains(&legacy.id));
+        legacy.quit().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "necesita el agente en C#"]
 async fn legado_envia_y_recibe_entero() {

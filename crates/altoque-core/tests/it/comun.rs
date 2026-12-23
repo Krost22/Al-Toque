@@ -23,6 +23,7 @@ type Reply = Box<dyn Fn(&IncomingOffer) -> bool + Send>;
 #[derive(Default)]
 pub struct Seen {
     pub prompts: Vec<Arc<PairingPrompt>>,
+    pub paired: Vec<PairingOutcome>,
     pub offers: Vec<Arc<IncomingOffer>>,
     pub started: Vec<Arc<TransferInfo>>,
     pub finished: Vec<Arc<TransferInfo>>,
@@ -167,6 +168,7 @@ fn open(
                     }
                     seen.prompts.push(prompt);
                 }
+                Event::PairingFinished { outcome, .. } => seen.paired.push(outcome),
                 Event::Offer(offer) => {
                     if let Some(reply) = &seen.reply {
                         reply(&offer);

@@ -278,6 +278,11 @@ async fn receive_loop(inner: Arc<Inner>, socket: fn(&Inner) -> Option<&UdpSocket
             if foreign || length > MAX_BYTES || !filter.allows_from(source) {
                 continue;
             }
+            // Contestar por una VPN que no se usa sería aparecer para nada, y apuntar a quien se ve por ella, no poder conectarse.
+            // Se mira antes de descartar repetidos: el mismo paquete puede llegar también por la red buena.
+            if network::is_unused(source, inner.handler.exclude_virtual()) {
+                continue;
+            }
             let Some(packet) = Packet::parse(&buffer[..length]).filter(|p| p.id != inner.own_id && filter.is_new(p)) else {
                 continue;
             };

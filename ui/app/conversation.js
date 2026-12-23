@@ -7,6 +7,7 @@ import { Icon } from '/comun/icons.js';
 import { kindIcon } from '/comun/kinds.js';
 import { Button, confirm, openMenu } from '/comun/widgets.js';
 import { call, dragWindow, me, onEvent, people, tell, transfers } from './bridge.js';
+import { connectWith } from './connect.js';
 import { change, choose, forget, pinChat, rename } from './contact.js';
 import { over } from './drop.js';
 import { phone } from './host.js';
@@ -144,6 +145,7 @@ function menu(event, person, { pinned, onGone }) {
     { icon: 'star', text: favorite ? t('Que deje de ir primero', 'Stop keeping first') : t('Poner siempre primero', 'Always keep first'), run: () => change(person, { favorite: !favorite }) },
     { icon: 'shieldCheck', text: t('Recibir sin preguntar', 'Receive without asking'), checked: autoAccept, run: () => change(person, { autoAccept: !autoAccept }) },
     { icon: 'pencil', text: t('Cambiar cómo le llamas', 'Change what you call them'), run: () => rename(person) },
+    !pinned && { icon: 'link', text: t('Volver a conectar', 'Connect again'), run: () => connectWith(person) },
     {
       icon: 'trash', text: t('Borrar la conversación', 'Delete the conversation'), danger: true,
       run: async () => {

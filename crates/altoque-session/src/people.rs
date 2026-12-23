@@ -40,7 +40,7 @@ pub struct PromptView {
     character: String,
     pub color: String,
     pub code: String,
-    initiator: bool,
+    pub initiator: bool,
     request: bool,
     /// Aquí ya se respondió: falta el otro lado.
     pub answered: bool,
@@ -66,6 +66,8 @@ pub fn outcome_name(outcome: PairingOutcome) -> &'static str {
         PairingOutcome::Timeout => "timeout",
         PairingOutcome::Locked => "locked",
         PairingOutcome::NotPairing => "notPairing",
+        PairingOutcome::Declined => "declined",
+        PairingOutcome::Busy => "busy",
     }
 }
 
@@ -88,18 +90,61 @@ impl Session {
             .collect()
     }
 
-    pub fn on_prompt(self: &Arc<Self>, prompt: Arc<PairingPrompt>) {
-        // Quien empezó, o quien tiene abierto «Conectar», ya está mirando el panel.
-        if !prompt.is_initiator && (prompt.is_request || !self.host().is_panel_open()) {
-            self.corner.put(Card::pairing(&prompt.peer_id));
-            self.touch(Topic::Corner);
+    /// Se abre la hoja para conectarse con esa persona. Lo de antes ya no cuenta, y si lo pidió ella, la hoja muestra su código.
+    pub fn enter_pairing(&self, peer: &str) {
+        self.prompts.shown.lock().retain(|s| s.prompt.peer_id != peer || s.outcome.is_none());
+        self.corner.remove(&format!("pairing:{peer}"));
+        self.touch(Topic::Pairing);
+        self.touch(Topic::Corner);
+    }
+
+    /// Se cerró esa hoja. A la mitad es decir que no; si aquí ya se respondió, lo demás sigue solo.
+    pub fn leave_pairing(&self, peer: &str) {
+        self.agent.pairing.give_up(peer);
+        let answered =
+            self.prompts.shown.lock().iter().find(|s| s.prompt.peer_id == peer && s.outcome.is_none()).map(|s| s.answered);
+        if answered != Some(true) {
+            self.sending.take_waiting(peer);
         }
+        if answered == Some(false) {
+            self.answer_prompt(peer, false);
+        }
+    }
+
+    pub fn on_prompt(self: &Arc<Self>, prompt: Arc<PairingPrompt>) {
+        let (pairing, peer) = (&self.agent.pairing, prompt.peer_id.clone());
+        // La hoja de «Conectar» muestra a quien se le pidió o, si todavía no se le pidió a nadie, a quien llegue.
+        let in_sheet = if pairing.expects_someone() { pairing.expects(&peer) } else { !prompt.is_request };
         let mut shown = self.prompts.shown.lock();
-        shown.retain(|s| s.prompt.peer_id != prompt.peer_id);
+        shown.retain(|s| s.prompt.peer_id != peer);
         shown.push(Shown { prompt, answered: false, outcome: None });
         drop(shown);
         self.touch(Topic::Pairing);
+        if !in_sheet || !self.host().is_panel_focused() {
+            self.corner.put(Card::pairing(&peer));
+            self.touch(Topic::Corner);
+        }
         self.play(Sound::Incoming);
+    }
+
+    /// Al cerrarse «Conectar», quien quedara por atender pasa a la esquina: sin la hoja no se vería en ninguna parte.
+    pub fn on_pairing_window(self: &Arc<Self>) {
+        self.touch(Topic::Pairing);
+        if self.agent.pairing.is_window_open() {
+            return;
+        }
+        let session = self.clone();
+        self.spawn(async move {
+            // Cerrar la hoja también responde a quien se veía en ella.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            for shown in session.prompts.shown.lock().iter().filter(|s| !s.answered && s.outcome.is_none()) {
+                let peer = &shown.prompt.peer_id;
+                if !session.agent.pairing.expects(peer) {
+                    session.corner.put(Card::pairing(peer));
+                }
+            }
+            session.touch(Topic::Corner);
+        });
     }
 
     pub fn answer_prompt(&self, peer: &str, matches: bool) {
@@ -111,25 +156,38 @@ impl Session {
     }
 
     pub fn on_pairing_finished(self: &Arc<Self>, peer: &str, outcome: PairingOutcome) {
-        if let Some(shown) = self.prompts.shown.lock().iter_mut().find(|s| s.prompt.peer_id == peer) {
-            shown.outcome = Some(outcome);
-        }
+        let ended = {
+            let mut shown = self.prompts.shown.lock();
+            let shown = shown.iter_mut().find(|s| s.prompt.peer_id == peer && s.outcome.is_none());
+            shown.map(|s| {
+                s.outcome = Some(outcome);
+                s.prompt.clone()
+            })
+        };
         self.touch(Topic::Pairing);
         self.touch(Topic::People);
-        let waiting = self.sending.take_waiting(peer);
         if outcome == PairingOutcome::Paired {
             self.play(Sound::Success);
             self.look_for_twin(peer);
             // Lo que esperaba destino sale en cuanto quedan conectados.
-            if let Some((what, message)) = waiting {
+            if let Some((what, message)) = self.sending.take_waiting(peer) {
                 self.send_pending(vec![Destination::Peer(peer.to_owned())], what, message);
+                self.clear_pending();
             }
+        } else if !self.agent.pairing.expects(peer) {
+            self.sending.take_waiting(peer);
         }
-        let (session, peer) = (self.clone(), peer.to_owned());
+        let Some(ended) = ended else { return };
+        let session = self.clone();
         self.spawn(async move {
             tokio::time::sleep(OUTCOME_SHOWN).await;
-            session.prompts.shown.lock().retain(|s| s.prompt.peer_id != peer || s.outcome.is_none());
-            session.corner.remove(&format!("pairing:{peer}"));
+            let mut shown = session.prompts.shown.lock();
+            shown.retain(|s| !Arc::ptr_eq(&s.prompt, &ended));
+            // Si entretanto lo volvió a pedir, la tarjeta ya es de eso.
+            if shown.iter().all(|s| s.prompt.peer_id != ended.peer_id) {
+                session.corner.remove(&format!("pairing:{}", ended.peer_id));
+            }
+            drop(shown);
             session.touch(Topic::Pairing);
             session.touch(Topic::Corner);
         });

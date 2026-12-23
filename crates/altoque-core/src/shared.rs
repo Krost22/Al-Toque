@@ -138,17 +138,20 @@ impl Shared {
         state.public_network && !state.public_allowed && !self.settings.read(|s| s.allow_public_networks)
     }
 
-    /// En una red privada y recibiendo, los equipos cercanos ven el nombre y el avatar (para pedir conectarse), salvo
-    /// que se apague en Ajustes. Antes de elegir el nombre en la bienvenida nadie lo ve: sería el de la máquina.
+    /// Recibiendo, los equipos cercanos ven el nombre y el avatar (para pedir conectarse), salvo que se apague en Ajustes. En una
+    /// red pública, solo si se permitió recibir en ella. Antes de elegir el nombre en la bienvenida nadie lo ve: sería el de la
+    /// máquina.
     pub fn is_visible_nearby(&self) -> bool {
         self.settings.read(|s| s.visible_nearby && s.welcome_done)
             && self.effective_mode() != ReceiveMode::Nobody
-            && !self.is_public_network()
+            && !self.is_paused_by_network()
     }
 
-    /// ¿Se le puede mostrar a este usuario una solicitud de conexión de ese equipo sin que haya abierto «Emparejar»?
+    /// ¿Se le puede mostrar a este usuario una solicitud de conexión de ese equipo sin que haya abierto «Conectar»? La de un
+    /// compañero, siempre que se reciba: si lo pide, es que perdió su lista.
     pub fn accepts_request_from(&self, device_id: &str) -> bool {
-        self.accepts_requests() && !self.is_blocked(device_id)
+        let known = self.trust.contains(device_id) && self.effective_mode() != ReceiveMode::Nobody;
+        self.allow_pair_requests && (known || self.is_visible_nearby()) && !self.is_blocked(device_id)
     }
 
     pub fn accepts_requests(&self) -> bool {
@@ -162,6 +165,10 @@ impl Shared {
     pub fn block(&self, device_id: &str) {
         self.state.lock().blocked.insert(device_id.to_owned());
         log::write(format!("Equipo bloqueado en esta sesión: {}", visuals::short_code(device_id)));
+    }
+
+    pub fn unblock(&self, device_id: &str) {
+        self.state.lock().blocked.remove(device_id);
     }
 
     /// Reglas del servidor de la red al que está unido este equipo (sin servidor, todo permitido).

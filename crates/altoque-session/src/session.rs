@@ -211,7 +211,7 @@ impl Session {
             Event::TransferFinished(info) => self.on_finished(&info),
             Event::Pairing(prompt) => self.on_prompt(prompt),
             Event::PairingFinished { device_id, outcome } => self.on_pairing_finished(&device_id, outcome),
-            Event::PairingWindow => self.touch(Topic::Pairing),
+            Event::PairingWindow => self.on_pairing_window(),
             Event::Peers | Event::Presence(_) => self.touch(Topic::People),
             Event::Chat { peer, message } => self.on_chat(&peer, message),
             Event::ReceiveMode | Event::Settings => {

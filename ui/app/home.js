@@ -34,6 +34,7 @@ const Person = memo(({ person, picked, picking, moving, cheer, target, onOpen, o
       !phone && { icon: 'pin', text: t('Fijar el chat en la pantalla', 'Pin the chat to the screen'), run: () => pinChat(id) },
       { icon: 'star', text: person.favorite ? t('Que deje de ir primero', 'Stop keeping first') : t('Poner siempre primero', 'Always keep first'), run: () => change(person, { favorite: !person.favorite }) },
       { icon: 'pencil', text: t('Cambiar cómo le llamas', 'Change what you call them'), run: () => rename(person) },
+      { icon: 'link', text: t('Volver a conectar', 'Connect again'), run: () => connectWith(person) },
       { icon: 'trash', text: t('Quitar', 'Remove'), danger: true, run: () => forget(person) },
     ]);
   };

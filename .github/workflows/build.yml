@@ -154,6 +154,7 @@ jobs:
 
       - name: Prueba de humo de la app
         if: matrix.rid == 'win-x64'
+        timeout-minutes: 10
         shell: pwsh
         run: .github/scripts/humo.ps1 programa/AlToque.exe captura.png
       - name: El servidor como servicio de Windows

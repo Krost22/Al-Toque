@@ -53,7 +53,10 @@ public static class Windows {
 function Get-Megabytes([int] $Root) {
     $all = Get-CimInstance Win32_Process
     $ids = @($Root)
-    do { $count = $ids.Count; $ids += @($all | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId }).ProcessId } while ($ids.Count -gt $count)
+    do {
+        $children = @($all | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId } | ForEach-Object ProcessId)
+        $ids += $children
+    } while ($children.Count)
     $sizes = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess }
     [pscustomobject]@{ Megabytes = [math]::Round(($sizes | Measure-Object WorkingSetPrivate -Sum).Sum / 1MB); Processes = $ids.Count }
 }

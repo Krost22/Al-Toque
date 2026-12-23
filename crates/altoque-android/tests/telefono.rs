@@ -49,7 +49,8 @@ static HOME: LazyLock<TempDir> = LazyLock::new(|| {
     home
 });
 
-fn agent(dir: &Path, name: &str, port: i32) -> Arc<Agent> {
+/// Un equipo que muestra los códigos y espera a que alguien responda.
+fn quiet(dir: &Path, name: &str, port: i32) -> Arc<Agent> {
     let options = AgentOptions {
         ipc: false,
         discovery_port: None,
@@ -62,6 +63,11 @@ fn agent(dir: &Path, name: &str, port: i32) -> Arc<Agent> {
         s.tcp_port = port;
         s.receive_folder = dir.join("recibido");
     });
+    agent
+}
+
+fn agent(dir: &Path, name: &str, port: i32) -> Arc<Agent> {
+    let agent = quiet(dir, name, port);
     let mut events = agent.shared.bus.subscribe();
     tokio::spawn(async move {
         while let Ok(event) = events.recv().await {
@@ -244,8 +250,9 @@ async fn los_avisos_salen_solo_cuando_no_se_mira() {
 
     // Un mensaje, y se responde desde el aviso.
     on.pc.send_chat(&on.me, "¿Estás?");
-    until("avisa del mensaje", || on.asked.last("notice").is_some()).await;
-    let notice = on.asked.last("notice").unwrap();
+    let written = || on.asked.last("notice").filter(|n| n["channel"] == "mensajes");
+    until("avisa del mensaje", || written().is_some()).await;
+    let notice = written().unwrap();
     assert_eq!((notice["title"].as_str(), notice["text"].as_str()), (Some("PC"), Some("¿Estás?")));
     assert_eq!(notice["route"], format!("/chat/{}", on.them));
     let reply = &notice["actions"][0];
@@ -282,6 +289,33 @@ async fn los_avisos_salen_solo_cuando_no_se_mira() {
     until("llega el mensaje", shown).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(on.asked.count("notice"), notices);
+}
+
+/// Se pidió conectarse y se pasó a otra app: el número que hay que comparar sale como aviso, y se va cuando ya no hace falta.
+#[tokio::test(flavor = "multi_thread")]
+async fn el_numero_por_comparar_avisa_si_no_se_mira() {
+    let on = Scene::new(23_500).await;
+    let luis = quiet(&on.dir.path().join("luis"), "Luis", 23_510);
+    luis.start();
+    until("Luis escucha", || luis.server.port().is_some()).await;
+    luis.open_pairing();
+    let mut events = luis.shared.bus.subscribe();
+    on.phone.tell(News::Seen { open: false, focused: false });
+
+    let (mine, addr, id) = (on.phone.session.agent.clone(), address(&luis), luis.shared.identity.device_id.clone());
+    let asking = tokio::spawn(async move { mine.pairing.pair_with(addr, Some(id)).await });
+    let prompt = loop {
+        if let Event::Pairing(prompt) = events.recv().await.unwrap() {
+            break prompt;
+        }
+    };
+    let told = || on.asked.last("notice").filter(|n| n["title"] == "Conectar con Luis");
+    until("avisa del número", || told().is_some()).await;
+    let notice = told().unwrap();
+    assert!(notice["text"].as_str().unwrap().ends_with(&prompt.code), "{notice}");
+    prompt.confirm(true);
+    assert_eq!(asking.await.unwrap(), PairingOutcome::Paired);
+    until("se quita", || on.asked.last("unnotice") == Some(notice["key"].clone())).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

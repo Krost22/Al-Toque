@@ -14,6 +14,8 @@
 - **Volver a conectar**, en el menú de cada compañero, por si a uno de los dos se le borró el otro. La conversación se conserva.
 - Ya no aparece quien solo se ve por una VPN, con quien no habría forma de conectarse. Y si tu PC comparte su Wi-Fi, quien se une a
   ella ya puede conectarse contigo.
+- **Con un código**, junto a «Cerca de ti», para llegar a quien no sale en esa lista. Ahí también puedes escribir la dirección de un
+  servidor de Al Toque: antes no lo encontraba.
 
 Para notarlo todo conviene que los dos equipos tengan esta versión, aunque se sigue entendiendo con la 0.3.0 y con la 0.2.2.
 

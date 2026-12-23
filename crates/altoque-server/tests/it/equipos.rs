@@ -298,3 +298,28 @@ async fn se_encuentran_solos_en_la_red() {
     assert_eq!(agent.probe(&target).await.unwrap(), (hub.id().to_owned(), true));
     agent.shutdown().await;
 }
+
+/// Con la dirección sola, sin puerto: ahí puede haber una persona, un servidor o los dos.
+#[tokio::test(flavor = "multi_thread")]
+async fn por_la_direccion_se_llega_a_una_persona_o_a_un_servidor() {
+    let hub = TestHub::new();
+    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::with("Andrés", false, true));
+    let look = async |person: u16, server: u16| {
+        let target = Agent::target_for_address(&format!("127.0.0.1:{person}")).await.unwrap();
+        let found = laura.agent.probe_both(target, server).await;
+        found.map(|(target, id, is_hub)| (target.addr.port(), id, is_hub))
+    };
+    let listen = || std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = |of: &std::net::TcpListener| of.local_addr().unwrap().port();
+    let nobody = port(&listen());
+    let server = (hub.hub.port(), hub.id().to_owned(), true);
+    assert_eq!(look(nobody, server.0).await.unwrap(), server);
+    // Donde no contesta nadie, pero tampoco se rechaza la llamada, no se espera a que se agote.
+    let (silent, started) = (listen(), std::time::Instant::now());
+    assert_eq!(look(port(&silent), server.0).await.unwrap(), server);
+    assert!(started.elapsed() < Duration::from_secs(4));
+    let person = (andres.addr().port(), andres.id().to_owned(), false);
+    assert_eq!(look(person.0, server.0).await.unwrap(), person);
+    assert_eq!(look(person.0, nobody).await.unwrap(), person);
+    assert!(look(nobody, nobody).await.is_err());
+}

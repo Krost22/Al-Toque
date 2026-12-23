@@ -107,8 +107,8 @@ Lo recibido queda en *Descargas › Al Toque*.
    tu casa u oficina, márcala como privada: *Configuración → Red e Internet → tu red → Red privada*. Si solo confías en ella
    por ahora, pulsa **Confío en esta red** en el aviso.
 3. **¿El firewall?** *Ajustes → Red e identidad → Firewall de Windows → Permitir*. Con otro antivirus, permite `AlToque.exe` en él.
-4. **Conéctense con un código.** *Conectar → ¿No aparece? Usa su código*: escribe el código corto que ve la otra persona en
-   esa misma pantalla, o su dirección IP.
+4. **Conéctense con un código.** Pulsa **Con un código** (o **Conectar**, si ya tienes compañeros) y escribe el código corto que
+   ve la otra persona en esa misma pantalla, o su dirección IP.
 5. **Wi-Fi de cafés, hoteles o invitados.** Muchos aíslan los equipos entre sí y ahí ninguna app de red local funciona. Usen
    el punto de acceso de un teléfono u otra red.
 

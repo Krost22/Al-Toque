@@ -657,6 +657,27 @@ impl Agent {
         }
         Ok((id, is_hub))
     }
+
+    /// Quién contesta en una dirección escrita sin puerto: una persona o, en `hub_port`, un servidor. Si están los dos, la persona.
+    pub async fn probe_both(self: &Arc<Self>, person: Target, hub_port: u16) -> Result<(Target, String, bool)> {
+        /// Donde no hay nadie, un firewall puede callarse varios segundos; quien tiene la app contesta enseguida.
+        const PATIENCE: Duration = Duration::from_secs(1);
+        let server = Target { addr: SocketAddrV4::new(*person.addr.ip(), hub_port), ..person.clone() };
+        let ask = async |target: Target| self.probe(&target).await.map(|(id, is_hub)| (target, id, is_hub));
+        let (person, server) = (ask(person), ask(server));
+        tokio::pin!(person, server);
+        tokio::select! {
+            biased;
+            found = &mut person => match found {
+                Ok(found) => Ok(found),
+                Err(nobody) => server.await.map_err(|_| nobody),
+            },
+            found = &mut server => match found {
+                Ok(found) => Ok(tokio::time::timeout(PATIENCE, person).await.ok().and_then(Result::ok).unwrap_or(found)),
+                Err(_) => person.await,
+            },
+        }
+    }
 }
 
 /// Lo que el descubrimiento pregunta y avisa al agente.

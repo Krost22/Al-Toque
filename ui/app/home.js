@@ -61,10 +61,12 @@ function Group({ group, members, target, onOpen }) {
   </li>`;
 }
 
-function Near({ list, sending }) {
+/** `onCode`: para llegar a quien no está en esta lista. */
+function Near({ list, sending, onCode }) {
   if (!list.length) return null;
   return html`<section class="block">
-    <h2>${t('Cerca de ti', 'Nearby')}</h2>
+    <div class="block-head"><h2>${t('Cerca de ti', 'Nearby')}</h2>
+      ${onCode && html`<${Button} icon="hash" kind="quiet" size="small" onClick=${onCode}>${t('Con un código', 'With a code')}<//>`}</div>
     <ul>${list.map(
       person => html`<li key=${person.deviceId} class="near">
         <${Face} person=${person} size="34" />
@@ -100,7 +102,10 @@ function People({ waiting, picked, setPicked, onSend, onConnect }) {
     if (waiting && members.length) onSend(members.map(m => m.deviceId));
     else ask(close => html`<${GroupSheet} group=${group} close=${close} onSend=${ids => choose('files', ids)} />`);
   };
-  if (!team.length) return html`<${Nobody} near=${near} onConnect=${() => void onConnect()} /><${Near} list=${near} sending=${!!waiting} />`;
+  if (!team.length) {
+    const byCode = () => void onConnect();
+    return html`<${Nobody} near=${near} onConnect=${byCode} /><${Near} list=${near} sending=${!!waiting} onCode=${byCode} />`;
+  }
   return html`
     ${waiting && html`<h2 class="to-whom">${picked.length ? t('¿Alguien más?', 'Anyone else?') : t('¿Para quién?', 'Who is it for?')}</h2>`}
     <ul class=${cls('people', choosing && 'choosing')}>

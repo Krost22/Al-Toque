@@ -13,7 +13,7 @@ use altoque_core::security::visuals;
 use altoque_core::storage::{ConflictPolicy, groups};
 use altoque_core::text::clean_alias;
 use altoque_core::transfer::{Target, kinds};
-use altoque_core::{Agent, Destination, Error, codes};
+use altoque_core::{Agent, Destination, Error, codes, info};
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -326,7 +326,12 @@ async fn find(on: &Session, text: &str) -> Result<Value> {
         None => Agent::target_for_address(text).await,
     };
     let target = target.ok_or_else(|| failure("invalid"))?;
-    let (id, hub) = on.agent.probe(&target).await?;
+    let (target, id, hub) = if !verified && target.addr.port() == info::DEFAULT_TCP_PORT {
+        on.agent.probe_both(target, info::HUB_PORT).await?
+    } else {
+        let (id, hub) = on.agent.probe(&target).await?;
+        (target, id, hub)
+    };
     if id == on.agent.shared.identity.device_id {
         return Err(failure("self"));
     }

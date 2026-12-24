@@ -1,0 +1,70 @@
+name: Publicar
+
+# Publica lo último de «main» que pasó todas las pruebas: los mismos programas que se probaron. Aquí no se compila nada, así que es
+# rápido y no depende de que GitHub tenga máquinas libres. Actions → «Publicar» → Run workflow.
+# Las copias instaladas la detectan y se actualizan solas.
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+# Si se pulsa dos veces, la segunda espera y ve que ya está publicada.
+concurrency:
+  group: publicar
+
+jobs:
+  publicar:
+    name: Publicar
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: repos/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Buscar lo que ya se probó
+        id: tested
+        run: |
+          read -r run commit < <(gh api "$REPO/actions/workflows/build.yml/runs?branch=main&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[] | "\(.id) \(.head_sha)"') || true
+          # Desde entonces solo pudieron cambiar las guías: lo que no se ha probado no se publica.
+          if [ -z "$commit" ] || ! git diff --quiet "$commit" HEAD -- . ':!docs' ':!*.md' ':!.github/workflows/publicar.yml'; then
+            echo "::error::Lo último de «main» todavía no pasó todas las pruebas: espera a que «Compilar y probar» quede en verde."
+            exit 1
+          fi
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if gh api "$REPO/releases/tags/v$version" --silent 2> /dev/null; then
+            echo "::error::La $version ya está publicada: sube el número en Cargo.toml."
+            exit 1
+          fi
+          echo "Se publica la $version con lo que se probó en la ejecución $run ($commit)."
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ steps.tested.outputs.run }}
+          github-token: ${{ github.token }}
+          pattern: publicar-*
+          path: publicar
+          merge-multiple: true
+      # La versión aparece de una vez, con todo.
+      - name: Crear la versión
+        env:
+          VERSION: ${{ steps.tested.outputs.version }}
+        run: |
+          ls -l publicar
+          # Cada copia instalada busca el índice de su sistema: tienen que estar los seis, y ser de esta versión.
+          for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-arm64 osx-x64; do
+            jq -e --arg version "$VERSION" '.Assets | length > 0 and all(.[]; .Version == $version)' "publicar/releases.$rid.json"
+          done
+          # Las novedades de esta versión, si están escritas.
+          awk -v title="## $VERSION" '$0 == title { on = 1; next } /^## / { on = 0 } on' docs/NOVEDADES.md > novedades.md
+          gh release create "v$VERSION" publicar/* --target "$GITHUB_SHA" --title "Al Toque $VERSION" --notes-file novedades.md --latest

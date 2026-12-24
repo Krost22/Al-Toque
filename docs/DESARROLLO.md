@@ -119,18 +119,18 @@ El protocolo entre equipos está en la [especificación, sección 8](especificac
 
 Las copias instaladas miran *Releases* y se actualizan solas. **Publicar es actualizar a todo el mundo.**
 
-1. Escribe lo nuevo en [`NOVEDADES.md`](NOVEDADES.md), bajo `## 0.3.1`. La app enlaza ahí con «Ver novedades».
-2. **Actions → Compilar y probar → Run workflow**, elige la rama y escribe la versión, por ejemplo `0.3.1`. También vale subir
-   una etiqueta: `git tag v0.3.1 && git push origin v0.3.1`.
-3. El flujo compila y prueba en todos los sistemas y, solo si todo pasa, crea la versión con todos sus archivos de una vez.
+1. Pon la versión en `Cargo.toml` y escribe lo nuevo en [`NOVEDADES.md`](NOVEDADES.md), bajo `## 0.3.1`. La app enlaza ahí con «Ver
+   novedades».
+2. Súbelo a `main` y espera a que **Compilar y probar** quede en verde: compila y prueba en todos los sistemas.
+3. **Actions → Publicar → Run workflow.** Crea la versión con todos sus archivos de una vez. Son los mismos programas que se
+   probaron: no se vuelve a compilar nada. Si `main` tiene algo que todavía no pasó las pruebas, lo dice y no publica.
 
 Si GitHub no tiene una máquina libre (*The job was not acquired by Runner*, casi siempre en macOS), `reintentar.yml` vuelve a pedir
 lo que faltó, hasta tres veces. A mano es **Re-run failed jobs**, en la página de esa ejecución. Si lo que falla es una prueba no se
 repite sola, aunque a la segunda pase: suele ser un fallo de verdad que solo se ve a veces.
 
-Cada versión debe ser mayor que la anterior. Sin número, el flujo compila y prueba igual, con la versión que diga `Cargo.toml`, y
-deja los programas como artefactos para probarlos. Después de publicar, sube ahí el número: si se queda atrás, las copias de
-prueba se actualizan solas a la publicada.
+Cada versión debe ser mayor que la anterior, y la misma no se publica dos veces. **Compilar y probar** deja los programas como
+artefactos, para probarlos antes de publicar.
 
 Los nombres de los archivos publicados **no se pueden cambiar**: son los que buscan las copias ya instaladas.
 

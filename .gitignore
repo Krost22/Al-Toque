@@ -12,3 +12,7 @@ crates/altoque-app/gen/schemas/
 *.altoque-part
 AlToque.data/
 /legado/
+
+# Lo que se fotografía al dibujar los personajes
+/dibujo/capas/
+__pycache__/

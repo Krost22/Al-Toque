@@ -105,6 +105,7 @@ android/                 Lo que en Android solo puede hacer Java, y el guion que
 ui/comun                 Piezas compartidas: colores, íconos, avatares, Chasqui, el explorador de almacenes
 ui/app                   Páginas de la versión personal (escritorio y teléfono)
 ui/servidor              Panel del servidor y almacenes en el navegador
+dibujo/                  Los modelos de los personajes y los guiones que los convierten en ui/comun/personajes
 tests/legado             La 0.2.2 en C# como contraparte de pruebas
 ```
 
@@ -114,6 +115,13 @@ usaba la 0.2: por eso quien se actualiza no pierde nada.
 
 El protocolo entre equipos está en la [especificación, sección 8](especificacion.md#8-protocolo-de-red), y el del servidor en la
 [8.10](especificacion.md#810-servidor-de-la-red).
+
+## Los personajes
+
+Cada uno es un modelo hecho con fórmulas (`dibujo/personajes.py`) que se fotografía por capas con Blender y se entinta como un
+cómic. Los ojos y la boca no van en la imagen: los dibuja `ui/comun/avatars.js` encima, para que tengan gestos. Tras cambiar un
+modelo, `dibujo/todo.sh gato` rehace el suyo; no hace falta nada de esto para compilar la app. Los ids viajan por la red
+(`crates/altoque-core/src/security/visuals.rs`): ni se cambian ni se reordenan.
 
 ## Publicar una versión
 

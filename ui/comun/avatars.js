@@ -1,170 +1,86 @@
-// Los avatares: cada persona es un personaje sobre una ficha de su color. El cuerpo se dibuja una vez; la cara va aparte
-// para que parpadear o cambiar de humor no obligue a repintarlo todo.
+// Los avatares: cada persona es un personaje de cómic sobre una ficha de su color. El cuerpo es una imagen; los ojos y la boca
+// se dibujan encima, con la inclinación de la cara, para que parpadee o cambie de humor.
 
 import { cls, html, isWatched, memo, reduced, useEffect, useLayoutEffect, useRef, useState } from './core.js';
+import { FACES } from './caras.js';
 import { CHARACTERS } from './characters.js';
-import { lighten, rgb, shadowOf } from './color.js';
 
 export const INITIAL = 'inicial';
 export const AVATARS = [...Object.keys(CHARACTERS), INITIAL];
 export const NEUTRAL = '#6C6890';
-const INK = '#24222B';
-
-// ── Tintas compartidas ──────────────────────────────────────────────────────────
-// Los degradados se guardan una sola vez para toda la página, uno por color.
-
-const defs = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-defs.setAttribute('width', '0');
-defs.setAttribute('height', '0');
-defs.setAttribute('aria-hidden', 'true');
-defs.setAttribute('class', 'ink');
-defs.innerHTML = `
-  <filter id="av-shadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.6"/></filter>
-  <radialGradient id="av-light" cx="0" cy="0" r="1" gradientTransform="translate(.3 .12) scale(.7 .6)">
-    <stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
-  </radialGradient>
-  <radialGradient id="av-light-soft" cx="0" cy="0" r="1" gradientTransform="translate(.3 .12) scale(.7 .6)">
-    <stop offset="0" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
-  </radialGradient>`;
-document.body.prepend(defs);
-
-const inks = new Set();
-
-function ink(color, soft) {
-  const id = `av-${color.slice(1)}${soft ? 's' : ''}`;
-  if (!inks.has(id)) {
-    inks.add(id);
-    const edge = lighten(color, -0.35);
-    defs.insertAdjacentHTML('beforeend', `
-      <linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="${lighten(color, soft ? 0.03 : 0.05)}"/><stop offset=".45" stop-color="${color}"/>
-        <stop offset="1" stop-color="${lighten(color, soft ? -0.05 : -0.09)}"/>
-      </linearGradient>
-      <radialGradient id="${id}e" cx="0" cy="0" r="1" gradientTransform="translate(.42 .34) scale(.78 .8)">
-        <stop offset=".62" stop-color="${edge}" stop-opacity="0"/>
-        <stop offset="1" stop-color="${edge}" stop-opacity="${soft ? 0.18 : 0.32}"/>
-      </radialGradient>`);
-  }
-  return id;
-}
-
-// ── Cuerpo ──────────────────────────────────────────────────────────────────────
-
-function Layer({ layer, shadow }) {
-  const { d, c, p = 'body', w, at, turn, wag, phase = 0, bob } = layer;
-  let shape;
-  if (p === 'line') {
-    shape = html`<path d=${d} fill="none" stroke=${c} stroke-width=${w} stroke-linecap="round" stroke-linejoin="round" />`;
-  } else if (p === 'flat') {
-    shape = html`<path d=${d} fill=${c} />`;
-  } else {
-    const soft = p === 'soft', id = ink(c, soft);
-    shape = html`
-      ${!soft && html`<path d=${d} fill=${shadow} opacity=".45" transform="translate(0 3.5)" filter="url(#av-shadow)" />`}
-      <path d=${d} fill="url(#${id})" />
-      <path d=${d} fill="url(#av-light${soft ? '-soft' : ''})" />
-      <path d=${d} fill="url(#${id}e)" />`;
-  }
-  if (wag) {
-    const style = { '--wag': `${wag}deg`, transformOrigin: `${at[0]}px ${at[1]}px`, animationDelay: `${-phase}s` };
-    shape = html`<g class="wag" style=${style}>${shape}</g>`;
-  }
-  if (bob) shape = html`<g class="bob" style=${{ '--bob': `${bob}px`, animationDelay: `${-phase}s` }}>${shape}</g>`;
-  return turn ? html`<g transform="rotate(${turn} ${at[0]} ${at[1]})">${shape}</g>` : html`<g>${shape}</g>`;
-}
-
-const Body = memo(({ id, color }) => {
-  const shadow = shadowOf(color);
-  return html`<svg class="avatar-body" viewBox="0 0 100 100" aria-hidden="true">
-    ${CHARACTERS[id].layers.map(layer => html`<${Layer} layer=${layer} shadow=${shadow} />`)}
-  </svg>`;
-});
+const INK = '#211A2C';
 
 // ── Cara ────────────────────────────────────────────────────────────────────────
+// Cada ojo y la boca se dibujan en su propio marco: el centro en 0,0 y una unidad de unos 4 puntos de los 100 de la ficha.
 
 const n = v => +v.toFixed(2);
-const arc = (x, y, r, up) =>
-  up
-    ? `M${n(x - r)} ${n(y + r * 0.35)}Q${n(x)} ${n(y - r * 1.15)} ${n(x + r)} ${n(y + r * 0.35)}`
-    : `M${n(x - r)} ${n(y - r * 0.1)}Q${n(x)} ${n(y + r * 0.95)} ${n(x + r)} ${n(y - r * 0.1)}`;
-const heart = (x, y, r) =>
-  `M${n(x)} ${n(y + r * 0.9)}C${n(x - r * 1.4)} ${n(y + r * 0.1)} ${n(x - r * 1.1)} ${n(y - r * 1.1)} ${n(x)} ${n(y - r * 0.45)}` +
-  `C${n(x + r * 1.1)} ${n(y - r * 1.1)} ${n(x + r * 1.4)} ${n(y + r * 0.1)} ${n(x)} ${n(y + r * 0.9)}Z`;
+const heart = r => `M0 ${n(r)}C${n(-r * 1.5)} ${n(r * 0.1)} ${n(-r * 1.15)} ${n(-r * 1.1)} 0 ${n(-r * 0.4)}C${n(r * 1.15)} ${n(-r * 1.1)} ${n(r * 1.5)} ${n(r * 0.1)} 0 ${n(r)}Z`;
 export const sparkle = (x, y, r) =>
   Array.from({ length: 8 }, (_, i) => {
     const a = (i * Math.PI) / 4, d = i % 2 ? r * 0.32 : r;
     return `${i ? 'L' : 'M'}${n(x + Math.cos(a) * d)} ${n(y + Math.sin(a) * d)}`;
   }).join('') + 'Z';
-const isDark = hex => {
-  const [r, g, b] = rgb(hex);
-  return r * 0.3 + g * 0.59 + b * 0.11 < 128;
-};
 
-function Eye({ face, at: [x, y], mood, left }) {
-  const r = face.size, color = face.eyeInk || INK, tall = face.eyeTall || 1.15;
-  const line = { fill: 'none', stroke: color, 'stroke-width': n(r * 0.5), 'stroke-linecap': 'round' };
+function Eye({ face, at, mood, left }) {
+  const { rx, ry, glow, ink = INK, lid = ink } = face, r = (rx + ry) / 2, side = left ? 1 : -1;
+  const line = { fill: 'none', stroke: lid, 'stroke-width': n(r * 0.46), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+  const place = shape => html`<g transform="matrix(${at.join(' ')})">${shape}</g>`;
   if (mood === 'happy' || mood === 'excited' || (mood === 'wink' && !left)) {
-    return html`<path d=${arc(x, y, r, true)} ...${line} />
-      ${mood === 'excited' && html`<path d=${sparkle(x + r * 0.9, y - r * 1.5, r * 0.65)} fill="#FFD166" />`}`;
+    return place(html`<path d="M${n(-r)} ${n(r * 0.45)}Q0 ${n(-r * 1.35)} ${n(r)} ${n(r * 0.45)}" ...${line} />`);
   }
-  if (mood === 'sleepy') return html`<path d=${arc(x, y, r, false)} ...${line} />`;
-  if (mood === 'love') return html`<path d=${heart(x, y, r * 1.15)} fill="#FF4F74" />`;
+  if (mood === 'sleepy') return place(html`<path d="M${n(-r)} 0Q0 ${n(r)} ${n(r)} 0" ...${line} />`);
+  if (mood === 'love') return place(html`<path d=${heart(r * 1.15)} fill="#FF3F68" stroke=${glow ? 'none' : lid} stroke-width=${n(r * 0.2)} stroke-linejoin="round" />`);
   if (mood === 'dizzy') {
-    const k = r * 0.8;
-    return html`<path d="M${n(x - k)} ${n(y - k)}l${n(2 * k)} ${n(2 * k)}m0 ${n(-2 * k)}l${n(-2 * k)} ${n(2 * k)}" ...${line} />`;
+    const k = n(r * 0.75);
+    return place(html`<path d="M${-k} ${-k}L${k} ${k}M${k} ${-k}L${-k} ${k}" ...${line} />`);
   }
-  const big = mood === 'surprised' ? 1.25 : mood === 'focused' ? 0.9 : 1;
-  const rx = r * 0.86 * big, ry = r * tall * big * (mood === 'focused' ? 0.75 : 1);
-  const white = isDark(color) ? 1 : 0.8, dir = left ? 1 : -1;
-  return html`<g class="eye" style=${{ transformOrigin: `${x}px ${y}px` }}>
-    ${face.eyeWhite && html`<circle cx=${x} cy=${y} r=${n(face.eyeWhiteSize * (mood === 'surprised' ? 1.08 : 1))} fill=${face.eyeWhite} />`}
-    <g class="pupil">
-      <ellipse cx=${x} cy=${y} rx=${n(rx)} ry=${n(ry)} fill=${color} />
-      <circle cx=${n(x + rx * 0.32)} cy=${n(y - ry * 0.38)} r=${n(r * 0.3 * big)} fill="#fff" opacity=${white} />
+  const big = mood === 'surprised' ? 1.2 : 1, w = rx * big, h = ry * big, dot = Math.min(w, h);
+  return place(html`<g class="eye">
+      ${glow
+        ? html`<rect x=${n(-w)} y=${n(-h)} width=${n(w * 2)} height=${n(h * 2)} rx=${n(w)} fill=${ink} />`
+        : html`<ellipse rx=${n(w)} ry=${n(h)} fill=${ink} />
+          <circle cx=${n(-w * 0.32)} cy=${n(-h * 0.36)} r=${n(dot * 0.34)} fill="#fff" />
+          <circle cx=${n(w * 0.32)} cy=${n(h * 0.4)} r=${n(dot * 0.16)} fill="#fff" />`}
     </g>
-    ${mood === 'sad' && html`<path d="M${n(x - dir * r * 1.1)} ${n(y - r * 1.7)}L${n(x + dir * r * 0.7)} ${n(y - r * 2.3)}" ...${line} />`}
-  </g>`;
+    ${mood === 'sad' && html`<path d="M${n(-side * r * 1.1)} ${n(-r * 1.55)}L${n(side * r * 0.75)} ${n(-r * 2.05)}" ...${line} />`}
+    ${mood === 'focused' && html`<path d="M${n(-side * r * 1.05)} ${n(-r * 1.75)}L${n(side * r * 0.95)} ${n(-r * 1.4)}" ...${line} />`}`);
 }
 
 function Mouth({ face, mood }) {
-  if (face.style === 'none') return null;
-  const [x, y] = face.mouth, w = face.width, color = face.mouthInk || INK;
-  const at = (dx, dy) => `${n(x + w * dx)} ${n(y + w * dy)}`;
-  if (mood === 'happy' || mood === 'excited' || mood === 'love') {
-    const open = mood === 'excited' ? 1.15 : 1;
-    return html`<path d="M${at(-0.55, -0.12)}C${at(-0.45, 0.75 * open)} ${at(0.45, 0.75 * open)} ${at(0.55, -0.12)}Z" fill=${color} />
-      <ellipse cx=${x} cy=${n(y + w * 0.32 * open)} rx=${n(w * 0.24)} ry=${n(w * 0.12)} fill="#FF868C" />`;
-  }
-  if (mood === 'surprised') return html`<ellipse cx=${x} cy=${n(y + w * 0.12)} rx=${n(w * 0.2)} ry=${n(w * 0.27)} fill=${color} />`;
-  if (mood === 'sleepy') return html`<ellipse cx=${x} cy=${n(y + w * 0.1)} rx=${n(w * 0.13)} ry=${n(w * 0.11)} fill=${color} />`;
-  const d =
-    mood === 'sad' ? `M${at(-0.42, 0.28)}Q${at(0, -0.22)} ${at(0.42, 0.28)}`
-    : mood === 'dizzy' ? `M${at(-0.5, 0.1)}Q${at(-0.25, -0.2)} ${at(0, 0.1)}Q${at(0.25, 0.4)} ${at(0.5, 0.1)}`
-    : mood === 'focused' ? `M${at(-0.25, 0.1)}L${at(0.25, 0.1)}`
-    : face.style === 'cat' ? `M${at(-0.5, -0.05)}Q${at(-0.25, 0.38)} ${at(0, -0.02)}Q${at(0.25, 0.38)} ${at(0.5, -0.05)}`
-    : `M${at(-0.5, 0)}Q${at(0, 0.5)} ${at(0.5, 0)}`;
-  return html`<path d=${d} fill="none" stroke=${color} stroke-width=${n(Math.max(1.6, face.size * 0.42))} stroke-linecap="round" stroke-linejoin="round" />`;
+  const { mouth, w, line, glow, mouthInk = INK } = face;
+  if (!mouth) return null;
+  const at = (x, y) => `${n(w * x)} ${n(w * y)}`;
+  const place = shape => html`<g transform="matrix(${mouth.join(' ')})">${shape}</g>`;
+  const stroke = { fill: 'none', stroke: mouthInk, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+  const thin = { ...stroke, 'stroke-width': 0.46 };
+  const open = (k, high = 0.8) => {
+    const mouth = `M${at(-0.5 * k, -0.16)}Q${at(0, -0.04)} ${at(0.5 * k, -0.16)}C${at(0.5 * k, high * k)} ${at(-0.5 * k, high * k)} ${at(-0.5 * k, -0.16)}Z`;
+    return html`<path d=${mouth} fill=${glow ? mouthInk : '#5E1B33'} stroke=${mouthInk} stroke-width=".36" stroke-linejoin="round" />
+      ${!glow && html`<ellipse cy=${n(w * high * k * 0.42)} rx=${n(w * k * 0.22)} ry=${n(w * high * k * 0.13)} fill="#FF7F93" />`}`;
+  };
+  if (mood === 'happy' || mood === 'love') return place(open(0.95));
+  if (mood === 'excited') return place(open(1.1, 0.9));
+  if (mood === 'surprised') return place(html`<ellipse cy=${n(w * 0.12)} rx=${n(w * 0.17)} ry=${n(w * 0.23)} fill=${glow ? mouthInk : '#5E1B33'} stroke=${mouthInk} stroke-width=".36" />`);
+  if (mood === 'sleepy') return place(html`<ellipse cy=${n(w * 0.06)} rx=${n(w * 0.12)} ry=${n(w * 0.1)} fill=${mouthInk} />`);
+  if (mood === 'sad') return place(html`<path d="M${at(-0.32, 0.18)}Q${at(0, -0.2)} ${at(0.32, 0.18)}" ...${thin} />`);
+  if (mood === 'dizzy') return place(html`<path d="M${at(-0.42, 0.06)}Q${at(-0.21, -0.2)} ${at(0, 0.06)}T${at(0.42, 0.06)}" ...${thin} />`);
+  if (mood === 'focused') return place(html`<path d="M${at(-0.2, 0.03)}L${at(0.2, 0.03)}" ...${thin} />`);
+  return line ? html`<path d=${line} ...${stroke} stroke-width="1.75" />` : place(open(0.72));
 }
 
 const Face = memo(({ id, mood }) => {
-  const face = CHARACTERS[id].face, r = face.size;
-  const dx = (face.right[0] - face.left[0]) * 0.14, alpha = face.blushAlpha ?? 0.42;
-  const blush = ['happy', 'love', 'excited'].includes(mood) ? Math.min(0.75, alpha * 1.5) : alpha;
+  const face = FACES[id];
   return html`<svg class="avatar-face" viewBox="0 0 100 100" aria-hidden="true">
-    ${[[face.left, -dx], [face.right, dx]].map(
-      ([eye, side]) => html`<ellipse cx=${n(eye[0] + side)} cy=${n(eye[1] + r * 2)} rx=${n(r * 1.15)} ry=${n(r * 0.62)}
-        fill=${face.blush || '#FF8FA3'} opacity=${n(blush)} />`,
-    )}
     <g class="eyes">
-      <${Eye} face=${face} at=${face.left} mood=${mood} left />
-      <${Eye} face=${face} at=${face.right} mood=${mood} />
+      <${Eye} face=${face} at=${face.eyes[0]} mood=${mood} left />
+      <${Eye} face=${face} at=${face.eyes[1]} mood=${mood} />
     </g>
     <${Mouth} face=${face} mood=${mood} />
   </svg>`;
 });
 
 // ── Vida ────────────────────────────────────────────────────────────────────────
-// Un solo temporizador para todos: de vez en cuando uno parpadea, mira a un lado o mueve las orejas. Entre gesto y gesto no
+// Un solo temporizador para todos: de vez en cuando uno parpadea, mira a un lado o se balancea. Entre gesto y gesto no
 // se dibuja nada, y si nadie está mirando, tampoco hay gestos.
 
 const living = new Set();
@@ -183,7 +99,7 @@ function live() {
     if (dice < 0.7) gesture(one, 'blink', 140);
     else if (dice < 0.8) gesture(one, 'look-left', 900);
     else if (dice < 0.9) gesture(one, 'look-right', 900);
-    else gesture(one, 'wagging', 1100);
+    else gesture(one, 'sway', 1200);
   }
   timer = setTimeout(live, (1500 + Math.random() * 5000) / Math.min(3, 1 + living.size / 8));
 }
@@ -227,12 +143,11 @@ export const Avatar = memo(({ id, color = NEUTRAL, name = '', size = 48, mood = 
     classList.add('cheer');
     setTimeout(() => classList.remove('cheer'), 1400);
   }, [cheer]);
-  const tile = `radial-gradient(75% 60% at 30% 5%, rgb(255 255 255 / .18), transparent), linear-gradient(160deg, ${lighten(color, 0.07)}, ${color} 55%, ${lighten(color, -0.06)})`;
   return html`<span ref=${ref} class=${cls('avatar', asleep && 'asleep', target && 'target', extra)} style=${{ '--size': `${size}px` }}>
-    <span class="avatar-tile" style=${{ background: tile }}>
+    <span class="avatar-tile" style=${{ backgroundColor: color }}>
       ${photo ? html`<img class="avatar-photo" src=${`/portrait/${photo}`} alt="" draggable="false" onError=${() => setMissing(photo)} />`
         : known
-        ? html`<span class="avatar-character"><${Body} id=${id} color=${color} /><${Face} id=${id} mood=${shown} /></span>`
+        ? html`<span class="avatar-character"><img src=${`/comun/personajes/${id}.webp`} alt="" draggable="false" /><${Face} id=${id} mood=${shown} /></span>`
         : html`<b class="avatar-letter">${[...(name.trim() || '?')][0].toUpperCase()}</b>`}
     </span>
     ${cheer !== 0 && html`<${Sparkles} />`}

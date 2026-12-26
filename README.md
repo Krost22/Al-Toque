@@ -40,7 +40,7 @@ Hay dos versiones:
   pantalla. Lo que escribes a alguien desconectado le llega cuando vuelve.
 - **Envía lo que copias** con `Ctrl+Alt+C`: un texto, una captura o archivos, desde cualquier programa.
 - **Envía a varios a la vez**, o a un grupo entero.
-- **Ponte tu foto**, o elige uno de los 24 personajes.
+- **Ponte tu foto**, o elige uno de los 24 personajes de cómic.
 - **Tú decides quién puede enviarte**: tus compañeros, cualquiera durante 10 minutos o nadie.
 - **Se actualiza sola**, también si es portable.
 

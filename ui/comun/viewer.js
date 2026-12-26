@@ -35,7 +35,7 @@ function Content({ item, url, onFail }) {
       // De un formato que no se conoce puede oírse el sonido y no verse nada.
       return html`<video src=${url} controls autoplay onError=${onFail} onLoadedMetadata=${e => e.currentTarget.videoWidth || onFail()} />`;
     case 'audio':
-      return html`<div class="viewer-audio"><${Icon} name="music" size="64" stroke="1.25" /><audio src=${url} controls autoplay onError=${onFail} /></div>`;
+      return html`<div class="viewer-audio"><${Icon} name="music" size="64" /><audio src=${url} controls autoplay onError=${onFail} /></div>`;
     case 'pdf':
       // Si el navegador no trae visor de PDF, el marco quedaría en blanco.
       return navigator.pdfViewerEnabled === false ? null : html`<iframe src=${url} title=${item.name} />`;
@@ -76,7 +76,7 @@ export function Viewer({ items, start, urlOf, onDownload, onClose }) {
     <div class="viewer-stage" key=${item.path} onClick=${e => e.target === e.currentTarget && onClose()}>
       ${content ||
       html`<div class="viewer-none">
-        <span class=${cls('kind-tile', `k-${item.kind}`)}><${Icon} name=${kindIcon(item.kind)} size="44" stroke="1.4" /></span>
+        <span class=${cls('kind-tile', `k-${item.kind}`)}><${Icon} name=${kindIcon(item.kind)} size="44" /></span>
         <p>${t('Este archivo no se puede ver aquí.', "This file can't be shown here.")}</p>
         <p class="faint">${kindName(item.kind)}${extension(item.name) && ` (.${extension(item.name)})`}</p>
         ${onDownload && html`<${Button} kind="primary" icon="download" onClick=${() => onDownload(item)}>${t('Descargar', 'Download')}<//>`}

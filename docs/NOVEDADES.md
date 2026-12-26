@@ -10,6 +10,13 @@
 - Solo viaja el recorte: ni el resto de la imagen, ni dónde ni con qué cámara se tomó.
 - Sirven JPG, PNG, WebP, GIF y BMP.
 
+**Personajes e íconos nuevos**
+
+- Los 24 personajes están dibujados desde cero, en estilo cómic y sobre una ficha con tu color. Parpadean, se alegran, se duermen
+  cuando alguien se desconecta y celebran cuando llega un envío.
+- Todos los botones estrenan íconos propios, en dos tonos, que se distinguen mejor en pequeño.
+- Cada quien conserva el personaje que ya tenía.
+
 ## 0.3.1
 
 **Conectarse con alguien, a la primera**

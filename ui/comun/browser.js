@@ -48,7 +48,7 @@ function Picture({ item, url, large }) {
   const [broken, setBroken] = useState(false);
   if (item.thumb && !broken) return html`<img class="item-thumb" src=${url} alt="" loading="lazy" decoding="async" onError=${() => setBroken(true)} />`;
   return html`<span class=${cls('kind-tile', item.dir ? 'k-folder' : `k-${item.kind}`)}>
-    <${Icon} name=${item.dir ? 'folder' : kindIcon(item.kind)} size=${large ? 40 : 20} stroke=${large ? 1.4 : 1.75} /></span>`;
+    <${Icon} name=${item.dir ? 'folder' : kindIcon(item.kind)} size=${large ? 40 : 20} /></span>`;
 }
 
 /** Los filtros: primero todo, luego cada familia que haya, con cuántos. */

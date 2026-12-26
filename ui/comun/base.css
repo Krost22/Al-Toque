@@ -741,6 +741,7 @@ textarea {
   width: 100%;
   height: 100%;
   border-radius: 27%;
+  background: url('/comun/trama.svg') center / cover;
   overflow: hidden;
   /* Obliga a recortar también lo que se anima. */
   isolation: isolate;
@@ -754,7 +755,7 @@ textarea {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.32), inset 0 -1px 0 rgb(0 0 0 / 0.16);
 }
 .avatar-character,
-.avatar-character svg {
+.avatar-face {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -763,11 +764,22 @@ textarea {
 .avatar-character {
   transform-origin: 50% 104%;
 }
+/* El dibujo sobresale de la ficha: al saltar o ladearse no se ve dónde acaba. */
+.avatar-character img {
+  position: absolute;
+  top: -6%;
+  left: -6%;
+  width: 112%;
+  height: 126%;
+}
 .avatar-letter {
+  position: relative;
   color: #fff;
-  font-size: calc(var(--size) * 0.46);
-  font-weight: 640;
+  font-size: calc(var(--size) * 0.56);
+  font-weight: 700;
   line-height: 1;
+  -webkit-text-stroke: calc(var(--size) * 0.09) #211a2c;
+  paint-order: stroke fill;
 }
 .avatar-photo {
   position: absolute;
@@ -784,7 +796,6 @@ textarea {
   box-shadow: 0 0 0 calc(var(--size) * 0.05) var(--bg), 0 0 0 calc(var(--size) * 0.1) var(--accent);
 }
 .eye,
-.pupil,
 .eyes {
   transition: transform 0.07s linear;
 }
@@ -800,16 +811,11 @@ textarea {
 .look-right .eyes {
   transform: translateX(3px);
 }
-.wagging .wag,
-.target .wag {
-  animation: wag 0.58s ease-in-out infinite;
+.sway .avatar-character {
+  animation: sway 1.2s ease-in-out;
 }
 .target .avatar-character {
   animation: nudge 0.58s ease-in-out infinite;
-}
-.wagging .bob,
-.target .bob {
-  animation: bob 0.76s ease-in-out infinite;
 }
 .cheer .avatar-character {
   animation: cheer 1.2s var(--ease);
@@ -817,22 +823,20 @@ textarea {
 .cheer .avatar-photo {
   animation: photo-cheer 0.9s var(--ease);
 }
-@keyframes wag {
+@keyframes sway {
   25% {
-    transform: rotate(var(--wag));
+    transform: rotate(5deg);
   }
-  75% {
-    transform: rotate(calc(var(--wag) * -1));
-  }
-}
-@keyframes bob {
-  50% {
-    transform: translateY(var(--bob));
+  60% {
+    transform: rotate(-4deg);
   }
 }
 @keyframes nudge {
-  50% {
-    transform: translateY(-4%);
+  25% {
+    transform: translateY(-3%) rotate(-4deg);
+  }
+  75% {
+    transform: translateY(-3%) rotate(4deg);
   }
 }
 @keyframes cheer {

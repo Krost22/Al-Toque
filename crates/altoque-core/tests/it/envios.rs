@@ -164,6 +164,7 @@ async fn los_emparejados_de_antes_reciben_sin_preguntar_una_sola_vez() {
         local_name: None,
         os: None,
         avatar: None,
+        portrait: None,
         paired_at: chrono::Utc::now(),
         auto_accept: false,
         favorite: false,
@@ -272,7 +273,7 @@ async fn sin_anuncios_los_dos_saben_donde_esta_el_otro() {
 
     a.restart(None).await;
     b.restart(None).await;
-    until("se reencuentran", || a.agent.links.is_linked(b.id()) && b.agent.links.is_linked(a.id())).await;
+    linked(&a, &b).await;
     assert!(online(&a, &b) && online(&b, &a));
     // Con el enlace abierto no se le da por ausente, aunque nunca se anuncie.
     b.agent.shared.peers.sweep(|id| b.agent.links.is_linked(id));

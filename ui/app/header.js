@@ -38,7 +38,7 @@ export function Header() {
   useTick(mine.everyoneUntil ? 10_000 : 0);
   return html`<header class="top" onMouseDown=${e => dragWindow(e, () => tell('reset_panel'))}>
     <button type="button" class="me" aria-haspopup="menu" onClick=${e => chooseMode(e.currentTarget, mine)}>
-      <${Avatar} id=${mine.avatar} color=${mine.color} name=${mine.name} size="42" asleep=${mine.mode === 'nobody'} />
+      <${Avatar} id=${mine.avatar} color=${mine.color} name=${mine.name} portrait=${mine.portrait} size="42" asleep=${mine.mode === 'nobody'} />
       <span class="me-text"><b class="ellipsis">${mine.name}</b>
         <span class=${cls('me-status', `is-${state}`)}><i /><span class="ellipsis">${text}</span><${Icon} name="chevronDown" size="14" /></span></span>
     </button>

@@ -34,7 +34,7 @@ administrador, y se abre.
 Todo lo suyo se guarda ahí mismo, en `AlToque.data`.
 
 La primera vez que haga falta, Windows pregunta por el **firewall**: marca **Redes privadas** y acepta. Si no preguntó o
-elegiste mal, está en *Ajustes → Red → Firewall de Windows → Permitir*.
+elegiste mal, está en *Ajustes → Red e identidad → Firewall de Windows → Permitir*.
 
 ## Linux
 

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use altoque_core::hub::encode_path;
 use altoque_core::pairing::PairingOutcome;
+use altoque_core::portraits::{Draft, Square};
 use altoque_core::security::visuals;
 use altoque_core::storage::{ConflictPolicy, groups};
 use altoque_core::text::clean_alias;
@@ -139,6 +140,9 @@ pub async fn invoke(on: &Arc<Session>, page: &str, name: &str, given: Value) -> 
 
         // ── Ajustes
         change_settings(change: SettingsChange) => Ok(change_settings(on, change)),
+        // Primero se elige la imagen y después qué parte de ella queda. Sin ninguna, vuelve a verse el personaje.
+        choose_portrait() => choose_portrait(on, page).await,
+        set_portrait(square: Option<Square>) => set_portrait(on, square).await,
         // Falso si una regla del servidor de la red no deja abrirse a todos.
         set_mode(mode: String) => Ok(parse_mode(&mode).is_some_and(|mode| on.agent.set_receive_mode(mode))),
         allow_network() => Ok(on.agent.allow_public_network()),
@@ -344,6 +348,7 @@ async fn find(on: &Session, text: &str) -> Result<Value> {
         "name": name,
         "character": visuals::avatar(peer.as_ref().and_then(|p| p.avatar.as_deref()), &id),
         "color": visuals::color_hex(&id),
+        "portrait": state::portrait_of(on, &id),
         "shortCode": visuals::short_code(&id),
         "symbols": visuals::symbols(&id),
         "trusted": on.agent.shared.trust.contains(&id),
@@ -551,6 +556,27 @@ fn change_settings(on: &Arc<Session>, c: SettingsChange) {
             tutorial_done
         );
     });
+}
+
+async fn choose_portrait(on: &Arc<Session>, page: &str) -> Result<Option<Value>> {
+    let title = on.t("Elige tu foto", "Choose your photo");
+    let Some(path) = on.host().choose(page, title, Pick::Portrait).await.into_iter().next() else { return Ok(None) };
+    let draft = apart(move || Draft::open(&path)).await?.map_err(|_| failure("image"))?;
+    let view = json!({ "hash": draft.hash, "width": draft.width, "height": draft.height });
+    *on.draft.lock() = Some(Arc::new(draft));
+    Ok(Some(view))
+}
+
+async fn set_portrait(on: &Arc<Session>, square: Option<Square>) -> Result {
+    let draft = on.draft.lock().clone();
+    let chosen = match square {
+        Some(square) => Some((draft.ok_or_else(|| failure(codes::GONE))?, square)),
+        None => None,
+    };
+    let session = on.clone();
+    apart(move || session.agent.set_portrait(chosen.as_ref().map(|(draft, square)| (&**draft, *square)))).await??;
+    on.draft.lock().take();
+    Ok(())
 }
 
 async fn choose_receive_folder(on: &Arc<Session>, page: &str) {

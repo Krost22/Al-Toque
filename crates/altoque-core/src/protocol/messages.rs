@@ -30,7 +30,10 @@ pub mod caps {
     /// atiende: E_DECLINED y E_BUSY.
     pub const PAIR_YIELDS: &str = "pairyield";
 
-    pub const LOCAL: [&str; 7] = ["burst", "metadata", "message", CHAT, RESUME, RULES, PAIR_YIELDS];
+    /// Manda y recibe fotos de perfil por el enlace permanente.
+    pub const PORTRAIT: &str = "portrait";
+
+    pub const LOCAL: [&str; 8] = ["burst", "metadata", "message", CHAT, RESUME, RULES, PAIR_YIELDS, PORTRAIT];
 
     /// Prefijo con el que el avatar viaja dentro de las capacidades del HELLO.
     const AVATAR_PREFIX: &str = "av:";
@@ -261,4 +264,19 @@ pub struct ChatAck {
 pub struct Ping {
     #[serde(default)]
     pub t: i64,
+}
+
+/// «Mi foto de perfil es la de esta huella» (SHA-256 en hexadecimal), o ninguna. Se manda al abrir el enlace y al cambiarla.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortraitIs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+}
+
+/// «Mándame la de esta huella»: la respuesta es una trama PORTRAIT con los bytes de la imagen, en JPEG.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortraitAsk {
+    pub hash: String,
 }

@@ -578,6 +578,7 @@ impl PairingService {
             local_name: None,
             os: hello.clean_os(),
             avatar: prompt.peer_avatar.clone(),
+            portrait: None,
             paired_at: Utc::now(),
             auto_accept: true,
             favorite: false,

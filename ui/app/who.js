@@ -19,7 +19,7 @@ export const companions = list =>
 /** Quien tiene Al Toque abierto cerca y todavía no es compañero. */
 export const nearby = list => list.filter(p => !p.trusted && isOnline(p)).sort(byName);
 
-export const Face = ({ person, size, ...rest }) => html`<${Avatar} id=${person.character} color=${person.color ?? undefined} name=${person.name} size=${size} ...${rest} />`;
+export const Face = ({ person, size, ...rest }) => html`<${Avatar} id=${person.character} color=${person.color ?? undefined} name=${person.name} portrait=${person.portrait} size=${size} ...${rest} />`;
 
 /** Mientras esta ventana tiene el foco y muestra esa conversación, lo que llega ya está leído. En el teléfono basta con verla. */
 export function useWatch(peer) {

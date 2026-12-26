@@ -69,9 +69,11 @@ pub enum News {
     Language {
         tag: String,
     },
-    /// Lo que se eligió para enviar.
+    /// Lo que se eligió: para enviar, o la foto de perfil.
     Picked {
         items: Vec<Item>,
+        #[serde(default)]
+        portrait: bool,
     },
     /// Otra app comparte algo. Con `peer`, para esa persona.
     Shared {
@@ -172,7 +174,7 @@ impl Phone {
                 *self.language.lock() = tag;
                 self.session.touch(Topic::Me);
             }
-            News::Picked { items } => self.picked(items),
+            News::Picked { items, portrait } => self.picked(items, portrait),
             News::Shared { items, text, peer } => self.shared(items, text, peer),
         }
     }
@@ -190,12 +192,13 @@ impl Phone {
         }
     }
 
-    fn picked(&self, items: Vec<Item>) {
+    fn picked(&self, items: Vec<Item>, portrait: bool) {
         let (waiting, paths) = (self.picking.lock().take(), self.outgoing.take_in(items));
         let left = match waiting {
             Some(waiting) => waiting.send(paths).err(),
-            // Mientras se elegía, Android cerró la app para ahorrar memoria: queda pendiente de a quién.
-            None => Some(paths),
+            // Mientras se elegía, Android cerró la app para ahorrar memoria: queda pendiente de a quién. Una foto de perfil no era
+            // para nadie: se vuelve a elegir.
+            None => (!portrait).then_some(paths),
         };
         if let Some(paths) = left.filter(|paths| !paths.is_empty()) {
             self.session.set_pending(paths);
@@ -316,7 +319,9 @@ impl Host for Handle {
             let (answer, chosen) = oneshot::channel();
             // Si había otro diálogo abierto, el que lo esperaba se entera de que no se eligió nada.
             *self.picking.lock() = Some(answer);
-            self.java.ask("pick", &json!({ "photos": what == Pick::Photos, "title": title }).to_string());
+            let portrait = what == Pick::Portrait;
+            let ask = json!({ "photos": portrait || what == Pick::Photos, "portrait": portrait, "title": title });
+            self.java.ask("pick", &ask.to_string());
             chosen.await.unwrap_or_default()
         })
     }

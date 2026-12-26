@@ -1,6 +1,7 @@
 //! Enlace permanente con cada compañero de confianza que está en línea.
 //!
-//! Al conectarse, cada lado manda lo que al otro le falta del chat, y después los mensajes llegan al momento. Hay una sola
+//! Al conectarse, cada lado manda lo que al otro le falta del chat, y después los mensajes llegan al momento. También dice cuál
+//! es su foto de perfil, y manda la imagen solo si el otro no la tiene. Hay una sola
 //! conexión por pareja: si los dos marcan a la vez, queda la que inició el equipo de identificador menor. Una señal de vida
 //! cada 15 s detecta las conexiones muertas (por ejemplo, al cambiar de red) y el enlace se rehace con la dirección nueva.
 
@@ -16,11 +17,11 @@ use tokio_util::sync::CancellationToken;
 use super::ChatStore;
 use crate::bus::Event;
 use crate::error::{Error, Result};
-use crate::log;
-use crate::protocol::messages::{ChatAck, ChatSync, ChatWire, Farewell, Hello, Ping, purposes};
+use crate::protocol::messages::{ChatAck, ChatSync, ChatWire, Farewell, Hello, Ping, PortraitAsk, PortraitIs, caps, purposes};
 use crate::protocol::{FrameType, PeerConnection};
 use crate::security::{same_bytes, visuals};
 use crate::shared::Shared;
+use crate::{log, portraits};
 
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 const DEAD_AFTER: Duration = Duration::from_secs(45);
@@ -45,6 +46,10 @@ struct Link {
     deadline: Mutex<Instant>,
     /// Hasta qué número de mis mensajes ya mandé por este enlace; `None` hasta que llegue su primer CHAT_SYNC.
     sent_up_to: tokio::sync::Mutex<Option<i64>>,
+    /// Su versión entiende las fotos de perfil.
+    portraits: bool,
+    /// La foto que se le pidió y todavía no llega.
+    asked: Mutex<Option<String>>,
     cancel: CancellationToken,
 }
 
@@ -59,6 +64,8 @@ impl Link {
             clock_gap: hello.clock_gap(Utc::now()),
             deadline: Mutex::new(now + DEAD_AFTER),
             sent_up_to: tokio::sync::Mutex::new(None),
+            portraits: hello.has(caps::PORTRAIT),
+            asked: Mutex::default(),
             cancel: CancellationToken::new(),
         })
     }
@@ -144,6 +151,19 @@ impl LinkService {
                 });
             }
             None => self.kick(peer),
+        }
+    }
+
+    /// Cambió la foto de este equipo: que lo sepan los que están enlazados. Los demás se enteran al enlazarse.
+    pub fn announce_portrait(self: &Arc<Self>) {
+        let links: Vec<_> = self.state.lock().links.values().cloned().collect();
+        for link in links {
+            let this = self.clone();
+            self.shared.runtime.spawn(async move {
+                if this.tell_portrait(&link).await.is_err() {
+                    link.cancel.cancel();
+                }
+            });
         }
     }
 
@@ -325,6 +345,7 @@ impl LinkService {
     async fn talk(&self, link: &Link) -> Result<()> {
         let (conn, peer) = (&link.conn, link.peer.as_str());
         conn.send(FrameType::ChatSync, &ChatSync { have_yours: self.chats.their_up_to(peer) }).await?;
+        self.tell_portrait(link).await?;
         while let Some(frame) = conn.read_or_end(DEAD_AFTER).await? {
             link.heard();
             match frame.kind {
@@ -346,6 +367,31 @@ impl LinkService {
                 FrameType::ChatAck => self.chats.mark_delivered(peer, frame.parse::<ChatAck>()?.received),
                 FrameType::Ping => conn.send(FrameType::Pong, &Ping::default()).await?,
                 FrameType::Pong => {}
+                FrameType::PortraitIs => {
+                    let hash = frame.parse::<PortraitIs>()?.hash.filter(|h| portraits::is_hash(h));
+                    let missing = hash.clone().filter(|h| !self.shared.portraits.has(h));
+                    link.asked.lock().clone_from(&missing);
+                    match missing {
+                        Some(hash) => conn.send(FrameType::PortraitAsk, &PortraitAsk { hash }).await?,
+                        None => self.keep_portrait(peer, hash, None).await,
+                    }
+                }
+                FrameType::PortraitAsk => {
+                    let asked = frame.parse::<PortraitAsk>()?.hash;
+                    // Si ya es otra, el aviso de la nueva va en camino.
+                    if self.my_portrait().as_ref() == Some(&asked)
+                        && let Some(jpeg) = self.shared.portraits.read(&asked)
+                    {
+                        conn.send_bytes(FrameType::Portrait, &jpeg).await?;
+                    }
+                }
+                FrameType::Portrait => {
+                    let hash = portraits::hash_of(&frame.payload);
+                    let asked = link.asked.lock().take_if(|asked| *asked == hash);
+                    if asked.is_some() {
+                        self.keep_portrait(peer, asked, Some(frame.payload)).await;
+                    }
+                }
                 FrameType::Bye => return Ok(()),
                 other => return Err(Error::protocol(format!("mensaje inesperado en el enlace: {other:?}"))),
             }
@@ -363,6 +409,33 @@ impl LinkService {
             *sent = Some(m.seq);
         }
         Ok(())
+    }
+
+    fn my_portrait(&self) -> Option<String> {
+        self.shared.settings.read(|s| s.portrait.clone())
+    }
+
+    /// Dice cuál es la foto de este equipo. Si cambió mientras se decía, se repite: lo último que oye el otro es lo que vale.
+    async fn tell_portrait(&self, link: &Link) -> Result<()> {
+        if !link.portraits {
+            return Ok(());
+        }
+        loop {
+            let mine = self.my_portrait();
+            link.conn.send(FrameType::PortraitIs, &PortraitIs { hash: mine.clone() }).await?;
+            if self.my_portrait() == mine {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Una foto que no se pudo abrir no es motivo para cortar el chat: se sigue viendo lo que había.
+    async fn keep_portrait(&self, peer: &str, hash: Option<String>, jpeg: Option<Vec<u8>>) {
+        let (shared, id) = (self.shared.clone(), peer.to_owned());
+        let kept = tokio::task::spawn_blocking(move || shared.set_portrait_of(&id, hash, jpeg.as_deref())).await;
+        if let Ok(Err(error)) = kept {
+            log::write(format!("No se pudo guardar la foto de {}: {error}", visuals::short_code(peer)));
+        }
     }
 
     /// Cierra los enlaces y espera un momento a que terminen limpios.

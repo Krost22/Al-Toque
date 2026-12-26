@@ -10,20 +10,38 @@ import { PageHead, chooseMode, receiving } from './header.js';
 import { phone } from './host.js';
 import { join } from './libraries.js';
 import { installUpdate } from './notice.js';
+import { choosePortrait } from './portrait.js';
 import { Tips } from './welcome.js';
 import { companions } from './who.js';
 
 const save = change => tell('change_settings', { change });
 
 export function AvatarSheet({ onClose }) {
-  const mine = me.use();
+  const mine = me.use(), [problem, setProblem] = useState('');
+  const removePhoto = () => tell('set_portrait', { square: null });
   const choose = avatar => {
     save({ avatar });
+    if (mine.portrait) void removePhoto();
     onClose();
   };
-  return html`<${Sheet} title=${t('Elige tu avatar', 'Choose your avatar')} onClose=${onClose}>
+  const upload = async () => {
+    setProblem('');
+    try {
+      if (await choosePortrait()) onClose();
+    } catch (error) {
+      setProblem(error.message);
+    }
+  };
+  return html`<${Sheet} title=${t('Tu foto o tu personaje', 'Your photo or your character')} onClose=${onClose}>
+    <div class="own-photo">
+      ${mine.portrait && html`<${Avatar} id=${mine.avatar} color=${mine.color} name=${mine.name} portrait=${mine.portrait} size="52" />`}
+      <${Button} icon="image" onClick=${upload}>${mine.portrait ? t('Cambiar foto', 'Change photo') : t('Subir una foto', 'Upload a photo')}<//>
+      ${mine.portrait && html`<${Button} kind="quiet" onClick=${removePhoto}>${t('Quitar', 'Remove')}<//>`}
+      ${problem ? html`<p class="field-error" role="alert">${problem}</p>`
+        : html`<p class="hint">${t('Tu foto la ven tus compañeros. Los demás ven tu personaje.', 'Your contacts see your photo. Everyone else sees your character.')}</p>`}
+    </div>
     <ul class="avatars">${AVATARS.map(
-      id => html`<li key=${id}><button type="button" aria-pressed=${id === mine.avatar} aria-label=${CHARACTERS[id]?.name ?? id} onClick=${() => choose(id)}>
+      id => html`<li key=${id}><button type="button" aria-pressed=${!mine.portrait && id === mine.avatar} aria-label=${CHARACTERS[id]?.name ?? id} onClick=${() => choose(id)}>
         <${Avatar} id=${id} color=${mine.color} name=${mine.name} size="56" /></button></li>`,
     )}</ul>
     <p class="hint">${t('El color sale de la clave de tu equipo: nadie más puede tener el mismo código que tú.', "The color comes from your device's key: nobody else can have your same code.")}</p>
@@ -45,7 +63,7 @@ function You({ mine }) {
   const commit = () => (name.trim() && name.trim() !== mine.name ? save({ name }) : setName(mine.name));
   return html`<section class="setting you">
     <button type="button" class="avatar-button" aria-label=${t('Cambiar tu avatar', 'Change your avatar')} onClick=${() => setPicking(true)}>
-      <${Avatar} id=${mine.avatar} color=${mine.color} name=${mine.name} size="68" /><i><${Icon} name="pencil" size="14" /></i></button>
+      <${Avatar} id=${mine.avatar} color=${mine.color} name=${mine.name} portrait=${mine.portrait} size="68" /><i><${Icon} name="pencil" size="14" /></i></button>
     <${Field} label=${t('Tu nombre', 'Your name')} hint=${t(`Tu código corto es ${mine.shortCode}.`, `Your short code is ${mine.shortCode}.`)}>
       <input value=${name} maxlength="32" onInput=${e => setName(e.currentTarget.value)} onBlur=${commit} onKeyDown=${e => e.key === 'Enter' && e.currentTarget.blur()} /><//>
     ${picking && html`<${AvatarSheet} onClose=${() => setPicking(false)} />`}
@@ -126,7 +144,7 @@ function Network({ mine }) {
     ${platform === 'windows' && html`
       <${Switch} checked=${settings.allowPublicNetworks} onChange=${allowPublicNetworks => save({ allowPublicNetworks })} label=${t('Recibir también en redes públicas', 'Also receive on public networks')}
         hint=${t('Solo si confías en ellas. Es mejor marcar tu red como privada en Windows.', "Only if you trust them. It's better to mark your network as private in Windows.")} />
-      <${Row} label=${t('Firewall de Windows', 'Windows firewall')} hint=${t('Si los demás no te encuentran, dale permiso. Se pide una sola vez.', "If others can't find you, allow it. You're asked only once.")}>
+      <${Row} label=${t('Firewall de Windows', 'Windows firewall')} hint=${t('Si los demás no te encuentran, o te ven pero no logran conectarse ni enviarte nada, dale permiso. Se pide una sola vez.', "If others can't find you, or they see you but can't connect or send you anything, allow it. You're asked only once.")}>
         <${Button} size="small" icon="shield" onClick=${firewall}>${t('Permitir', 'Allow')}<//><//>`}
   <//>`;
 }

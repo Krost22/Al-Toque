@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-altoque-core = { path = "../altoque-core", features = ["thumbs"] }
+altoque-core = { path = "../altoque-core" }
 chrono = { version = "0.4.46", features = ["serde"] }
 http = "1"
 include_dir = "0.7.4"

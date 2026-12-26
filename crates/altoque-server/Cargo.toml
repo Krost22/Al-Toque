@@ -19,7 +19,7 @@ static_vcruntime = "3"
 tauri-winres = "0.3.7"
 
 [dependencies]
-altoque-core = { path = "../altoque-core", features = ["thumbs"] }
+altoque-core = { path = "../altoque-core" }
 axum = { version = "0.8.9", default-features = false, features = ["form", "http1", "json", "query", "tokio"] }
 bytes = "1.12.2"
 chrono = "0.4.46"

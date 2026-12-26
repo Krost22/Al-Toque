@@ -86,7 +86,7 @@ function Actions({ transfer, onHide }) {
 export function TransferRow({ transfer, onHide }) {
   const title = what(transfer.firstName, transfer.fileCount);
   return html`<div class=${cls('transfer', transfer.finished && 'finished')}>
-    <${Face} person=${{ character: transfer.character, color: transfer.color, name: transfer.peerName }} size="38"
+    <${Face} person=${{ ...transfer, name: transfer.peerName }} size="38"
       mood=${isGood(transfer.state) ? 'happy' : isBad(transfer.state) ? 'sad' : 'focused'} />
     <div class="transfer-text">
       <b class="ellipsis" title=${title}>${title}</b>
@@ -114,7 +114,7 @@ export function BatchRow({ batch, onHide }) {
   return html`<div class="batch">
     <div class="transfer">
       <span class="stack">${batch.slice(0, 3).map(
-        one => html`<${Face} key=${one.id} person=${{ character: one.character, color: one.color, name: one.peerName }} size="28" />`,
+        one => html`<${Face} key=${one.id} person=${{ ...one, name: one.peerName }} size="28" />`,
       )}</span>
       <button type="button" class="transfer-text" aria-expanded=${opened} onClick=${() => setOpened(!opened)}>
         <b class="ellipsis">${title}</b>

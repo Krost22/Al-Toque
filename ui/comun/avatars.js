@@ -1,7 +1,7 @@
 // Los avatares: cada persona es un personaje sobre una ficha de su color. El cuerpo se dibuja una vez; la cara va aparte
 // para que parpadear o cambiar de humor no obligue a repintarlo todo.
 
-import { cls, html, isWatched, memo, reduced, useEffect, useLayoutEffect, useRef } from './core.js';
+import { cls, html, isWatched, memo, reduced, useEffect, useLayoutEffect, useRef, useState } from './core.js';
 import { CHARACTERS } from './characters.js';
 import { lighten, rgb, shadowOf } from './color.js';
 
@@ -213,9 +213,9 @@ const Sparkles = () => html`<svg class="sparkles" viewBox="0 0 100 100" aria-hid
  * `id` es el personaje; `asleep`, que no está conectado; `target`, que se le están por soltar archivos encima; `cheer`, un
  * número que al cambiar lo hace celebrar.
  */
-export const Avatar = memo(({ id, color = NEUTRAL, name = '', size = 48, mood = 'idle', asleep, target, cheer = 0, class: extra }) => {
-  const ref = useRef(), first = useRef(cheer);
-  const known = !!CHARACTERS[id];
+export const Avatar = memo(({ id, color = NEUTRAL, name = '', size = 48, mood = 'idle', asleep, target, cheer = 0, portrait, class: extra }) => {
+  const ref = useRef(), first = useRef(cheer), [missing, setMissing] = useState();
+  const photo = portrait !== missing && portrait, known = !photo && !!CHARACTERS[id];
   const shown = asleep ? 'sleepy' : target ? 'excited' : mood;
   useLife(ref, known && !asleep && size >= 28);
   useLayoutEffect(() => {
@@ -230,7 +230,8 @@ export const Avatar = memo(({ id, color = NEUTRAL, name = '', size = 48, mood = 
   const tile = `radial-gradient(75% 60% at 30% 5%, rgb(255 255 255 / .18), transparent), linear-gradient(160deg, ${lighten(color, 0.07)}, ${color} 55%, ${lighten(color, -0.06)})`;
   return html`<span ref=${ref} class=${cls('avatar', asleep && 'asleep', target && 'target', extra)} style=${{ '--size': `${size}px` }}>
     <span class="avatar-tile" style=${{ background: tile }}>
-      ${known
+      ${photo ? html`<img class="avatar-photo" src=${`/portrait/${photo}`} alt="" draggable="false" onError=${() => setMissing(photo)} />`
+        : known
         ? html`<span class="avatar-character"><${Body} id=${id} color=${color} /><${Face} id=${id} mood=${shown} /></span>`
         : html`<b class="avatar-letter">${[...(name.trim() || '?')][0].toUpperCase()}</b>`}
     </span>

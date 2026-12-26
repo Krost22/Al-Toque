@@ -8,7 +8,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
 use crate::security::{Sealer, keys, same_bytes};
-use crate::{paths::AppPaths, secure_file, text};
+use crate::{paths::AppPaths, portraits, secure_file, text};
 
 pub const MAX_PEERS: usize = 512;
 
@@ -31,6 +31,9 @@ pub struct TrustedPeer {
     /// Último avatar que mostró el compañero (solo decorativo).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// La huella de su foto de perfil, si puso una.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait: Option<String>,
     #[serde(default)]
     pub paired_at: DateTime<Utc>,
     /// Recibir sus envíos sin preguntar (los programas siempre preguntan).
@@ -117,6 +120,7 @@ impl TrustStore {
             // Al volver a emparejar se conservan las preferencias locales.
             peer.local_name = peer.local_name.or_else(|| old.local_name.take());
             peer.avatar = peer.avatar.or_else(|| old.avatar.take());
+            peer.portrait = peer.portrait.or_else(|| old.portrait.take());
             peer.favorite |= old.favorite;
             peer.auto_accept = old.auto_accept;
             *old = peer;
@@ -140,6 +144,7 @@ impl TrustStore {
         peer.public_key = key;
         peer.local_name = peer.local_name.as_deref().and_then(text::clean_alias);
         peer.avatar = peer.avatar.as_deref().and_then(text::clean_avatar);
+        peer.portrait = peer.portrait.take().filter(|hash| portraits::is_hash(hash));
         self.save(&next)?;
         *peers = next;
         Ok(true)

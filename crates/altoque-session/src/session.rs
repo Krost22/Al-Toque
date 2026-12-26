@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use altoque_core::chat::{ChatKind, ChatMessage};
+use altoque_core::portraits::Draft;
 use altoque_core::storage::{AppSettings, ReceiveMode};
 use altoque_core::thumbs::{self, Thumbs};
 use altoque_core::transfer::{Direction, IncomingOffer, TransferInfo, TransferState};
@@ -43,6 +44,8 @@ pub struct Session {
     pub(crate) prompts: Prompts,
     pub(crate) sending: Sending,
     pub(crate) thumbs: Thumbs,
+    /// La foto de perfil que se está encuadrando.
+    pub(crate) draft: Mutex<Option<Arc<Draft>>>,
     host: OnceLock<Box<dyn Host>>,
     offers: Mutex<Vec<Arc<IncomingOffer>>>,
     /// Otra carpeta de destino elegida en una oferta que todavía no se respondió.
@@ -65,6 +68,7 @@ impl Session {
             prompts: Prompts::default(),
             sending: Sending::default(),
             thumbs: Thumbs::new(agent.shared.paths.config_dir.join("thumbs"), THUMB_SIDE),
+            draft: Mutex::default(),
             updates: Updates::default(),
             host: OnceLock::new(),
             agent,

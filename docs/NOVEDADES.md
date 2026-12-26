@@ -1,5 +1,15 @@
 # Novedades
 
+## 0.4.0
+
+**Tu foto de perfil**
+
+- Toca tu avatar en **Ajustes** y elige **Subir una foto**. La mueves y la acercas hasta que quede como quieres, y tus compañeros
+  la ven en unos segundos. Para volver a tu personaje, **Quitar**.
+- Solo la ven tus compañeros. Quien está cerca y no lo es, quien tenga una versión anterior y el servidor de la red ven tu personaje.
+- Solo viaja el recorte: ni el resto de la imagen, ni dónde ni con qué cámara se tomó.
+- Sirven JPG, PNG, WebP, GIF y BMP.
+
 ## 0.3.1
 
 **Conectarse con alguien, a la primera**

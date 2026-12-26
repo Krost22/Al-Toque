@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use altoque_core::storage::AppSettings;
-use altoque_core::{Agent, info, log};
+use altoque_core::{Agent, info, log, thumbs};
 use altoque_session::updates::{Installer, Ready, finish};
 use altoque_session::{Host, Later, Pick, Session, Sound, Topic};
 use parking_lot::Mutex;
@@ -196,7 +196,14 @@ impl Host for Desktop {
                 return rehearsal::chosen();
             }
             let dialog = self.0.dialog(page).set_title(title);
-            let chosen = if what == Pick::Folders { dialog.pick_folders().await } else { dialog.pick_files().await };
+            let chosen = match what {
+                Pick::Folders => dialog.pick_folders().await,
+                Pick::Files | Pick::Photos => dialog.pick_files().await,
+                Pick::Portrait => {
+                    let images = self.0.session.t("Imágenes", "Images");
+                    dialog.add_filter(images, thumbs::EXTENSIONS).pick_file().await.map(|file| vec![file])
+                }
+            };
             chosen.unwrap_or_default().into_iter().map(|f| f.path().to_owned()).collect()
         })
     }

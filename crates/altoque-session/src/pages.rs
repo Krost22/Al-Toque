@@ -54,6 +54,7 @@ pub async fn serve(session: Option<Arc<Session>>, request: Request<Vec<u8>>) -> 
     let answer = match (parts.as_slice(), session) {
         (["app" | "comun", ..], _) => page(&path, &request),
         (["photo", peer, message, index], Some(session)) => photo(&session, peer, message, index, &request).await,
+        (["portrait", hash], Some(session)) => portrait(&session, hash).await,
         (["store", hub, store, kind @ ("raw" | "thumb"), rest @ ..], Some(session)) => {
             foreign(&session, hub, store, kind, &rest.join("/"), &request).await
         }
@@ -114,6 +115,20 @@ async fn photo(session: &Session, peer: &str, message: &str, index: &str, reques
     };
     let bytes = tokio::task::spawn_blocking(read).await.ok()?.ok()?;
     guarded(StatusCode::OK, kind, None, "private, max-age=3600", bytes)
+}
+
+/// Una foto de perfil: la de este equipo, la de un compañero o la que se está encuadrando. Su nombre es su huella, así que nunca
+/// cambia de contenido.
+async fn portrait(session: &Arc<Session>, hash: &str) -> Option<Response<Body>> {
+    let draft = session.draft.lock().clone().filter(|draft| draft.hash == hash);
+    let bytes = match draft {
+        Some(draft) => draft.jpeg.clone(),
+        None => {
+            let (session, hash) = (session.clone(), hash.to_owned());
+            tokio::task::spawn_blocking(move || session.agent.shared.portraits.read(&hash)).await.ok()??
+        }
+    };
+    guarded(StatusCode::OK, "image/jpeg", None, "private, max-age=31536000, immutable", bytes)
 }
 
 fn guarded(status: StatusCode, kind: &str, range: Option<&str>, cache: &str, bytes: Vec<u8>) -> Option<Response<Body>> {

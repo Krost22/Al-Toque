@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     private static final String INSIDE = "com.krostgames.altoque.Inside";
     private static final String HOME = "https://" + Pages.HOST + "/app/panel.html";
     private static final int PICK = 1;
+    private static final int PICK_PORTRAIT = 2;
     /** Lo más que se espera a la página antes de quitar el logo, en milisegundos. */
     private static final int PATIENCE = 6000;
     /** Con la app detrás, la página se conserva este rato. Son decenas de megas que «Mantener conectado» no necesita. */
@@ -373,30 +374,36 @@ public final class MainActivity extends Activity {
         }
     }
 
-    // ── Elegir qué enviar ───────────────────────────────────────────────────────
+    // ── Elegir archivos ─────────────────────────────────────────────────────────
 
     @SuppressWarnings("deprecation")
     void pick(JSONObject what) {
         boolean photos = what.optBoolean("photos");
+        boolean portrait = what.optBoolean("portrait");
         Intent ask;
         if (photos && Build.VERSION.SDK_INT >= 33) {
-            ask = new Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit());
+            ask = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            if (portrait) {
+                ask.setType("image/*");
+            } else {
+                ask.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit());
+            }
         } else {
             ask = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("*/*")
-                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-            if (photos) {
+                    .setType(portrait ? "image/*" : "*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, !portrait);
+            if (photos && !portrait) {
                 ask.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*"});
             }
         }
-        startActivityForResult(ask, PICK);
+        startActivityForResult(ask, portrait ? PICK_PORTRAIT : PICK);
     }
 
     @Override
     @SuppressWarnings("deprecation")
     protected void onActivityResult(int request, int result, Intent data) {
-        if (request != PICK) {
+        if (request != PICK && request != PICK_PORTRAIT) {
             super.onActivityResult(request, result, data);
             return;
         }
@@ -408,7 +415,7 @@ public final class MainActivity extends Activity {
             }
         }
         List<Uri> chosen = picked;
-        Core.ASIDE.execute(() -> Core.say("picked", "items", Files.take(this, chosen)));
+        Core.ASIDE.execute(() -> Core.say("picked", "items", Files.take(this, chosen), "portrait", request == PICK_PORTRAIT));
     }
 
     // ── La página ───────────────────────────────────────────────────────────────

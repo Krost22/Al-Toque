@@ -12,7 +12,7 @@ use tokio::sync::Mutex;
 use tokio::time::timeout;
 use tokio_rustls::{TlsAcceptor, TlsConnector, TlsStream};
 
-use super::frames::{Frame, FrameReader, FrameType, FrameWriter};
+use super::frames::{self, Frame, FrameReader, FrameType, FrameWriter, HEADER_SIZE};
 use super::messages::{Hello, caps};
 use super::tls::{self, AcceptKey};
 use crate::error::{ConnectFailure, Error, Result};
@@ -116,6 +116,15 @@ impl PeerConnection {
 
     pub async fn send<T: Serialize>(&self, kind: FrameType, message: &T) -> Result<()> {
         self.writer.lock().await.send(kind, message).await
+    }
+
+    /// Una trama que no lleva un mensaje, sino bytes.
+    pub async fn send_bytes(&self, kind: FrameType, bytes: &[u8]) -> Result<()> {
+        let mut frame = [&[0; HEADER_SIZE], bytes].concat();
+        frames::seal(&mut frame, 0, kind)?;
+        let mut writer = self.writer.lock().await;
+        writer.write(&frame).await?;
+        writer.flush().await
     }
 
     /// Envía sin que importe si llega: avisos justo antes de cerrar.

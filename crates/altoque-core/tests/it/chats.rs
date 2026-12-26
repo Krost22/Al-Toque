@@ -149,10 +149,6 @@ fn tras_reinstalar_la_conversacion_vieja_se_une_a_la_nueva() {
 
 // ── Entre dos equipos ───────────────────────────────────────────────────────────
 
-async fn linked(a: &TestAgent, b: &TestAgent) {
-    until("quedan enlazados", || a.agent.links.is_linked(b.id()) && b.agent.links.is_linked(a.id())).await;
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn los_mensajes_llegan_en_los_dos_sentidos() {
     let (a, b) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));

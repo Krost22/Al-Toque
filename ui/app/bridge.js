@@ -24,6 +24,7 @@ const explain = code =>
   ({
     invalid: t('Ese código o dirección no es válido.', "That code or address isn't valid."),
     self: t('Ese código es el de este equipo.', "That's this device's own code."),
+    image: t('Esa imagen no se puede abrir. Prueba con otra, en JPG o PNG.', "That image can't be opened. Try another one, in JPG or PNG."),
     group: t('Escribe un nombre para el grupo. Como máximo hay 30.', 'Type a name for the group. 30 at most.'),
     dangerous: t('Es un programa: confirma antes de abrirlo.', "It's a program: confirm before opening it."),
     update: t('No se pudo descargar la versión nueva. Prueba otra vez en un momento.', "The new version couldn't be downloaded. Try again in a moment."),

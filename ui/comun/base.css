@@ -769,6 +769,13 @@ textarea {
   font-weight: 640;
   line-height: 1;
 }
+.avatar-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .avatar.asleep {
   opacity: 0.55;
   filter: saturate(0.4);
@@ -807,6 +814,9 @@ textarea {
 .cheer .avatar-character {
   animation: cheer 1.2s var(--ease);
 }
+.cheer .avatar-photo {
+  animation: photo-cheer 0.9s var(--ease);
+}
 @keyframes wag {
   25% {
     transform: rotate(var(--wag));
@@ -840,6 +850,14 @@ textarea {
   }
   80% {
     transform: scale(1.04, 0.95);
+  }
+}
+@keyframes photo-cheer {
+  35% {
+    transform: scale(1.16) rotate(-4deg);
+  }
+  70% {
+    transform: scale(1.06) rotate(2deg);
   }
 }
 .sparkles {

@@ -6,4 +6,5 @@ mod envios;
 mod legado;
 mod piezas;
 mod reanudar;
+mod retratos;
 mod solicitudes;

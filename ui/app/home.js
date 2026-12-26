@@ -141,7 +141,7 @@ export function RecentRow({ entry }) {
   const title = fileCount > 1 && names[0] && !oneFolder ? t(`${names[0]} y ${count(fileCount - 1)} más`, `${names[0]} and ${count(fileCount - 1)} more`) : names[0] || files(fileCount);
   const wrong = trouble(result), why = error && (result === 'failed' || result === 'partial' || error === 'E_STOPPED') && reason(error, errorDetail, find(entry.peerId)?.os);
   return html`<li class="recent">
-    <${Face} person=${{ character: entry.character, color: entry.color, name: peerName }} size="34" />
+    <${Face} person=${{ ...entry, name: peerName }} size="34" />
     <div class="recent-text">
       <span class="ellipsis" title=${names.join('\n')}>${title}</span>
       <span class="hint">${mine ? t(`Para ${peerName}`, `To ${peerName}`) : t(`De ${peerName}`, `From ${peerName}`)}, ${oneFolder && `${files(fileCount)}, `}${wrong ? html`<em>${wrong}</em>` : bytes(totalBytes)}, ${ago(time)}</span>

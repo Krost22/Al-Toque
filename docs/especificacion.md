@@ -366,6 +366,7 @@ Formato de trama: `[u32 longitud][u8 tipo][contenido]`. Los mensajes de control 
 | `CHUNK_ACK` | receptor → emisor | Bloque lógico verificado y escrito en disco (base de la reanudación) |
 | `FILE_END` | emisor → receptor | Tamaño final y SHA-256 del archivo completo |
 | `FILE_RESULT` | receptor → emisor | Correcto, o error de hash, disco o permisos |
+| `PORTRAIT_IS` / `PORTRAIT_ASK` / `PORTRAIT` | ↔ | Foto de perfil, por el enlace permanente y solo entre compañeros que anuncian `portrait`: la huella SHA-256 de la que tiene cada uno, el pedido de la que falta y la imagen (JPEG, hasta 256 KiB). Quien la recibe comprueba la huella y la vuelve a codificar antes de guardarla |
 | `PAUSE` / `RESUME` / `CANCEL` | ↔ | Control de la sesión |
 | `ERROR` | ↔ | Código y mensaje legible |
 | `BYE` | ↔ | Cierre ordenado |

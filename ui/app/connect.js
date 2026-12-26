@@ -68,7 +68,7 @@ function Pairing({ person, onAgain, onClose }) {
   const live = prompt && !prompt.outcome, done = !live && outcome === 'paired', wrong = !live && outcome && !done;
   return html`<div class="pairing">
     <div class="pairing-faces">
-      <${Avatar} id=${mine.avatar} color=${mine.color} name=${mine.name} size="76" mood=${done ? 'happy' : wrong ? 'sad' : 'idle'} cheer=${done ? 1 : 0} />
+      <${Avatar} id=${mine.avatar} color=${mine.color} name=${mine.name} portrait=${mine.portrait} size="76" mood=${done ? 'happy' : wrong ? 'sad' : 'idle'} cheer=${done ? 1 : 0} />
       <i class=${done ? 'tie done' : wrong ? 'tie broken' : 'tie'} />
       <${Face} person=${person} size="76" mood=${done ? 'happy' : wrong ? 'sad' : 'idle'} cheer=${done ? 1 : 0} />
     </div>

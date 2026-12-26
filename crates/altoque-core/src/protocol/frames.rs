@@ -6,6 +6,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::error::{Error, Result, codes};
+use crate::portraits;
 
 pub const HEADER_SIZE: usize = 5;
 pub const MAX_CHUNK: usize = 1 << 20;
@@ -36,10 +37,14 @@ pub enum FrameType {
     ChatAck = 32,
     Ping = 33,
     Pong = 34,
+    // Fotos de perfil, solo hacia quien anuncia `portrait`.
+    PortraitIs = 35,
+    PortraitAsk = 36,
+    Portrait = 37,
 }
 
 impl FrameType {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 22] = [
         Self::Hello,
         Self::Offer,
         Self::Decision,
@@ -59,6 +64,9 @@ impl FrameType {
         Self::ChatAck,
         Self::Ping,
         Self::Pong,
+        Self::PortraitIs,
+        Self::PortraitAsk,
+        Self::Portrait,
     ];
 
     fn from_byte(byte: u8) -> Option<Self> {
@@ -69,6 +77,7 @@ impl FrameType {
         match self {
             Self::Offer => MAX_OFFER,
             Self::Chunk => MAX_CHUNK,
+            Self::Portrait => portraits::MAX_BYTES,
             _ => MAX_CONTROL,
         }
     }

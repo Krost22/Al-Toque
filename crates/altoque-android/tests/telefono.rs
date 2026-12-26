@@ -179,7 +179,8 @@ async fn se_eligen_fotos_y_llegan_sin_copiarlas() {
         tokio::spawn(async move { phone.invoke("choose", json!({ "what": "photos", "to": [them] })).await.unwrap() })
     };
     until("se abre la galería", || on.asked.last("pick").is_some_and(|p| p["photos"] == true)).await;
-    on.phone.tell(News::Picked { items: vec![on.item("gato.png", PHOTO), on.item("gato.png", b"no es una foto")] });
+    on.phone
+        .tell(News::Picked { items: vec![on.item("gato.png", PHOTO), on.item("gato.png", b"no es una foto")], portrait: false });
     assert_eq!(choosing.await.unwrap(), true);
     until("llegan las dos", || on.at_pc("gato (1).png").exists()).await;
     until("se anota", || !on.phone.session.shown().is_empty()).await;
@@ -203,6 +204,34 @@ async fn se_eligen_fotos_y_llegan_sin_copiarlas() {
     }
     // Ya no se puede volver a mandar: ni se ofrece ni sale vacía.
     assert_eq!(on.topic("recent").await[0]["canRetry"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn se_pone_una_foto_de_perfil() {
+    let on = Scene::new(23_900).await;
+    let choose = async |item: Item| {
+        let (phone, before) = (on.phone.clone(), on.asked.count("pick"));
+        let choosing = tokio::spawn(async move { phone.invoke("choose_portrait", json!({})).await });
+        until("se abre la galería", || on.asked.count("pick") > before).await;
+        assert_eq!(on.asked.last("pick").unwrap()["portrait"], true);
+        on.phone.tell(News::Picked { items: vec![item], portrait: true });
+        choosing.await.unwrap()
+    };
+    let problem = choose(on.item("yo.heic", b"no se sabe abrir")).await.unwrap_err();
+    assert_eq!(serde_json::to_value(problem).unwrap()["code"], "image");
+    let draft = choose(on.item("yo.png", PHOTO)).await.unwrap();
+    // Se puede ver antes de decidir qué parte queda.
+    let shown = on.phone.page(&format!("/portrait/{}", draft["hash"].as_str().unwrap()), None).await.unwrap();
+    assert_eq!((shown.status().as_u16(), shown.headers()["content-type"].to_str().unwrap()), (200, "image/jpeg"));
+    on.ask("set_portrait", json!({ "square": { "x": 0, "y": 0, "side": draft["width"] } })).await;
+    let mine = on.topic("me").await["portrait"].as_str().unwrap().to_owned();
+    until("la ve su compañero", || on.pc.shared.trust.find(&on.me).unwrap().portrait.as_ref() == Some(&mine)).await;
+
+    on.ask("set_portrait", json!({ "square": null })).await;
+    assert_eq!(on.topic("me").await["portrait"], Value::Null);
+    // Android cerró la app mientras se elegía: una foto de perfil no queda esperando a quién mandársela.
+    on.phone.tell(News::Picked { items: vec![on.item("yo.png", PHOTO)], portrait: true });
+    assert_eq!(on.topic("pending").await, Value::Null);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -232,7 +261,7 @@ async fn lo_compartido_llega_a_quien_se_elija() {
     assert_eq!(on.topic("pending").await, Value::Null);
 
     // Android cerró la app mientras se elegía: lo elegido no se pierde.
-    on.phone.tell(News::Picked { items: vec![on.item("medidas.txt", b"120 x 80")] });
+    on.phone.tell(News::Picked { items: vec![on.item("medidas.txt", b"120 x 80")], portrait: false });
     until("se mide", || on.phone.session.pending_view().is_some()).await;
     assert_eq!(on.topic("pending").await["names"][0], "medidas.txt");
     on.ask("send", json!({ "to": [on.them] })).await;

@@ -20,6 +20,7 @@ use crate::discovery::{Advert, DiscoveryHandler, DiscoveryService, Hint, Presenc
 use crate::error::{Error, Result, codes};
 use crate::hub::HubClient;
 use crate::pairing::PairingService;
+use crate::portraits::{Draft, Square};
 use crate::protocol::messages::caps;
 use crate::security::{DeviceIdentity, SecretProtector, default_protector, keys, visuals};
 use crate::shared::{EVERYONE_DURATION, Shared};
@@ -196,7 +197,11 @@ impl Agent {
 
     async fn background(self: Arc<Self>) {
         let received = self.shared.settings.read(|s| s.receive_folder.clone());
-        tokio::task::spawn_blocking(move || crate::transfer::sweep(&received));
+        let shared = self.shared.clone();
+        tokio::task::spawn_blocking(move || {
+            shared.tidy_portraits();
+            crate::transfer::sweep(&received);
+        });
         self.check_public_network().await;
         let mut addresses = network::address_snapshot();
         let mut poll = tokio::time::interval(NETWORK_POLL);
@@ -549,11 +554,19 @@ impl Agent {
         Some(message)
     }
 
+    /// Pone como foto de perfil una parte de la imagen elegida, o la quita. Sus compañeros la ven enseguida. Trabaja con el disco.
+    pub fn set_portrait(&self, chosen: Option<(&Draft, Square)>) -> io::Result<()> {
+        self.shared.set_portrait(chosen)?;
+        self.links.announce_portrait();
+        Ok(())
+    }
+
     // ── Compañeros ──────────────────────────────────────────────────────────────
 
     /// Deja de confiar en ese equipo. La conversación se conserva.
     pub fn forget_peer(&self, device_id: &str) -> io::Result<()> {
         self.shared.trust.remove(device_id)?;
+        self.shared.tidy_portraits();
         self.shared.peer_cache.forget(device_id);
         self.links.drop_link(device_id);
         let is_contact = |id: &str| self.shared.trust.contains(id);

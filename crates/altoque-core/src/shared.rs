@@ -16,6 +16,7 @@ use crate::bus::{Bus, Event};
 use crate::discovery::PeerDirectory;
 use crate::hub::Rules;
 use crate::paths::AppPaths;
+use crate::portraits::Portraits;
 use crate::protocol::messages::{Hello, caps};
 use crate::security::{DeviceIdentity, Sealer, SecretProtector, visuals};
 use crate::storage::{AppSettings, HistoryStore, PeerCache, ReceiveMode, SettingsStore, TrustStore};
@@ -44,6 +45,7 @@ pub struct Shared {
     pub settings: SettingsStore,
     pub trust: Arc<TrustStore>,
     pub history: HistoryStore,
+    pub portraits: Portraits,
     pub peer_cache: Arc<PeerCache>,
     pub peers: PeerDirectory,
     pub bus: Bus,
@@ -67,6 +69,7 @@ impl Shared {
         let bus = Bus::default();
         Ok(Arc::new(Self {
             history: HistoryStore::load(&paths),
+            portraits: Portraits::new(paths.portrait_dir()),
             peers: PeerDirectory::new(trust.clone(), peer_cache.clone(), bus.clone()),
             paths,
             protector,

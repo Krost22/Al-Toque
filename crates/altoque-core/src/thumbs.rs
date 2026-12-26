@@ -1,7 +1,7 @@
 //! Miniaturas de las imágenes, guardadas para no rehacerlas.
 
 use std::fs;
-use std::io::{self, BufReader};
+use std::io::{self, BufRead, BufReader, Seek};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -15,8 +15,11 @@ use crate::transfer::{kinds, lent};
 const MAX_BYTES: i64 = 80 << 20;
 const KEEP: Duration = Duration::from_secs(60 * 24 * 3600);
 
+/// Las imágenes que se saben abrir.
+pub const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp"];
+
 pub fn is_supported(name: &str, size: i64) -> bool {
-    size <= MAX_BYTES && matches!(kinds::extension(name).as_str(), "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp")
+    size <= MAX_BYTES && EXTENSIONS.contains(&kinds::extension(name).as_str())
 }
 
 pub struct Thumbs {
@@ -58,19 +61,37 @@ impl Thumbs {
 }
 
 fn create(source: &Path, target: &Path, side: u32) -> io::Result<()> {
+    let picture = open(BufReader::new(lent::open(source)?), roomy(), |p| p.thumbnail(side, side))?;
+    secure_file::write(target, &to_jpeg(&picture, 82)?)
+}
+
+/// Límites para lo que eligió la persona: caben las fotos más grandes que hace una cámara.
+pub(crate) fn roomy() -> Limits {
     let mut limits = Limits::default();
-    // Una imagen chica en disco puede ocupar gigas al abrirla.
     limits.max_alloc = Some(400 << 20);
     limits.max_image_width = Some(30_000);
     limits.max_image_height = Some(30_000);
-    let mut reader = ImageReader::new(BufReader::new(lent::open(source)?)).with_guessed_format()?;
+    limits
+}
+
+/// Abre una imagen y la deja derecha. Los límites importan: una chica en disco puede ocupar gigas en memoria. `shrink` va antes
+/// de enderezarla, que así cuesta menos.
+pub(crate) fn open(
+    source: impl BufRead + Seek,
+    limits: Limits,
+    shrink: impl FnOnce(DynamicImage) -> DynamicImage,
+) -> io::Result<DynamicImage> {
+    let mut reader = ImageReader::new(source).with_guessed_format()?;
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(io::Error::other)?;
     let orientation = decoder.orientation().map_err(io::Error::other)?;
-    let mut picture = DynamicImage::from_decoder(decoder).map_err(io::Error::other)?.thumbnail(side, side);
+    let mut picture = shrink(DynamicImage::from_decoder(decoder).map_err(io::Error::other)?);
     picture.apply_orientation(orientation);
+    Ok(picture)
+}
 
-    // JPEG no tiene transparencia: lo transparente queda sobre blanco.
+/// JPEG no tiene transparencia: lo transparente queda sobre blanco.
+pub(crate) fn to_jpeg(picture: &DynamicImage, quality: u8) -> io::Result<Vec<u8>> {
     let rgba = picture.to_rgba8();
     let rgb = image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
         let [r, g, b, a] = rgba.get_pixel(x, y).0;
@@ -78,8 +99,8 @@ fn create(source: &Path, target: &Path, side: u32) -> io::Result<()> {
         image::Rgb([blend(r), blend(g), blend(b)])
     });
     let mut bytes = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 82)
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
         .write_image(&rgb, rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
         .map_err(io::Error::other)?;
-    secure_file::write(target, &bytes)
+    Ok(bytes)
 }

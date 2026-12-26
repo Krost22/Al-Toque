@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::{ContactGroup, folders, groups};
 use crate::security::Sealer;
 use crate::security::keys::is_valid_device_id;
-use crate::{info, paths::AppPaths, secure_file, text};
+use crate::{info, paths::AppPaths, portraits, secure_file, text};
 
 /// Modo de recepción. "Todos durante 10 minutos" es temporal y no se guarda.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +58,9 @@ pub struct AppSettings {
     /// Personaje elegido para el avatar; sin valor, el que corresponde a este equipo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// La huella de su foto de perfil, si puso una. Solo la ven sus compañeros; los demás ven el personaje.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub portrait: Option<String>,
     /// "system" sigue la preferencia del sistema; "full" o "reduced" la fuerzan.
     pub animation_mode: String,
     pub receive_folder: PathBuf,
@@ -117,6 +120,7 @@ impl Default for AppSettings {
             version: 1,
             alias: default_alias(),
             avatar: None,
+            portrait: None,
             animation_mode: "system".into(),
             receive_folder: folders::default_receive_folder(),
             receive_mode: ReceiveMode::TrustedOnly,
@@ -174,6 +178,7 @@ impl AppSettings {
     pub fn normalize(&mut self) {
         self.alias = text::clean_alias(&self.alias).unwrap_or_else(default_alias);
         self.avatar = self.avatar.as_deref().and_then(text::clean_avatar);
+        self.portrait = self.portrait.take().filter(|hash| portraits::is_hash(hash));
         if self.receive_folder.to_string_lossy().trim().is_empty() {
             self.receive_folder = folders::default_receive_folder();
         }

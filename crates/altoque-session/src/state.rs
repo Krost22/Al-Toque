@@ -85,6 +85,11 @@ pub fn parse_mode(name: &str) -> Option<ReceiveMode> {
     [ReceiveMode::Nobody, ReceiveMode::TrustedOnly, ReceiveMode::Everyone].into_iter().find(|m| mode_name(*m) == name)
 }
 
+/// La foto de perfil de un compañero. De los demás se ve el personaje.
+pub fn portrait_of(session: &Session, id: &str) -> Option<String> {
+    session.agent.shared.trust.find(id)?.portrait
+}
+
 fn me(session: &Session) -> Value {
     let shared = &session.agent.shared;
     let settings = shared.settings.current();
@@ -96,6 +101,7 @@ fn me(session: &Session) -> Value {
         "name": settings.alias,
         "avatar": visuals::avatar(settings.avatar.as_deref(), id),
         "color": visuals::color_hex(id),
+        "portrait": settings.portrait,
         "mode": mode_name(shared.effective_mode()),
         "everyoneUntil": shared.everyone_until(),
         "noEveryone": shared.rules().no_everyone,
@@ -152,6 +158,8 @@ struct Person {
     /// El personaje ya resuelto: el que eligió o el que le toca.
     character: String,
     color: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    portrait: Option<String>,
     short_code: String,
     /// El nombre que se puso esa persona, si aquí se la llama de otro modo.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,6 +179,7 @@ fn people(session: &Session) -> People {
         Person {
             character: visuals::avatar(peer.avatar.as_deref(), &peer.device_id).to_owned(),
             color: visuals::color_hex(&peer.device_id),
+            portrait: trusted.as_ref().and_then(|t| t.portrait.clone()),
             short_code: visuals::short_code(&peer.device_id),
             own_name: trusted.filter(|t| t.local_name.is_some()).map(|t| t.alias),
             unread: chat.as_ref().map_or(0, |c| c.unread),
@@ -262,6 +271,8 @@ pub struct Transfer {
     snapshot: TransferSnapshot,
     character: String,
     color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    portrait: Option<String>,
     /// Los envíos de una misma acción a varias personas se muestran juntos.
     #[serde(skip_serializing_if = "Option::is_none")]
     batch: Option<String>,
@@ -279,6 +290,7 @@ pub fn transfer(session: &Session, info: &TransferInfo) -> Transfer {
     Transfer {
         character: visuals::avatar(details.peer_avatar.as_deref(), id).to_owned(),
         color: (!id.is_empty()).then(|| visuals::color_hex(id)),
+        portrait: portrait_of(session, id),
         batch: session.batch_of(&info.id),
         can_retry: info.direction == Direction::Send && !id.is_empty() && details.sources.iter().any(|p| !lent::is_gone(p)),
         can_open: received && snapshot.finished,
@@ -302,6 +314,8 @@ pub struct Recent {
     peer_name: String,
     character: String,
     color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    portrait: Option<String>,
     names: Vec<String>,
     /// Todo iba en una sola carpeta: se nombra ella, y no «Fotos y 119 más».
     one_folder: bool,
@@ -341,7 +355,8 @@ pub fn recent(session: &Session, most: usize) -> Vec<Recent> {
                 mine,
                 character: visuals::avatar(e.avatar.as_deref(), &e.peer_id).to_owned(),
                 color: (!e.peer_id.is_empty()).then(|| visuals::color_hex(&e.peer_id)),
-                peer_name: known.map_or_else(|| e.peer_name.clone(), |t| t.display_name().to_owned()),
+                peer_name: known.as_ref().map_or_else(|| e.peer_name.clone(), |t| t.display_name().to_owned()),
+                portrait: known.and_then(|t| t.portrait),
                 one_folder: is_one_folder(&e),
                 can_retry: mine && !e.peer_id.is_empty() && e.paths.iter().flatten().any(|p| !lent::is_gone(Path::new(p))),
                 can_open: !mine
@@ -388,6 +403,7 @@ fn offer(session: &Session, offer: &IncomingOffer) -> Value {
         "name": details.peer_name,
         "character": visuals::avatar(details.peer_avatar.as_deref(), &offer.peer_id),
         "color": visuals::color_hex(&offer.peer_id),
+        "portrait": portrait_of(session, &offer.peer_id),
         "shortCode": visuals::short_code(&offer.peer_id),
         "trusted": offer.trusted,
         "deadline": offer.deadline,

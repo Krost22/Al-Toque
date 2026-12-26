@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::corner::Card;
 use crate::host::Sound;
 use crate::session::Session;
-use crate::state::Topic;
+use crate::state::{Topic, portrait_of};
 
 /// Cuánto se ve el resultado antes de que la tarjeta se vaya.
 const OUTCOME_SHOWN: Duration = Duration::from_secs(5);
@@ -39,6 +39,8 @@ pub struct PromptView {
     pub name: String,
     character: String,
     pub color: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    portrait: Option<String>,
     pub code: String,
     pub initiator: bool,
     request: bool,
@@ -81,6 +83,7 @@ impl Session {
                 name: s.prompt.peer_name.clone(),
                 character: visuals::avatar(s.prompt.peer_avatar.as_deref(), &s.prompt.peer_id).to_owned(),
                 color: visuals::color_hex(&s.prompt.peer_id),
+                portrait: portrait_of(self, &s.prompt.peer_id),
                 code: s.prompt.code.clone(),
                 initiator: s.prompt.is_initiator,
                 request: s.prompt.is_request,

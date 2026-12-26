@@ -215,6 +215,10 @@ pub async fn pair(a: &TestAgent, b: &TestAgent) {
     introduce(b, a);
 }
 
+pub async fn linked(a: &TestAgent, b: &TestAgent) {
+    until("quedan enlazados", || a.agent.links.is_linked(b.id()) && b.agent.links.is_linked(a.id())).await;
+}
+
 /// Sin descubrimiento: cada uno se entera de dónde está el otro como si llegara su anuncio.
 pub fn introduce(who: &TestAgent, other: &TestAgent) {
     announce(who, other.id(), other.addr());

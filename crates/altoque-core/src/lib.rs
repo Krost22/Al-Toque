@@ -15,6 +15,7 @@ pub mod ipc;
 pub mod log;
 pub mod pairing;
 pub mod paths;
+pub mod portraits;
 pub mod protocol;
 pub mod releases;
 pub mod secure_file;
@@ -22,7 +23,6 @@ pub mod security;
 mod shared;
 pub mod storage;
 pub mod text;
-#[cfg(feature = "thumbs")]
 pub mod thumbs;
 pub mod transfer;
 

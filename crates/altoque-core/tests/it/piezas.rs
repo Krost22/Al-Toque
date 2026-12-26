@@ -469,6 +469,7 @@ fn friend(identity: &DeviceIdentity, alias: &str) -> TrustedPeer {
         local_name: None,
         os: None,
         avatar: None,
+        portrait: None,
         paired_at: chrono::Utc::now(),
         auto_accept: true,
         favorite: false,

@@ -110,10 +110,10 @@ impl Outgoing {
     }
 }
 
-/// De las fotos queda la miniatura, que se hace ahora que todavía se pueden leer.
+/// De las fotos que se mandaron queda la miniatura, que se hace ahora que todavía se pueden leer.
 async fn give_back(session: Arc<Session>, batch: Batch) {
     let mut kept = HashSet::new();
-    for path in batch.paths.into_iter().take(THUMBS) {
+    for path in batch.paths.into_iter().take(if batch.sent { THUMBS } else { 0 }) {
         if session.keep_thumb(&path).await {
             kept.insert(path);
         }

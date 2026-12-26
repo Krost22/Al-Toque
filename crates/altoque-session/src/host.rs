@@ -22,7 +22,7 @@ pub enum Sound {
     Error,
 }
 
-/// Qué se va a elegir para enviar.
+/// Qué se va a elegir.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Pick {
@@ -30,6 +30,8 @@ pub enum Pick {
     Folders,
     /// La galería del teléfono.
     Photos,
+    /// Una sola imagen, para la foto de perfil.
+    Portrait,
 }
 
 /// Quien aloja la sesión: la app de escritorio o la del teléfono. En los diálogos, `page` es la página que los pide (en el
@@ -48,7 +50,7 @@ pub trait Host: Send + Sync + 'static {
 
     // ── Elegir y abrir ──────────────────────────────────────────────────────────
 
-    /// Lo que se va a enviar. Vacío si se cierra sin elegir.
+    /// Lo que se va a enviar, o la foto de perfil. Vacío si se cierra sin elegir.
     fn choose<'a>(&'a self, page: &'a str, title: &'a str, what: Pick) -> Later<'a, Vec<PathBuf>>;
     /// Una carpeta donde guardar algo.
     fn choose_place<'a>(&'a self, page: &'a str, title: &'a str, start: Option<PathBuf>) -> Later<'a, Option<PathBuf>>;

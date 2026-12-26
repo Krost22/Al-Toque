@@ -49,6 +49,11 @@ impl AppPaths {
         self.config_dir.join("pasted")
     }
 
+    /// Fotos de perfil: la propia y las de los compañeros.
+    pub fn portrait_dir(&self) -> PathBuf {
+        self.config_dir.join("portraits")
+    }
+
     /// Servidor al que está unido este equipo.
     pub fn hub_file(&self) -> PathBuf {
         self.config_dir.join("hub.json")

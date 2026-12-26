@@ -48,7 +48,7 @@ export function Welcome({ mine, named }) {
             <form onSubmit=${next}>
               <div class="who-am-i">
                 <button type="button" class="avatar-button" aria-label=${t('Cambiar tu avatar', 'Change your avatar')} onClick=${() => setPicking(true)}>
-                  <${Avatar} id=${mine.avatar} color=${mine.color} name=${name} size="72" /><i><${Icon} name="pencil" size="14" /></i></button>
+                  <${Avatar} id=${mine.avatar} color=${mine.color} name=${name} portrait=${mine.portrait} size="72" /><i><${Icon} name="pencil" size="14" /></i></button>
                 <${Field} label=${t('¿Cómo te llamas?', "What's your name?")} hint=${t('Así te verán los demás en la red.', "It's how others on the network will see you.")}>
                   <input value=${name} maxlength="32" data-focus onInput=${e => setName(e.currentTarget.value)} /><//>
               </div>

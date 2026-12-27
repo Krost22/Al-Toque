@@ -56,7 +56,8 @@ pub fn write(path: &Path, data: &[u8]) -> io::Result<()> {
     result
 }
 
-fn insist<T>(waits: &[u64], mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+/// Repite lo que falla, y espera esos milisegundos entre intento e intento. Que algo no exista es definitivo.
+pub fn insist<T>(waits: &[u64], mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut waits = waits.iter();
     loop {
         match work() {

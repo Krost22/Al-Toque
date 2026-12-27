@@ -90,6 +90,26 @@ async fn le_llegan_tambien_los_chicos() {
     assert_eq!(laura.inbox_names().len(), 40);
 }
 
+/// Un recado que se pierde deja a alguien esperando una llamada que no va a llegar, y se lleva la que pidió otro.
+#[tokio::test(flavor = "multi_thread")]
+async fn si_un_recado_se_pierde_nadie_se_queda_sin_su_llamada() {
+    let (laura, andres) = beside_a_wall().await;
+    let shared = andres.agent.shared.clone();
+    // Este recado se lo da a quien no hace caso.
+    let door = Door::open();
+    let deaf = PeerConnection::connect(door.addr.into(), &shared.identity, Arc::new(|_| true)).await.unwrap();
+    let (closed, _) = shared.peers.resolve(laura.id()).unwrap();
+    let (waiting, id) = (shared.clone(), laura.id().to_owned());
+    let lost = tokio::spawn(async move { waiting.reach(closed, Some(&id), Arc::new(|_| true), Some(&deaf)).await.is_ok() });
+    until("espera su llamada", || shared.calls.expects(laura.id())).await;
+
+    let start = Instant::now();
+    let info = andres.send(andres.agent.target_for_peer(laura.id()).unwrap(), &[andres.write("nota.txt", 10)]).await;
+    assert_eq!((info.state(), info.details().error), (TransferState::Completed, None));
+    assert!(start.elapsed() < Duration::from_secs(5), "tardó {:?}", start.elapsed());
+    assert!(lost.await.unwrap(), "la que se llevó era de verdad");
+}
+
 /// Se corta a la mitad: vuelve a pedirle que llame, y sigue desde donde quedó.
 #[tokio::test(flavor = "multi_thread")]
 async fn un_corte_no_lo_deja_a_medias() {

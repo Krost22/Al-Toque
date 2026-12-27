@@ -156,16 +156,37 @@ pub fn addresses(exclude_virtual: bool) -> Vec<Ipv4Addr> {
     adapters().into_iter().filter(|i| !(exclude_virtual && i.is_virtual)).map(|i| i.address).collect()
 }
 
-static CACHE: Mutex<Option<(Instant, Vec<LocalInterface>)>> = Mutex::new(None);
-
 /// Lo de hace unos segundos vale, para el camino caliente: lo que llega por la red.
-fn all_cached() -> Vec<LocalInterface> {
-    if let Some((_, list)) = CACHE.lock().as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(5)) {
-        return list.clone();
+struct Cache(Mutex<Option<(Instant, Vec<LocalInterface>)>>);
+
+static CACHE: Cache = Cache(Mutex::new(None));
+
+impl Cache {
+    fn list(&self, look: fn() -> Vec<LocalInterface>) -> Vec<LocalInterface> {
+        if let Some((_, list)) = self.0.lock().as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(5)) {
+            return list.clone();
+        }
+        let list = look();
+        *self.0.lock() = Some((Instant::now(), list.clone()));
+        list
     }
-    let list = all();
-    *CACHE.lock() = Some((Instant::now(), list.clone()));
-    list
+
+    /// La interfaz con esa dirección, por la que acaba de llegar algo. Si no está en la lista, la lista es de cuando no había red.
+    fn find(&self, address: Ipv4Addr, look: fn() -> Vec<LocalInterface>) -> Option<LocalInterface> {
+        let find = || self.list(look).into_iter().find(|nic| nic.address == address);
+        find().or_else(|| {
+            self.clear();
+            find()
+        })
+    }
+
+    fn clear(&self) {
+        *self.0.lock() = None;
+    }
+}
+
+fn all_cached() -> Vec<LocalInterface> {
+    CACHE.list(all)
 }
 
 pub fn interfaces_cached(exclude_virtual: bool) -> Vec<LocalInterface> {
@@ -175,7 +196,7 @@ pub fn interfaces_cached(exclude_virtual: bool) -> Vec<LocalInterface> {
 }
 
 pub fn invalidate_cache() {
-    *CACHE.lock() = None;
+    CACHE.clear();
 }
 
 /// ¿La dirección local de una conexión entrante pertenece a una interfaz admitida?
@@ -183,7 +204,7 @@ pub fn is_eligible(local: Ipv4Addr, exclude_virtual: bool) -> bool {
     if local.is_loopback() {
         return is_only_here() || ALSO_HERE.load(Ordering::Relaxed);
     }
-    interfaces_cached(exclude_virtual).iter().any(|i| i.address == local)
+    CACHE.find(local, all).is_some_and(|nic| !(exclude_virtual && nic.is_virtual))
 }
 
 /// ¿Es una dirección de este mismo equipo? En los ensayos, los demás también están en 127.0.0.1.
@@ -225,14 +246,21 @@ pub fn address_snapshot() -> Vec<Ipv4Addr> {
 mod tests {
     use super::*;
 
+    fn nic(name: &str, address: [u8; 4], is_virtual: bool) -> LocalInterface {
+        LocalInterface { name: name.into(), address: address.into(), mask: [255, 255, 255, 0].into(), is_virtual }
+    }
+
+    #[test]
+    fn al_volver_la_red_no_se_rechaza_a_quien_llama() {
+        let (cache, back) = (Cache(Mutex::new(None)), || vec![nic("Wi-Fi", [192, 168, 1, 10], false)]);
+        assert!(cache.list(Vec::new).is_empty(), "se miró mientras no había red");
+        assert!(cache.list(back).is_empty(), "y eso vale unos segundos");
+        assert!(cache.find([192, 168, 1, 10].into(), back).is_some());
+        assert!(cache.find([192, 168, 1, 11].into(), back).is_none());
+    }
+
     #[test]
     fn se_sabe_quien_llega_por_una_vpn() {
-        let nic = |name: &str, address: [u8; 4], is_virtual| LocalInterface {
-            name: name.into(),
-            address: address.into(),
-            mask: [255, 255, 255, 0].into(),
-            is_virtual,
-        };
         let list = [nic("Wi-Fi", [192, 168, 1, 10], false), nic("Radmin VPN", [26, 5, 5, 1], true)];
         assert!(comes_through_virtual(&list, [26, 5, 5, 9].into()));
         assert!(!comes_through_virtual(&list, [192, 168, 1, 20].into()));

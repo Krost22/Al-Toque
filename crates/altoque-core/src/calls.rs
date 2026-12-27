@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddrV4;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use tokio::sync::oneshot;
@@ -22,6 +22,9 @@ use crate::shared::Shared;
 /// Lo que se le da para contestar antes de pedirle, además, que llame él. Con el firewall cerrado no contesta nadie, ni para decir
 /// que no.
 const HEAD_START: Duration = Duration::from_millis(700);
+/// Cada cuánto se repite el recado mientras no llame. Si uno se pierde (se cortó la red), quien lo mandó se queda con la llamada
+/// que pidió otro. Una de más no molesta: si no la espera nadie, se cierra.
+const ASK_AGAIN: Duration = Duration::from_millis(1500);
 /// Por una conexión abierta se entera en el acto.
 pub(crate) const BY_CONNECTION: Duration = Duration::from_secs(6);
 /// Si no, cuando le toque volver a preguntar quién está.
@@ -147,14 +150,22 @@ impl Shared {
     async fn called_by(&self, peer: &str, through: Option<&PeerConnection>) -> Option<Arc<PeerConnection>> {
         // Si aquí no se escucha, no tiene a dónde.
         let port = self.listening()?;
-        let call = self.calls.expect(peer);
-        let patience = match through {
-            Some(conn) => {
-                conn.send(FrameType::CallMe, &CallMe { port }).await.ok()?;
-                BY_CONNECTION
+        let (mut call, since) = (self.calls.expect(peer), Instant::now());
+        let mut patience = self.ask_to_call(peer, port, through).await?;
+        loop {
+            let left = patience.saturating_sub(since.elapsed());
+            match tokio::time::timeout(left.min(ASK_AGAIN), &mut call).await {
+                Ok(conn) => return conn.ok(),
+                Err(_) if left <= ASK_AGAIN => return None,
+                // Si ya no hay cómo pedírselo, todavía puede llegar por el recado de antes.
+                Err(_) => patience = self.ask_to_call(peer, port, through).await.unwrap_or(patience),
             }
-            None => self.calls.ask.get()?(peer, port)?,
-        };
-        tokio::time::timeout(patience, call).await.ok()?.ok()
+        }
+    }
+
+    /// Dice cuánto puede tardar en llamar, o `None` si no hay manera de pedírselo.
+    async fn ask_to_call(&self, peer: &str, port: u16, through: Option<&PeerConnection>) -> Option<Duration> {
+        let Some(conn) = through else { return self.calls.ask.get()?(peer, port) };
+        conn.send(FrameType::CallMe, &CallMe { port }).await.ok().map(|()| BY_CONNECTION)
     }
 }

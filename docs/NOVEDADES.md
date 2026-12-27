@@ -20,6 +20,7 @@ Una versión para que nada se pierda por el camino: ni archivos, ni chats, ni co
 - **Sin permiso de administrador.** Si el firewall de Windows no deja entrar a Al Toque en un equipo, basta con que en el otro sí:
   se encuentran, se conectan y se envían en los dos sentidos. Hace falta que ambos tengan esta versión.
 - Si no aparece nadie, la app dice qué puede ser y ofrece permitirse en el firewall.
+- Al volver la red se recibe en el acto. Antes, los primeros segundos, a los demás les salía que ese equipo no acepta envíos.
 
 **Tus datos**
 
@@ -38,6 +39,8 @@ Una versión para que nada se pierda por el camino: ni archivos, ni chats, ni co
 - El servidor ya no se actualiza mientras haya algo subiendo o bajando.
 - Su identidad, sus ajustes y los equipos unidos tienen copia. Si aun así no puede abrirlos, lo explica en el panel en lugar de empezar
   como si fuera otro.
+- En Windows se puede instalar otra vez, encima o después de quitarlo. Antes podía quedar apagado, o borrarse solo al reiniciar el
+  equipo.
 
 Se sigue entendiendo con las versiones anteriores, desde la 0.2.2.
 

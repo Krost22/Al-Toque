@@ -55,4 +55,7 @@ Invoke-Server $installed "desinstalar"
 if (Get-Service AlToqueServidor -ErrorAction SilentlyContinue) { throw "El servicio sigue" }
 if (Get-NetFirewallRule -DisplayName "Al Toque Servidor" -ErrorAction SilentlyContinue) { throw "Quedaron reglas del firewall" }
 if ((Get-Content "$data\servidor.json" -Raw) -notmatch "Oficina") { throw "Se perdieron los datos" }
+# Un programa abierto lo borra Windows al reiniciar, y lo hace por su nombre: no puede ser el del que se instale mientras tanto.
+$session = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager"
+if ($session.PendingFileRenameOperations -contains "\??\$installed") { throw "Al reiniciar se borraría el que se vuelva a instalar" }
 Write-Host "El servicio se instala, se levanta solo, conserva lo suyo y se quita sin borrar los datos."

@@ -57,6 +57,7 @@ mod windows {
     use std::time::Duration;
 
     use altoque_core::info;
+    use altoque_core::secure_file::insist;
     use windows_service::service::{
         ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept, ServiceErrorControl,
         ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod, ServiceInfo, ServiceStartType, ServiceState,
@@ -163,7 +164,8 @@ mod windows {
         std::fs::create_dir_all(program_dir()).map_err(|e| e.to_string())?;
         claim_data_dir()?;
         if own.canonicalize().ok() != exe.canonicalize().ok() {
-            std::fs::copy(&own, &exe).map_err(|e| format!("No se pudo copiar el programa: {e}"))?;
+            // Windows lo da por parado un momento antes de que se cierre del todo, y hasta entonces su archivo sigue ocupado.
+            insist(&[200; 50], || std::fs::copy(&own, &exe)).map_err(|e| format!("No se pudo copiar el programa: {e}"))?;
         }
 
         let mut arguments: Vec<OsString> = vec!["servicio".into()];
@@ -328,12 +330,14 @@ mod windows {
         Ok(())
     }
 
-    /// Un programa abierto no se puede borrar a sí mismo: lo borra Windows al reiniciar.
+    /// Un programa abierto no se puede borrar a sí mismo: lo borra Windows al reiniciar. Lo hace por su nombre, así que antes se le
+    /// cambia: si no, borraría también el que se vuelva a instalar mientras tanto.
     fn remove_program() {
         use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
         for entry in std::fs::read_dir(program_dir()).into_iter().flatten().flatten() {
             if std::fs::remove_file(entry.path()).is_err() {
-                let path = wide(entry.path());
+                let aside = entry.path().with_extension(format!("{:08x}.old", rand::random::<u32>()));
+                let path = wide(if std::fs::rename(entry.path(), &aside).is_ok() { aside } else { entry.path() });
                 // SAFETY: la cadena termina en cero; sin destino, significa borrar.
                 unsafe { MoveFileExW(path.as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
             }

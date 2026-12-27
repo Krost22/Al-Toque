@@ -28,7 +28,31 @@ static FINALIZE: Mutex<()> = Mutex::new(());
 /// Entre crear un temporal y reservarlo, nadie debe tomarlo por abandonado.
 static CREATING: Mutex<()> = Mutex::new(());
 
+/// Lo que este programa está recibiendo, por su etiqueta. Un archivo se cierra antes de ponerle su nombre, y cerrado parece
+/// abandonado: otra recepción que empezara en ese instante lo borraría ya entero.
+static ALIVE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 const SWEEP_LIMIT: usize = 20_000;
+
+/// Mientras exista, los temporales con esa etiqueta son de alguien.
+struct Alive(String);
+
+impl Alive {
+    fn new(tag: &str) -> Self {
+        let tag = tag.to_ascii_lowercase();
+        ALIVE.lock().push(tag.clone());
+        Self(tag)
+    }
+}
+
+impl Drop for Alive {
+    fn drop(&mut self) {
+        let mut alive = ALIVE.lock();
+        if let Some(at) = alive.iter().position(|tag| *tag == self.0) {
+            alive.swap_remove(at);
+        }
+    }
+}
 
 fn is_link(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_symlink())
@@ -91,7 +115,9 @@ fn discard_abandoned(path: &Path) -> bool {
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
     let _creating = CREATING.lock();
-    let abandoned = !is_link(path) && options.open(path).is_ok_and(|file| cfg!(windows) || file.try_lock().is_ok());
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    let is_alive = split_temporary(&name).is_some_and(|(_, tag)| ALIVE.lock().iter().any(|alive| alive == tag));
+    let abandoned = !is_alive && !is_link(path) && options.open(path).is_ok_and(|file| cfg!(windows) || file.try_lock().is_ok());
     abandoned && fs::remove_file(path).is_ok()
 }
 
@@ -146,6 +172,7 @@ pub struct IncomingFile {
     unsynced: usize,
     syncing: Option<JoinHandle<()>>,
     finished: bool,
+    _alive: Alive,
 }
 
 /// Cada cuánto se manda a disco lo escrito, en segundo plano: en una memoria USB lenta, dejarlo todo para el final haría
@@ -161,6 +188,7 @@ impl IncomingFile {
         if is_link(&partial) {
             return Err(Error::with(codes::IO, "Hay un enlace en lugar del archivo temporal."));
         }
+        let alive = Alive::new(tag);
         // Restos de un intento anterior de esta misma sesión.
         let _ = fs::remove_file(&partial);
         let file = create_temporary(&partial).map_err(Error::disk)?;
@@ -176,6 +204,7 @@ impl IncomingFile {
             unsynced: 0,
             syncing: None,
             finished: false,
+            _alive: alive,
         };
         // Reservar el espacio avisa antes si no alcanza. Si el sistema de archivos no sabe reservar, no pasa nada.
         if size > 0

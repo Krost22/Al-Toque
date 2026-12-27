@@ -74,8 +74,7 @@ async fn archivos_y_carpetas_llegan_enteros() {
     let in_history = |t: &TestAgent, direction: &str| {
         t.agent.shared.history.recent(10).iter().any(|h| h.direction == direction && h.result == "ok")
     };
-    assert!(in_history(&a, "sent"));
-    until("queda en el historial", || in_history(&b, "received")).await;
+    until("queda en el historial", || in_history(&a, "sent") && in_history(&b, "received")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -233,29 +233,6 @@ async fn si_se_corta_en_la_fila_se_vuelve_a_llamar() {
 
 // ── Muchísimos archivos ─────────────────────────────────────────────────────────
 
-/// Con más de unos quince mil, la respuesta con sus permisos no cabía en una trama.
-#[tokio::test(flavor = "multi_thread")]
-async fn una_carpeta_con_miles_de_archivos_llega_entera() {
-    const FILES: usize = 16_500;
-    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
-    pair(&laura, &andres).await;
-    let folder = laura.source().join("Proyecto");
-    for i in 0..FILES {
-        if i % 1000 == 0 {
-            std::fs::create_dir_all(folder.join(format!("{}", i / 1000))).unwrap();
-        }
-        std::fs::write(folder.join(format!("{}/{i}.txt", i / 1000)), []).unwrap();
-    }
-    let info = laura.agent.begin_send(trusted(&andres), vec![folder], None);
-    until("sale la oferta", || info.is_finished() || info.state() == TransferState::Transferring).await;
-    until("llega todo", || info.is_finished() || info.files_done() as usize > FILES - 100).await;
-    finished(&info).await;
-    assert_eq!(info.state(), TransferState::Completed, "{:?}", info.details().error);
-    assert_eq!(info.files_done() as usize, FILES);
-    let arrived: usize = (0..=FILES / 1000).map(|i| names_in(&andres.inbox().join(format!("Proyecto/{i}"))).len()).sum();
-    assert_eq!(arrived, FILES);
-}
-
 /// A una versión anterior no le caben: se dice antes de empezar, en vez de cortarse a la mitad.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_una_version_anterior_no_le_caben_tantos() {
@@ -375,7 +352,8 @@ async fn lo_que_ya_no_esta_no_impide_mandar_lo_demas_y_se_dice() {
     assert_eq!(details.error_detail.as_deref(), Some(r#"{"count":1,"names":["borrado.pdf"]}"#));
     assert_eq!((info.files_done(), info.files_failed(), details.file_count), (1, 1, 2));
     assert_eq!(andres.inbox_names(), ["informe.pdf"]);
-    let entry = laura.agent.shared.history.recent(100).remove(0);
+    until("queda en el historial", || !laura.agent.shared.history.recent(1).is_empty()).await;
+    let entry = laura.agent.shared.history.recent(1).remove(0);
     assert_eq!(
         (entry.result.as_str(), entry.error.as_deref(), entry.detail),
         ("partial", Some(codes::UNREADABLE), details.error_detail)

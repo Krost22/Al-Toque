@@ -263,8 +263,17 @@ pub async fn until(what: &str, condition: impl Fn() -> bool) {
     }
 }
 
+/// En un equipo lento puede tardar; lo que no puede es dejar de avanzar.
 pub async fn finished(info: &TransferInfo) {
-    until("termina el envío", || info.is_finished()).await;
+    let so_far = || (info.state(), info.files_done(), info.transferred());
+    let (mut last, mut since) = (so_far(), Instant::now());
+    while !info.is_finished() {
+        if so_far() != last {
+            (last, since) = (so_far(), Instant::now());
+        }
+        assert!(since.elapsed() < LIMIT, "el envío dejó de avanzar: {last:?} de {} bytes", info.details().total_bytes);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 pub fn names_in(dir: &Path) -> Vec<String> {

@@ -9,6 +9,7 @@ Una versión para que nada se pierda por el camino: ni archivos, ni chats, ni co
 - **Enviar con Al Toque** sobre muchos archivos los manda todos. Antes Windows los entregaba de a poco y solo salían los últimos.
 - A una misma persona se le puede mandar todo lo que haga falta de una vez: lo que no cabe espera en su fila y va saliendo. Antes, del
   cuarto envío en adelante fallaban.
+- Recibir varios envíos a la vez no hace fallar a ninguno. Antes, al empezar uno se podía borrar lo que acababa de llegar de otro.
 - Un envío admite carpetas de hasta 100 000 archivos. Antes fallaba alrededor de los 16 000.
 - Un nombre que el otro sistema no acepta («Captura 10:30.png» en Windows) se guarda con uno parecido. Antes no llegaba nada.
 - Si algún archivo no se puede leer, llegan los demás y a los dos les sale cuáles faltan, para reintentarlos. Antes salía todo como

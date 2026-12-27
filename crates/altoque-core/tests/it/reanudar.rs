@@ -2,7 +2,11 @@
 
 use std::time::Duration;
 
-use altoque_core::transfer::TransferState;
+use altoque_core::protocol::messages::{Offer, OfferFile};
+use altoque_core::security::base32;
+use altoque_core::storage::ConflictPolicy;
+use altoque_core::transfer::names::Rules;
+use altoque_core::transfer::{IncomingFile, ReceivePlan, TransferState};
 
 use crate::comun::*;
 
@@ -189,4 +193,28 @@ async fn lo_que_dejo_un_cierre_brusco_no_estorba() {
     until("se limpia", || !inside.exists()).await;
     assert!(theirs.exists() && busy.exists());
     drop(writing);
+}
+
+/// Un archivo se cierra antes de ponerle su nombre. Si justo entonces empieza a llegar otro, no es algo que quedó a medias.
+#[test]
+fn empezar_a_recibir_no_se_lleva_lo_que_acaba_de_llegar() {
+    const EACH: usize = 60;
+    let dir = tempfile::tempdir().unwrap();
+    let receive = |path: String| {
+        let file = OfferFile { file_id: "1".into(), path, size: 5, modified: None, created: None, mime: None, executable: false };
+        let offer =
+            Offer { session_id: base32::random_id(), files: vec![file], dirs: None, total_size: 5, message: None, resume: None };
+        let policy = ConflictPolicy::Rename;
+        let plan = ReceivePlan::build(&offer, dir.path(), policy, Rules::HERE)?;
+        let mut file = IncomingFile::create(plan.files[0].clone(), &plan.root, policy, &offer.session_id[..10])?;
+        file.write(b"hola!")?;
+        file.keep("Laura")
+    };
+    let lost: Vec<_> = std::thread::scope(|threads| {
+        let one_after_another = |who| (0..EACH).filter_map(|i| receive(format!("{who}-{i}.txt")).err()).collect::<Vec<_>>();
+        let all: Vec<_> = (0..8).map(|who| threads.spawn(move || one_after_another(who))).collect();
+        all.into_iter().flat_map(|one| one.join().unwrap()).collect()
+    });
+    assert!(lost.is_empty(), "se perdieron {} de {}: {:?}", lost.len(), 8 * EACH, lost[0]);
+    assert_eq!(names_in(dir.path()).len(), 8 * EACH);
 }

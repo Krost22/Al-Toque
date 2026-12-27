@@ -99,8 +99,9 @@ jobs:
           rm -r audit.tgz "$name"
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # Todas, aunque alguna falle: así se ven los fallos de una vez.
       - name: Pruebas
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
       # En una red siempre habrá equipos sin actualizar: la 0.2.2 fue la última en C#.
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0

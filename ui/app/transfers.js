@@ -30,6 +30,8 @@ export function status(transfer) {
       return mine ? t(`Buscando a ${who}`, `Looking for ${who}`) : t(`Conectando con ${who}`, `Connecting to ${who}`);
     case 'waitingForAccept':
       return t(`Esperando a que ${who} acepte`, `Waiting for ${who} to accept`);
+    case 'queued':
+      return t(`En la fila de ${who}: empieza en cuanto pueda`, `In line for ${who}: it starts as soon as they can`);
     case 'transferring':
       if (fromStore) return t('Descargando', 'Downloading');
       return mine ? t(`Enviando a ${who}`, `Sending to ${who}`) : t(`Recibiendo de ${who}`, `Receiving from ${who}`);
@@ -41,7 +43,7 @@ export function status(transfer) {
         ? one ? t(`${who} lo recibió`, `${who} got it`) : t(`${who} los recibió`, `${who} got them`)
         : t(`${one ? 'Te lo' : 'Te los'} mandó ${who}`, `From ${who}`);
     case 'partiallyCompleted':
-      return t(`Llegaron ${count(filesDone)} de ${count(fileCount)}`, `${count(filesDone)} of ${count(fileCount)} arrived`);
+      return t(`Llegaron ${count(filesDone)} de ${count(fileCount)}: ${why}`, `${count(filesDone)} of ${count(fileCount)} arrived: ${why}`);
     case 'declined':
       return mine ? t(`${who} no lo aceptó`, `${who} declined it`) : t('No lo aceptaste', 'You declined it');
     case 'cancelled':
@@ -85,7 +87,7 @@ function Actions({ transfer, onHide }) {
 
 export function TransferRow({ transfer, onHide }) {
   const title = what(transfer.firstName, transfer.fileCount);
-  return html`<div class=${cls('transfer', transfer.finished && 'finished')}>
+  return html`<div class=${cls('transfer', transfer.finished && 'finished', isBad(transfer.state) && 'lost')}>
     <${Face} person=${{ ...transfer, name: transfer.peerName }} size="38"
       mood=${isGood(transfer.state) ? 'happy' : isBad(transfer.state) ? 'sad' : 'focused'} />
     <div class="transfer-text">

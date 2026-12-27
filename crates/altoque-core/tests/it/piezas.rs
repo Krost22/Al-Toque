@@ -1,6 +1,7 @@
 //! Piezas sueltas: nombres, planes de recepción, tramas, códigos, almacenes de datos y anuncios.
 
 use std::net::{Ipv4Addr, SocketAddrV4};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -11,11 +12,13 @@ use altoque_core::pairing::compute_code;
 use altoque_core::paths::AppPaths;
 use altoque_core::protocol::messages::{ErrorMessage, FileResult, Hello, Offer, OfferFile, caps, purposes};
 use altoque_core::protocol::{FrameReader, FrameType, FrameWriter, bind};
+use altoque_core::secure_file::Stored;
 use altoque_core::security::{
     DeviceIdentity, FilePermissions, Sealer, SecretProtector, base32, default_protector, keys, random_bytes, visuals,
 };
 use altoque_core::storage::{ConflictPolicy, ContactGroup, SettingsStore, TrustStore, TrustedPeer, groups};
-use altoque_core::transfer::{ReceivePlan, kinds, names, origin};
+use altoque_core::transfer::names::Rules;
+use altoque_core::transfer::{PlannedFile, ReceivePlan, kinds, names, origin};
 use altoque_core::{Agent, AgentOptions, Error, codes, info, text};
 use chrono::{DateTime, TimeDelta};
 use tempfile::tempdir;
@@ -36,7 +39,7 @@ fn acepta_rutas_normales() {
         "consola.txt/x",
         "日本語/ファイル.txt",
     ] {
-        let clean = names::validate(path, true).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let clean = names::validate(path).unwrap_or_else(|e| panic!("{path}: {e}"));
         assert!(!clean.had_hidden);
         assert_eq!(clean.components.join("/"), path);
     }
@@ -81,18 +84,18 @@ fn rechaza_rutas_peligrosas() {
         "\u{202e}",
     ];
     for path in bad {
-        assert!(names::validate(path, true).is_err(), "aceptó {path:?}");
+        assert!(names::validate(path).is_err(), "aceptó {path:?}");
     }
     // Parecidos a los reservados, pero válidos.
     for path in ["COM10", "COM", "console.txt", "nulo.txt", "LPTX"] {
-        assert!(names::validate(path, true).is_ok(), "rechazó {path:?}");
+        assert!(names::validate(path).is_ok(), "rechazó {path:?}");
     }
 }
 
 #[test]
 fn quita_los_controles_de_direccion_y_lo_senala() {
-    // Con el control de direcciÃ³n se ve como "factura_exe.pdf", pero es un programa.
-    let clean = names::validate("factura_\u{202E}fdp.exe", true).unwrap();
+    // Con el control de dirección se ve como "factura_exe.pdf", pero es un programa.
+    let clean = names::validate("factura_\u{202E}fdp.exe").unwrap();
     assert!(clean.had_hidden);
     assert_eq!(clean.components, ["factura_fdp.exe"]);
     assert!(kinds::is_dangerous(&clean.components[0]));
@@ -100,25 +103,112 @@ fn quita_los_controles_de_direccion_y_lo_senala() {
 
 #[test]
 fn limites_de_largo_y_profundidad() {
-    assert!(names::validate(&"a".repeat(256), true).is_err());
-    assert!(names::validate(&"a".repeat(255), true).is_ok());
+    assert!(names::validate(&"a".repeat(256)).is_err());
+    assert!(names::validate(&"a".repeat(255)).is_ok());
     // 128 letras de 2 bytes en UTF-8 = 256 bytes.
-    assert!(names::validate(&"ñ".repeat(128), true).is_err());
-    assert!(names::validate(&vec!["d"; 65].join("/"), true).is_err());
-    assert!(names::validate(&vec!["d"; 64].join("/"), true).is_ok());
+    assert!(names::validate(&"ñ".repeat(128)).is_err());
+    assert!(names::validate(&vec!["d"; 65].join("/")).is_err());
+    assert!(names::validate(&vec!["d"; 64].join("/")).is_ok());
 }
 
 #[test]
-fn fuera_de_windows_se_admiten_dos_puntos_pero_no_salir_de_la_carpeta() {
-    assert!(names::validate("Foto 10:30.jpg", false).is_ok());
-    assert!(names::validate("CON", false).is_ok());
-    assert!(names::validate("../x", false).is_err());
-    assert!(names::validate("a\\b", false).is_err());
+fn arregla_los_nombres_que_el_sistema_no_admite() {
+    let cases = [
+        ("Captura 10:30.png", "Captura 10_30.png", "Captura 10:30.png"),
+        ("¿Qué pasó?.txt", "¿Qué pasó_.txt", "¿Qué pasó?.txt"),
+        ("Carpeta./notas. ", "Carpeta/notas", "Carpeta./notas. "),
+        ("Dudas/CON.txt", "Dudas/_CON.txt", "Dudas/CON.txt"),
+        ("lpt1", "_lpt1", "lpt1"),
+        ("...", "_", "..."),
+        ("nota.txt:Zone.Identifier", "nota.txt_Zone.Identifier", "nota.txt:Zone.Identifier"),
+        ("C:/x.dll", "C_/x.dll", "C:/x.dll"),
+        ("a\\..\\b", "a_.._b", "a_.._b"),
+        ("salto\nlinea.txt", "salto_linea.txt", "salto_linea.txt"),
+        ("foto.altoque-part", "foto.altoque-part_", "foto.altoque-part_"),
+        ("Cafe\u{301}.txt", "Café.txt", "Café.txt"),
+        ("\u{202e}", "_", "_"),
+    ];
+    for (path, windows, linux) in cases {
+        for (rules, expected) in
+            [(Rules::WINDOWS, windows), (Rules::ANDROID, windows), (Rules::MACOS, linux), (Rules::LINUX, linux)]
+        {
+            let clean = names::repair(path, rules).unwrap();
+            assert_eq!(clean.components.join("/"), expected, "{path:?}");
+            assert_eq!(clean.had_hidden, path.contains('\u{202e}'));
+        }
+        assert!(names::validate(windows).is_ok(), "{windows:?}");
+    }
+}
+
+#[test]
+fn lo_que_sale_de_la_carpeta_no_se_arregla() {
+    let deep = vec!["d"; 65].join("/");
+    let far = format!("{}x", "carpeta/".repeat(600));
+    for path in [
+        "",
+        "..",
+        "../../Inicio/malo.exe",
+        "a/../../b",
+        "./a",
+        "/etc/passwd",
+        "//server/share/x",
+        "a//b",
+        "a/",
+        ".\u{202e}./x",
+        &deep,
+        &far,
+    ] {
+        for rules in [Rules::WINDOWS, Rules::ANDROID, Rules::MACOS, Rules::LINUX, Rules::of_older("windows")] {
+            assert!(names::repair(path, rules).is_err(), "aceptó {path:?}");
+        }
+    }
+}
+
+#[test]
+fn acorta_los_nombres_larguisimos_sin_tocar_la_extension() {
+    let name = format!("{}.jpeg", "ñ".repeat(300));
+    let fixed = |rules| names::repair(&name, rules).unwrap().components.remove(0);
+    assert_eq!(fixed(Rules::WINDOWS).encode_utf16().count(), 255);
+    assert_eq!(fixed(Rules::LINUX).len(), 255);
+    // A una versión anterior le tiene que caber también su archivo temporal.
+    assert_eq!(fixed(Rules::of_older("windows")).len(), 231);
+    for rules in [Rules::WINDOWS, Rules::LINUX, Rules::of_older("linux")] {
+        assert!(fixed(rules).ends_with("ñ.jpeg"));
+    }
+    // Tras el punto de una frase no hay ninguna extensión.
+    let phrase = format!("Lista. {}", "muy larga ".repeat(40));
+    assert_eq!(names::repair(&phrase, Rules::WINDOWS).unwrap().components[0], phrase[..255].trim_end());
+    // El temporal de uno que ya ocupa todo el largo también cabe, y el de otro que empieza igual es otro.
+    let (one, other) = (format!("{}1", "a".repeat(254)), format!("{}2", "a".repeat(254)));
+    let temporary = |name: &str| names::temporary(name, ".abcdefghij.altoque-part");
+    assert_eq!(temporary(&one).len(), 255);
+    assert_ne!(temporary(&one), temporary(&other));
+    assert!(temporary(&one).ends_with(".abcdefghij.altoque-part"));
+    assert_eq!(temporary("foto.jpg"), "foto.jpg.abcdefghij.altoque-part");
+    assert_eq!(names::numbered(&one, 1, true).len(), 255);
+}
+
+#[test]
+fn dos_archivos_nunca_acaban_con_el_mismo_nombre() {
+    let fixed = |files: &[&str], dirs: &[&str], rules| {
+        let (files, dirs) = names::repair_all(files, dirs, rules).unwrap();
+        files.into_iter().map(|f| f.components).chain(dirs).map(|parts| parts.join("/")).collect::<Vec<_>>()
+    };
+    let twins = ["Foto.jpg", "foto.JPG", "Foto.jpg"];
+    assert_eq!(fixed(&twins, &[], Rules::WINDOWS), ["Foto.jpg", "foto (2).JPG", "Foto (3).jpg"]);
+    assert_eq!(fixed(&twins, &[], Rules::LINUX), ["Foto.jpg", "foto.JPG", "Foto (2).jpg"]);
+    // Tampoco se pisa el nombre que otro ya traía.
+    let taken = ["a:b.txt", "a?b.txt", "a_b (2).txt"];
+    assert_eq!(fixed(&taken, &[], Rules::WINDOWS), ["a_b.txt", "a_b (3).txt", "a_b (2).txt"]);
+    // Un archivo no puede llamarse como una carpeta. Las carpetas que quedan iguales son una sola.
+    assert_eq!(fixed(&["x", "x/y", "X./z"], &["w"], Rules::WINDOWS), ["x (2)", "x/y", "X/z", "w"]);
+    assert_eq!(fixed(&["w"], &["W"], Rules::WINDOWS), ["w (2)", "W"]);
+    assert!(names::repair_all(&["bien.txt", "../mal.txt"], &[], Rules::WINDOWS).is_err());
 }
 
 #[test]
 fn normaliza_a_nfc() {
-    assert_eq!(names::validate("Cafe\u{301}.txt", true).unwrap().components, ["Café.txt"]);
+    assert_eq!(names::validate("Cafe\u{301}.txt").unwrap().components, ["Café.txt"]);
 }
 
 #[test]
@@ -174,7 +264,7 @@ fn offer(files: &[(&str, &str, i64)]) -> Offer {
 }
 
 fn plan(files: &[(&str, &str, i64)], root: &std::path::Path, policy: ConflictPolicy) -> Result<ReceivePlan, Error> {
-    ReceivePlan::build(&offer(files), root, policy, true)
+    ReceivePlan::build(&offer(files), root, policy, Rules::WINDOWS)
 }
 
 fn assert_bad_manifest(result: Result<ReceivePlan, Error>) {
@@ -192,12 +282,25 @@ fn el_plan_queda_dentro_de_la_carpeta() {
 }
 
 #[test]
-fn rechaza_ids_y_rutas_repetidas() {
+fn ni_ids_ni_rutas_repetidas() {
     let dir = tempdir().unwrap();
     // Mismo identificador o misma ruta: la lección de CVE-2024-10668.
     assert_bad_manifest(plan(&[("1", "a.txt", 1), ("1", "b.txt", 1)], dir.path(), ConflictPolicy::Rename));
-    assert_bad_manifest(plan(&[("1", "a.txt", 1), ("2", "A.TXT", 1)], dir.path(), ConflictPolicy::Rename));
-    assert_bad_manifest(plan(&[("1", "a", 1), ("2", "a/b", 1)], dir.path(), ConflictPolicy::Rename));
+    for policy in [ConflictPolicy::Rename, ConflictPolicy::Skip] {
+        let files = [("1", "a.txt", 1), ("2", "A.TXT", 1), ("3", "b", 1), ("4", "b/c", 1), ("5", "d:e", 1), ("6", "d?e", 1)];
+        let plan = plan(&files, dir.path(), policy).unwrap();
+        let paths: Vec<_> = plan.files.iter().map(PlannedFile::display_path).collect();
+        assert_eq!(paths, ["a.txt", "A (2).TXT", "b (2)", "b/c", "d_e", "d_e (2)"]);
+    }
+}
+
+/// Las reglas se miran con el nombre que va a tener: al arreglarlo puede quedar siendo un programa.
+#[test]
+fn un_nombre_arreglado_se_juzga_por_como_queda() {
+    let dir = tempdir().unwrap();
+    let plan = plan(&[("1", "juego.exe.", 1), ("2", "foto.jpg:juego.exe", 1)], dir.path(), ConflictPolicy::Rename).unwrap();
+    assert_eq!(plan.files.iter().map(PlannedFile::name).collect::<Vec<_>>(), ["juego.exe", "foto.jpg_juego.exe"]);
+    assert!(plan.files.iter().all(|f| f.dangerous));
 }
 
 #[test]
@@ -205,7 +308,7 @@ fn rechaza_tamanos_y_ids_incoherentes() {
     let dir = tempdir().unwrap();
     let mut wrong_total = offer(&[("1", "a.txt", 10)]);
     wrong_total.total_size = 5;
-    assert_bad_manifest(ReceivePlan::build(&wrong_total, dir.path(), ConflictPolicy::Rename, true));
+    assert_bad_manifest(ReceivePlan::build(&wrong_total, dir.path(), ConflictPolicy::Rename, Rules::WINDOWS));
     for file in [("1", "a.txt", -1), ("X/../1", "a.txt", 1), ("1", "../a.txt", 1), ("1", "a.txt", i64::MAX)] {
         assert_bad_manifest(plan(&[file], dir.path(), ConflictPolicy::Rename));
     }
@@ -257,7 +360,7 @@ async fn las_tramas_van_y_vuelven() {
     let mut writer = FrameWriter(&mut bytes);
     writer.send(FrameType::Error, &ErrorMessage { code: "E_TEST".into(), message: Some("hola".into()) }).await.unwrap();
     writer.write(&[0, 0, 0, 3, FrameType::Chunk as u8, 1, 2, 3]).await.unwrap();
-    let mut reader = FrameReader(&bytes[..]);
+    let mut reader = FrameReader::new(&bytes[..]);
     let first = reader.read(SHORT).await.unwrap();
     assert_eq!((first.kind, first.parse::<ErrorMessage>().unwrap().code.as_str()), (FrameType::Error, "E_TEST"));
     let second = reader.read(SHORT).await.unwrap();
@@ -273,7 +376,7 @@ async fn rechaza_tramas_desconocidas_o_enormes() {
         (frame(16 << 20, FrameType::Hello as u8, 0), true),
         (frame(10, FrameType::Chunk as u8, 2), false),
     ] {
-        let error = FrameReader(&bytes[..]).read(SHORT).await.expect_err("debía fallar");
+        let error = FrameReader::new(&bytes[..]).read(SHORT).await.expect_err("debía fallar");
         assert_eq!(matches!(error, Error::Protocol(_)), protocol, "{error:?}");
         assert!(protocol || matches!(error, Error::Closed), "{error:?}");
     }
@@ -283,7 +386,7 @@ async fn rechaza_tramas_desconocidas_o_enormes() {
 async fn el_json_es_estricto() {
     let parse = async |json: &str| {
         let bytes = [&(json.len() as u32).to_be_bytes()[..], &[FrameType::FileResult as u8], json.as_bytes()].concat();
-        FrameReader(&bytes[..]).read(SHORT).await.unwrap().parse::<FileResult>()
+        FrameReader::new(&bytes[..]).read(SHORT).await.unwrap().parse::<FileResult>()
     };
     assert!(parse(r#"{"fileId":"1","ok":true}"#).await.unwrap().ok);
     for bad in [r#"{"fileId":"1","ok":true,"admin":true}"#, r#"{"ok":true}"#, r#"{"fileId":null,"ok":true}"#] {
@@ -431,10 +534,10 @@ fn la_identidad_sale_de_la_clave_y_se_conserva() {
     for protector in protectors {
         let dir = tempdir().unwrap();
         let paths = AppPaths::create(dir.path(), false).unwrap();
-        let (first, created) = DeviceIdentity::load_or_create(&paths, &*protector).unwrap();
-        let (second, created_again) = DeviceIdentity::load_or_create(&paths, &*protector).unwrap();
-        assert!(created && !created_again);
-        assert_eq!(first.device_id, second.device_id);
+        assert!(matches!(DeviceIdentity::load(&paths, &*protector).unwrap(), Stored::Missing));
+        a.save(&paths, &*protector).unwrap();
+        let Stored::Good(again) = DeviceIdentity::load(&paths, &*protector).unwrap() else { panic!("no se abrió") };
+        assert_eq!(again.device_id, a.device_id);
     }
 }
 
@@ -480,7 +583,7 @@ fn friend(identity: &DeviceIdentity, alias: &str) -> TrustedPeer {
 fn la_confianza_fija_la_clave_y_descarta_un_archivo_alterado() {
     let dir = tempdir().unwrap();
     let paths = AppPaths::create(dir.path(), false).unwrap();
-    let load = || TrustStore::load(&paths, Sealer::load_or_create(&paths, &FilePermissions).unwrap()).unwrap();
+    let load = || TrustStore::load(&paths, Sealer::from_key([7; 32])).unwrap();
     let (peer, impostor) = (DeviceIdentity::generate(), DeviceIdentity::generate());
     let store = load();
     store.add_or_replace(friend(&peer, "Andrés")).unwrap();
@@ -496,10 +599,18 @@ fn la_confianza_fija_la_clave_y_descarta_un_archivo_alterado() {
     reloaded.add_or_replace(friend(&peer, "Andrés")).unwrap();
     assert!(!reloaded.find(&peer.device_id).unwrap().auto_accept);
 
-    // Alguien edita el archivo a mano.
-    let raw = std::fs::read_to_string(paths.trust_file()).unwrap();
-    assert!(raw.contains("Andr"));
-    std::fs::write(paths.trust_file(), raw.replace("Andr", "Mall")).unwrap();
+    // Alguien edita el archivo a mano: vale la copia. Si edita también la copia, nada.
+    let edit = |file: PathBuf| {
+        let raw = std::fs::read_to_string(&file).unwrap();
+        assert!(raw.contains("Andr"));
+        std::fs::write(&file, raw.replace("Andr", "Mall")).unwrap();
+    };
+    edit(paths.trust_file());
+    let recovered = load();
+    assert!(!recovered.was_tampered);
+    assert_eq!(recovered.all()[0].alias, "Andrés");
+    edit(paths.trust_file());
+    edit(paths.config_dir.join("backup/trust.json"));
     let tampered = load();
     assert!(tampered.was_tampered);
     assert!(tampered.all().is_empty());
@@ -557,7 +668,7 @@ fn nombres_malos_y_demasiados_grupos() {
 fn los_grupos_se_guardan_en_los_ajustes_y_se_limpian_al_leer() {
     let dir = tempdir().unwrap();
     let paths = AppPaths::create(dir.path(), false).unwrap();
-    let load = || SettingsStore::load(&paths, Sealer::load_or_create(&paths, &FilePermissions).unwrap()).unwrap();
+    let load = || SettingsStore::load(&paths, Sealer::from_key([7; 32])).unwrap();
     let laura = new_id();
     let mut list = Vec::new();
     groups::create(&mut list, "Oficina", [laura.clone()]).unwrap();

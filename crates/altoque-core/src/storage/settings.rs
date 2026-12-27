@@ -8,9 +8,10 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
 use super::{ContactGroup, folders, groups};
+use crate::secure_file::{self, Stored};
 use crate::security::Sealer;
 use crate::security::keys::is_valid_device_id;
-use crate::{info, paths::AppPaths, portraits, secure_file, text};
+use crate::{info, paths::AppPaths, portraits, text};
 
 /// Modo de recepción. "Todos durante 10 minutos" es temporal y no se guarda.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +113,8 @@ pub struct AppSettings {
     /// Versión que corrió la última vez, para celebrar una actualización.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_version: Option<String>,
+    /// Los datos de siempre no se pudieron abrir y se empezó aparte (ver `profile.rs`): falta decírselo a la persona.
+    pub started_apart: bool,
 }
 
 impl Default for AppSettings {
@@ -151,6 +154,7 @@ impl Default for AppSettings {
             panel_height: None,
             auto_update: true,
             last_version: None,
+            started_apart: false,
         }
     }
 }
@@ -217,13 +221,17 @@ pub struct SettingsStore {
 
 impl SettingsStore {
     pub fn load(paths: &AppPaths, sealer: Sealer) -> io::Result<Self> {
-        let raw = secure_file::read_text(&paths.settings_file());
-        let is_first_run = raw.is_none();
-        let loaded = raw.and_then(|r| sealer.unseal(&r)).and_then(|p| serde_json::from_str::<AppSettings>(&p).ok());
-        let was_tampered = !is_first_run && loaded.is_none();
-        let mut current = loaded.unwrap_or_default();
+        let path = paths.settings_file();
+        let (mut current, is_first_run, was_tampered) = match sealer.load::<AppSettings>(&path)? {
+            Stored::Good(settings) => (settings, false, false),
+            Stored::Missing => (AppSettings::default(), true, false),
+            Stored::Damaged => (AppSettings::default(), false, true),
+        };
         current.normalize();
-        let store = Self { path: paths.settings_file(), sealer, current: RwLock::new(current), was_tampered, is_first_run };
+        let store = Self { path, sealer, current: RwLock::new(current), was_tampered, is_first_run };
+        if was_tampered {
+            secure_file::set_aside(&store.path);
+        }
         if is_first_run || was_tampered {
             store.save(&store.current.read())?;
         }
@@ -250,7 +258,6 @@ impl SettingsStore {
     }
 
     fn save(&self, settings: &AppSettings) -> io::Result<()> {
-        let json = serde_json::to_string(settings).map_err(io::Error::other)?;
-        secure_file::write(&self.path, self.sealer.seal(json).as_bytes())
+        self.sealer.save(&self.path, settings)
     }
 }

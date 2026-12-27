@@ -3,6 +3,7 @@
 import { shared } from '/comun/core.js';
 import { fail } from '/comun/widgets.js';
 import { get, listen } from './api.js';
+import { whenIdle } from './uploads.js';
 
 /** Todo menos la actividad: equipos, almacenes, ajustes, reglas. */
 export const overview = shared(null);
@@ -44,7 +45,7 @@ const midnight = () => new Date(new Date().setHours(0, 0, 0, 0)).toISOString();
 async function loadOverview() {
   const next = await get('/api/admin/overview'), before = overview.get();
   // El servidor se actualizó: esta página es de la versión anterior.
-  if (before && before.version !== next.version) location.reload();
+  if (before && before.version !== next.version) whenIdle(() => location.reload());
   overview.set(next);
 }
 

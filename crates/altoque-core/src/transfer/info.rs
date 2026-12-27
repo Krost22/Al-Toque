@@ -3,6 +3,7 @@
 //! El motor lo actualiza desde varias tareas; la interfaz lo muestrea unas veces por segundo y recibe un suceso en cada
 //! cambio de estado.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
@@ -11,6 +12,7 @@ use std::time::Instant;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::bus::{Bus, Event};
@@ -31,6 +33,8 @@ pub enum TransferState {
     Preparing,
     Connecting,
     WaitingForAccept,
+    /// El otro equipo tiene otros antes: empieza cuando le toque.
+    Queued,
     Transferring,
     /// Se cortó la conexión a mitad: se espera para seguir desde donde quedó.
     Reconnecting,
@@ -72,8 +76,9 @@ pub struct Details {
     pub peer_avatar: Option<String>,
     /// La clave del compañero estaba fijada (emparejado). Si no, se muestra "No verificado".
     pub peer_trusted: bool,
-    /// Rutas elegidas al enviar, para poder reintentar.
-    pub sources: Vec<PathBuf>,
+    /// Rutas elegidas al enviar, para poder reintentar. (Compartidas, como las de lo recibido: pueden ser miles, y esto se copia
+    /// varias veces por segundo).
+    pub sources: Arc<Vec<PathBuf>>,
     /// Mensaje que acompaña al envío.
     pub message: Option<String>,
     pub file_count: usize,
@@ -83,7 +88,7 @@ pub struct Details {
     /// Carpeta donde quedó lo recibido.
     pub folder: Option<PathBuf>,
     pub current_file: Option<String>,
-    pub completed: Vec<PathBuf>,
+    pub completed: Arc<Vec<PathBuf>>,
     /// Los primeros nombres de archivo, para el registro del servidor de la red.
     pub names: Vec<String>,
     /// Es una descarga de un almacén.
@@ -104,7 +109,8 @@ pub struct TransferInfo {
     details: Mutex<Details>,
     transferred: AtomicI64,
     done: AtomicI32,
-    failed: AtomicI32,
+    /// Lo que no llegó: su nombre y por qué.
+    lost: Mutex<Vec<(String, Code)>>,
     speed: Mutex<Speed>,
     pub cancel: CancellationToken,
     bus: Bus,
@@ -157,7 +163,7 @@ impl TransferInfo {
                 peer_id: None,
                 peer_avatar: None,
                 peer_trusted: false,
-                sources: Vec::new(),
+                sources: Arc::default(),
                 message: None,
                 file_count: 0,
                 total_bytes: 0,
@@ -165,14 +171,14 @@ impl TransferInfo {
                 accept_deadline: None,
                 folder: None,
                 current_file: None,
-                completed: Vec::new(),
+                completed: Arc::default(),
                 names: Vec::new(),
                 from_store: false,
                 stopped_by_hub: false,
             }),
             transferred: AtomicI64::new(0),
             done: AtomicI32::new(0),
-            failed: AtomicI32::new(0),
+            lost: Mutex::default(),
             speed: Mutex::new(Speed { bytes_per_second: 0.0, last: None }),
             cancel: CancellationToken::new(),
             bus,
@@ -229,13 +235,11 @@ impl TransferInfo {
     }
 
     /// Termina según cuántos archivos fallaron.
-    pub fn finish(self: &Arc<Self>, error: Option<Code>) {
+    pub fn finish(self: &Arc<Self>) {
         self.edit(|d| d.current_file = None);
-        if self.files_failed() > 0 {
-            self.set_state(TransferState::PartiallyCompleted, Some(error.unwrap_or(Code::Borrowed(codes::IO))), None);
-        } else {
-            self.advance(TransferState::Completed);
-        }
+        let Some((code, detail)) = lost_most(&self.lost.lock()) else { return self.advance(TransferState::Completed) };
+        let state = if self.files_done() > 0 { TransferState::PartiallyCompleted } else { TransferState::Failed };
+        self.set_state(state, Some(code), Some(detail));
     }
 
     pub fn add_bytes(&self, n: i64) {
@@ -252,11 +256,17 @@ impl TransferInfo {
         self.transferred.load(Ordering::Relaxed)
     }
 
-    pub fn file_done(&self, ok: bool, path: Option<PathBuf>) {
-        if ok { &self.done } else { &self.failed }.fetch_add(1, Ordering::Relaxed);
+    /// Llegó uno. Al recibir, dónde quedó.
+    pub fn file_done(&self, path: Option<PathBuf>) {
+        self.done.fetch_add(1, Ordering::Relaxed);
         if let Some(path) = path {
-            self.details.lock().completed.push(path);
+            Arc::make_mut(&mut self.details.lock().completed).push(path);
         }
+    }
+
+    /// Uno no llegó, y los demás siguen.
+    pub fn file_lost(&self, name: impl Into<String>, why: Code) {
+        self.lost.lock().push((name.into(), why));
     }
 
     /// Si lo que llegó ya estaba igual, quedó con su nombre de siempre y no con el que se le había reservado
@@ -283,7 +293,7 @@ impl TransferInfo {
     }
 
     pub fn files_failed(&self) -> i32 {
-        self.failed.load(Ordering::Relaxed)
+        i32::try_from(self.lost.lock().len()).unwrap_or(i32::MAX)
     }
 
     /// Velocidad suavizada con media móvil exponencial, en bytes por segundo.
@@ -340,4 +350,17 @@ impl TransferInfo {
             started_at: self.started_at,
         }
     }
+}
+
+/// Por qué faltan archivos: el motivo que más se repite, y a cuáles les pasó (`{"names":[…],"count":7}`, con los primeros).
+pub(super) fn lost_most(lost: &[(String, Code)]) -> Option<(Code, String)> {
+    const SHOWN: usize = 3;
+    let mut counts: HashMap<&Code, usize> = HashMap::new();
+    for (_, code) in lost {
+        *counts.entry(code).or_default() += 1;
+    }
+    // Si empatan, el primero que apareció.
+    let (_, code) = lost.iter().rev().max_by_key(|(_, code)| counts[code])?;
+    let names: Vec<_> = lost.iter().filter(|(_, c)| c == code).take(SHOWN).map(|(name, _)| name).collect();
+    Some((code.clone(), json!({ "names": names, "count": counts[code] }).to_string()))
 }

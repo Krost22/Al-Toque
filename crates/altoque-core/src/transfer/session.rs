@@ -5,11 +5,13 @@
 //! emisor la retoma desde ahí.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio_util::sync::CancellationToken;
 
 use super::incoming::IncomingFile;
@@ -60,6 +62,10 @@ struct State {
     phase: ReceiveState,
     plan: ReceivePlan,
     slots: HashMap<String, Slot>,
+    /// Cuántos faltan por terminar.
+    pending: usize,
+    /// Su lugar entre lo que se recibe a la vez: se suelta al terminar o al quedar en pausa.
+    place: Option<OwnedSemaphorePermit>,
     connections: Vec<Arc<PeerConnection>>,
     /// Se cancela al fallar o al quedar en pausa; al reanudar hay uno nuevo.
     attempt: CancellationToken,
@@ -79,6 +85,7 @@ pub struct ReceiveSession {
     pub sender_key: Vec<u8>,
     pub info: Arc<TransferInfo>,
     pub policy: ConflictPolicy,
+    pub trusted: bool,
     /// Un emisor de confianza que sabe reanudar: un corte deja la sesión en pausa en vez de cerrarla.
     pub can_park: bool,
     pub finished: CancellationToken,
@@ -99,6 +106,7 @@ impl ReceiveSession {
         info: Arc<TransferInfo>,
         plan: ReceivePlan,
         policy: ConflictPolicy,
+        trusted: bool,
         can_park: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -106,12 +114,15 @@ impl ReceiveSession {
             sender_key,
             info,
             policy,
+            trusted,
             can_park,
             finished: CancellationToken::new(),
             state: Mutex::new(State {
                 phase: ReceiveState::Offered,
                 plan,
                 slots: HashMap::new(),
+                pending: 0,
+                place: None,
                 connections: Vec::new(),
                 attempt: CancellationToken::new(),
                 superseded: CancellationToken::new(),
@@ -139,6 +150,23 @@ impl ReceiveSession {
 
     pub fn plan(&self) -> ReceivePlan {
         self.state.lock().plan.clone()
+    }
+
+    pub fn root(&self) -> PathBuf {
+        self.state.lock().plan.root.clone()
+    }
+
+    /// Todavía no empezó: espera la respuesta del usuario o su turno.
+    pub fn is_waiting(&self) -> bool {
+        self.phase() == ReceiveState::Offered
+    }
+
+    /// Ocupa un lugar mientras siga recibiendo.
+    pub fn hold(&self, place: Option<OwnedSemaphorePermit>) {
+        let mut s = self.state.lock();
+        if s.phase.is_running() {
+            s.place = place;
+        }
     }
 
     pub fn attempt(&self) -> CancellationToken {
@@ -197,6 +225,7 @@ impl ReceiveSession {
             );
         }
         s.plan = plan;
+        s.pending = s.slots.len();
         s.phase = ReceiveState::Accepted;
         s.last_activity = Instant::now();
         Some(accepted)
@@ -256,20 +285,25 @@ impl ReceiveSession {
         drop(leftover);
     }
 
-    pub fn mark_done(&self, file_id: &str, result: Result<std::path::PathBuf, ()>) {
-        let all_done = {
+    pub fn mark_done(&self, file_id: &str, result: Result<PathBuf, Code>) {
+        let (name, all_done) = {
             let mut s = self.state.lock();
             s.last_activity = Instant::now();
             let Some(slot) = s.slots.get_mut(file_id).filter(|slot| !slot.done) else { return };
             slot.done = true;
             slot.busy = false;
             slot.ok = result.is_ok();
+            let name = slot.file.name().to_owned();
             if slot.file.offer.size >= s.shown_size {
                 s.shown_size = -1;
             }
-            s.slots.values().all(|slot| slot.done)
+            s.pending -= 1;
+            (name, s.pending == 0)
         };
-        self.info.file_done(result.is_ok(), result.ok());
+        match result {
+            Ok(path) => self.info.file_done(Some(path)),
+            Err(why) => self.info.file_lost(name, why),
+        }
         if all_done {
             self.complete();
         }
@@ -303,7 +337,7 @@ impl ReceiveSession {
 
     /// Si no hubo archivos que transferir (todo omitido o solo carpetas), termina al aceptar.
     pub fn complete_if_nothing_pending(&self) {
-        if self.state.lock().slots.values().all(|slot| slot.done) {
+        if self.state.lock().pending == 0 {
             self.complete();
         }
     }
@@ -315,8 +349,9 @@ impl ReceiveSession {
                 return;
             }
             s.phase = ReceiveState::Completed;
+            s.place = None;
         }
-        self.info.finish(None);
+        self.info.finish();
         self.finished.cancel();
     }
 
@@ -332,6 +367,7 @@ impl ReceiveSession {
                 return s.phase == ReceiveState::Parked;
             }
             s.phase = ReceiveState::Parked;
+            s.place = None;
             s.parked_since = Some(Instant::now());
             s.attempt.cancel();
             std::mem::take(&mut s.connections)
@@ -398,6 +434,7 @@ impl ReceiveSession {
                 return;
             }
             s.phase = if cancelled { ReceiveState::Cancelled } else { ReceiveState::Failed };
+            s.place = None;
             s.attempt.cancel();
             let partials: Vec<_> = s.slots.values_mut().filter_map(|slot| slot.partial.take()).collect();
             (std::mem::take(&mut s.connections), partials)
@@ -427,7 +464,7 @@ mod tests {
         let cut = |cancelled: bool| {
             let info = TransferInfo::new(Direction::Receive, "Laura", Bus::default());
             let plan = ReceivePlan { root: "/".into(), files: vec![], dirs: vec![], message: None };
-            let session = ReceiveSession::new("s".into(), vec![], info.clone(), plan, ConflictPolicy::Rename, false);
+            let session = ReceiveSession::new("s".into(), vec![], info.clone(), plan, ConflictPolicy::Rename, true, false);
             if cancelled {
                 info.cancel.cancel();
             }

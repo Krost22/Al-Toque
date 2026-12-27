@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use altoque_core::releases::{Asset, Release, Releases, platform};
 use altoque_core::{info, log};
+use axum::body::Body;
 use axum::extract::{Path as UrlPath, Request, State};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
@@ -30,6 +31,8 @@ use crate::web::auth::Device;
 
 const FIRST_CHECK: Duration = Duration::from_secs(60);
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+/// Cuánto tiene que llevar todo quieto para reiniciarse solo.
+const CALM: Duration = Duration::from_secs(120);
 
 /// Lo que muestra el panel.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -110,30 +113,29 @@ impl Updates {
         }
     }
 
-    /// Consulta cada tanto e instala sola la versión nueva, de madrugada o cuando no hay nadie conectado.
     pub async fn watch(hub: std::sync::Weak<Hub>) {
         tokio::time::sleep(FIRST_CHECK).await;
         loop {
             let Some(hub) = hub.upgrade() else { return };
-            let (automatic, share) = hub.config.read(|c| (c.auto_update, c.share_updates));
-            let due = hub.updates.status.lock().checked.is_none_or(|at| at.elapsed() >= CHECK_EVERY);
-            if (automatic || share) && due {
-                hub.updates.check(&hub).await;
-            }
-            let quiet = (2..6).contains(&chrono::Local::now().hour()) || hub.devices.online_count() == 0;
-            if automatic && quiet && hub.updates.view().can_install {
-                hub.updates.install(&hub).await;
-            }
+            hub.updates.keep_current(&hub, CALM).await;
             drop(hub);
             tokio::time::sleep(Duration::from_secs(600)).await;
         }
     }
 
-    /// Lo que hace el botón del panel: buscar y, si hay algo nuevo, instalarlo ya.
-    pub async fn check_now(&self, hub: &Arc<Hub>) {
-        self.check(hub).await;
-        if self.view().can_install {
-            self.install(hub).await;
+    /// Consulta cada tanto e instala sola la versión nueva: de madrugada o sin nadie conectado, y sin nada en camino.
+    pub async fn keep_current(&self, hub: &Hub, calm: Duration) {
+        let (automatic, share) = hub.config.read(|c| (c.auto_update, c.share_updates));
+        let due = self.status.lock().checked.is_none_or(|at| at.elapsed() >= CHECK_EVERY);
+        if (automatic || share) && due {
+            self.check(hub).await;
+        }
+        let good_time = || {
+            let quiet = (2..6).contains(&chrono::Local::now().hour()) || hub.devices.online_count() == 0;
+            quiet && hub.traffic.is_calm(calm)
+        };
+        if automatic && self.view().can_install && good_time() {
+            self.install(hub, good_time).await;
         }
     }
 
@@ -165,7 +167,8 @@ impl Updates {
         }
     }
 
-    async fn install(&self, hub: &Hub) {
+    /// Descargarla puede llevar minutos: `still` dice si sigue siendo buen momento. Si no, queda lista para la próxima.
+    pub async fn install(&self, hub: &Hub, still: impl Fn() -> bool) {
         let Some((asset, exe)) = ({
             let mut status = self.status.lock();
             let asset = status.latest.as_ref().and_then(own_asset).cloned().filter(|_| !status.busy);
@@ -175,18 +178,23 @@ impl Updates {
             return;
         };
         hub.events.emit(Signal::Update);
-        let source = self.source.clone();
-        let done = tokio::task::spawn_blocking(move || replace(&source, &asset, &exe)).await;
-        let result = done.unwrap_or_else(|e| Err(io::Error::other(e)));
-        let mut status = self.status.lock();
-        status.busy = false;
-        status.failed = result.is_err();
-        drop(status);
+        let (source, target) = (self.source.clone(), exe.clone());
+        let prepared = tokio::task::spawn_blocking(move || prepare(&source, &asset, &target)).await;
+        let result = match prepared.unwrap_or_else(|e| Err(io::Error::other(e))) {
+            Ok(()) if still() => replace(&exe).map(|()| true),
+            ready => ready.map(|()| false),
+        };
+        {
+            let mut status = self.status.lock();
+            status.busy = false;
+            status.failed = result.is_err();
+        }
         match result {
-            Ok(()) => {
+            Ok(true) => {
                 log::write("Versión nueva instalada: se reinicia.");
                 hub.restart.notify_one();
             }
+            Ok(false) => log::write("La versión nueva está lista: se instala cuando no haya nada en camino."),
             Err(error) => log::write(format!("No se pudo instalar la versión nueva: {error}")),
         }
         hub.events.emit(Signal::Update);
@@ -239,10 +247,12 @@ fn beside(exe: &Path, tag: &str) -> PathBuf {
     exe.with_file_name(format!("{}.{tag}{extension}", exe.file_stem().unwrap_or_default().to_string_lossy()))
 }
 
-/// Descarga el programa nuevo, comprueba que arranca y lo pone en lugar del actual (que Windows deja renombrar en uso).
-fn replace(source: &Releases, asset: &Asset, exe: &Path) -> io::Result<()> {
-    let (new, old) = (beside(exe, "nuevo"), beside(exe, "anterior"));
-    source.download(asset, &new, |_| true)?;
+/// Descarga el programa nuevo junto al actual, si no quedó de antes, y comprueba que arranca.
+fn prepare(source: &Releases, asset: &Asset, exe: &Path) -> io::Result<()> {
+    let new = beside(exe, "nuevo");
+    if !asset.matches(&new) {
+        source.download(asset, &new, |_| true)?;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -254,6 +264,12 @@ fn replace(source: &Releases, asset: &Asset, exe: &Path) -> io::Result<()> {
         let _ = std::fs::remove_file(&new);
         return Err(io::Error::other("el programa nuevo no arranca en este sistema"));
     }
+    Ok(())
+}
+
+/// Lo pone en lugar del actual, que Windows deja renombrar en uso.
+fn replace(exe: &Path) -> io::Result<()> {
+    let (new, old) = (beside(exe, "nuevo"), beside(exe, "anterior"));
     let _ = std::fs::remove_file(&old);
     std::fs::rename(exe, &old)?;
     std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe)))
@@ -275,7 +291,10 @@ pub async fn serve(
     // El primer dato dice si ya estaba guardado.
     let first = *progress.wait_for(|p| *p != Progress::Bytes(0)).await.map_err(|_| Failure::gone())?;
     match first {
-        Progress::Done => Ok(ServeFile::new(path).oneshot(request).await.expect("ServeFile no falla").map(axum::body::Body::new)),
+        Progress::Done => {
+            let response = ServeFile::new(path).oneshot(request).await.expect("ServeFile no falla");
+            Ok(response.map(|body| hub.traffic.count(Body::new(body))))
+        }
         Progress::Failed => Err(Failure::gone()),
         Progress::Bytes(_) => {
             // Si acaba de terminar, ya tiene su nombre definitivo.
@@ -283,8 +302,8 @@ pub async fn serve(
                 Err(error) if error.kind() == io::ErrorKind::NotFound => tokio::fs::File::open(&path).await?,
                 opened => opened?,
             };
-            let stream = follow(file, progress, asset.size);
-            Ok(([(header::CONTENT_LENGTH, asset.size.to_string())], axum::body::Body::from_stream(stream)).into_response())
+            let body = hub.traffic.count(Body::from_stream(follow(file, progress, asset.size)));
+            Ok(([(header::CONTENT_LENGTH, asset.size.to_string())], body).into_response())
         }
     }
 }

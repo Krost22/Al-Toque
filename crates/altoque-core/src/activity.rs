@@ -45,8 +45,15 @@ impl Activity {
     /// También para lo que nunca empezó (se rechazó una oferta): queda en el historial.
     pub fn finished(&self, info: &Arc<TransferInfo>) {
         self.active.lock().retain(|t| !Arc::ptr_eq(t, info));
-        self.record_history(info);
-        self.record_in_chat(info);
+        // El emisor se arrepintió antes de que alguien respondiera o le tocara su turno: no hubo nada que contar.
+        let withdrawn = info.direction == Direction::Receive && {
+            let d = info.details();
+            d.state == TransferState::Declined && d.error.as_deref() == Some(codes::CANCELLED)
+        };
+        if !withdrawn {
+            self.record_history(info);
+            self.record_in_chat(info);
+        }
         self.hub.transfer_finished(info);
         self.shared.bus.emit(Event::TransferFinished(info.clone()));
         self.shared.refresh.notify_one();
@@ -62,10 +69,6 @@ impl Activity {
     fn record_history(&self, info: &TransferInfo) {
         let d = info.details();
         let sent = info.direction == Direction::Send;
-        // El emisor se arrepintió antes de que alguien respondiera: no hubo nada que contar.
-        if d.state == TransferState::Declined && !sent && d.error.as_deref() == Some(codes::CANCELLED) {
-            return;
-        }
         let text = |p: &std::path::PathBuf| p.to_string_lossy().into_owned();
         self.shared.history.add(HistoryEntry {
             time: Utc::now(),
@@ -80,7 +83,8 @@ impl Activity {
             first_file: d.completed.first().filter(|_| d.completed.len() == 1).map(text),
             paths: (sent && d.sources.len() <= MAX_PATHS).then(|| d.sources.iter().map(text).collect()),
             avatar: d.peer_avatar,
-            broken_rule: d.error_detail.filter(|_| d.error.as_deref() == Some(codes::RULES)),
+            // Solo lo que la interfaz sabe contar: qué regla lo impidió, o qué archivos faltaron.
+            detail: d.error_detail.filter(|detail| detail.starts_with('{')),
             error: if d.stopped_by_hub { Some(codes::STOPPED.into()) } else { d.error.map(String::from) },
         });
         self.shared.bus.emit(Event::History);

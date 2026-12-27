@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use altoque_core::hub::Rules;
-use altoque_core::secure_file;
+use altoque_core::secure_file::{self, Stored};
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
@@ -18,14 +18,13 @@ pub struct Saved<T> {
 }
 
 impl<T: Clone + Default + Serialize + DeserializeOwned> Saved<T> {
-    /// Si el archivo existe pero no se entiende, falla: seguir como si no hubiera nada dejaría el servidor sin contraseña,
-    /// a disposición del primero que entre.
+    /// Si ni el archivo ni su copia se entienden, falla: seguir como si no hubiera nada dejaría el servidor sin contraseña, a
+    /// disposición del primero que entre.
     pub fn load(path: PathBuf) -> io::Result<Self> {
-        let value = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{} está dañado: {e}", path.display())))?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => T::default(),
-            Err(e) => return Err(e),
+        let value = match secure_file::load(&path, |bytes| serde_json::from_slice(bytes).ok())? {
+            Stored::Good(value) => value,
+            Stored::Missing => T::default(),
+            Stored::Damaged => return Err(damaged(&path)),
         };
         Ok(Self { path, value: Mutex::new(value) })
     }
@@ -39,7 +38,7 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> Saved<T> {
         let mut value = self.value.lock();
         let mut next = value.clone();
         let result = change(&mut next);
-        secure_file::write(&self.path, &serde_json::to_vec_pretty(&next).map_err(io::Error::other)?)?;
+        secure_file::save(&self.path, &serde_json::to_vec_pretty(&next).map_err(io::Error::other)?)?;
         *value = next;
         Ok(result)
     }
@@ -53,6 +52,12 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> Saved<T> {
     pub fn save(&self) -> io::Result<()> {
         self.update(|_| ())
     }
+}
+
+pub fn damaged(path: &Path) -> io::Error {
+    let text =
+        format!("«{}» está dañado, y su copia también. Recupéralo de una copia de la carpeta de datos.", secure_file::name(path));
+    io::Error::new(io::ErrorKind::InvalidData, text)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

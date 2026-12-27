@@ -4,7 +4,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddrV4;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -67,6 +67,12 @@ struct Live {
     pairing: bool,
     caps: Vec<String>,
     last_seen: DateTime<Utc>,
+}
+
+impl Live {
+    fn has(&self, cap: &str) -> bool {
+        self.caps.iter().any(|c| c == cap)
+    }
 }
 
 #[derive(Default)]
@@ -158,7 +164,7 @@ impl PeerDirectory {
                 peer.os = peer.os.take().or_else(|| hello.clean_os());
                 peer.verified_avatar = hello.avatar().or(peer.verified_avatar.take());
                 // Un servidor al que se llega por su dirección no se anunció: sin esto parecería una persona.
-                if hello.has(caps::HUB) && !peer.caps.iter().any(|c| c == caps::HUB) {
+                if hello.has(caps::HUB) && !peer.has(caps::HUB) {
                     peer.caps.push(caps::HUB.into());
                 }
                 peer.last_seen = Utc::now();
@@ -183,7 +189,19 @@ impl PeerDirectory {
     /// ¿Su último anuncio dice que tiene chats? `None` si no se sabe (solo dirección guardada).
     pub fn supports_chat(&self, device_id: &str) -> Option<bool> {
         let state = self.state.lock();
-        state.live.get(device_id).filter(|p| !p.caps.is_empty()).map(|p| p.caps.iter().any(|c| c == caps::CHAT))
+        state.live.get(device_id).filter(|p| !p.caps.is_empty()).map(|p| p.has(caps::CHAT))
+    }
+
+    /// Dónde está un equipo que se anuncia y sabe llamar cuando se le pide.
+    pub fn can_call(&self, device_id: &str) -> Option<SocketAddrV4> {
+        self.state.lock().live.get(device_id).filter(|p| p.has(caps::CALLBACK))?.addr
+    }
+
+    /// Quién se anuncia desde esa dirección y sabe llamar cuando se le pide.
+    pub fn caller_at(&self, ip: Ipv4Addr) -> Option<String> {
+        let state = self.state.lock();
+        let is_there = |p: &Live| p.has(caps::CALLBACK) && p.addr.is_some_and(|addr| *addr.ip() == ip);
+        state.live.iter().find(|(_, p)| is_there(p)).map(|(id, _)| id.clone())
     }
 
     /// Dirección más reciente y si viene de un anuncio en vivo o solo de la caché de otra sesión.
@@ -204,7 +222,7 @@ impl PeerDirectory {
     pub fn snapshot(&self) -> Vec<PeerInfo> {
         let trusted = self.trust.all();
         let state = self.state.lock();
-        let has = |live: Option<&Live>, cap: &str| live.is_some_and(|l| l.caps.iter().any(|c| c == cap));
+        let has = |live: Option<&Live>, cap: &str| live.is_some_and(|l| l.has(cap));
         let mut result: Vec<_> = trusted
             .iter()
             .map(|t| {

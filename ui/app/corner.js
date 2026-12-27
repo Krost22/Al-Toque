@@ -2,11 +2,15 @@
 
 import { html, mount, useLayoutEffect, useRef, useState } from '/comun/core.js';
 import { MenuHost, Toasts } from '/comun/widgets.js';
-import { call, me, start } from './bridge.js';
+import { call, corner, me, start } from './bridge.js';
 import { Cards } from './cards.js';
 
 function Corner() {
-  const box = useRef(), [hovering, setHovering] = useState(false), language = me.use().settings.language;
+  const box = useRef(), [hovering, setHovering] = useState(false), language = me.use().settings.language, cards = corner.use().length;
+  // Si no caben todas, a la vista queda la última, que es la que puede esperar una respuesta.
+  useLayoutEffect(() => {
+    if (!hovering) document.body.scrollTop = document.body.scrollHeight;
+  }, [cards, hovering]);
   useLayoutEffect(() => {
     let last = -1;
     const measure = () => {

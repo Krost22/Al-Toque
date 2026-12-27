@@ -54,9 +54,8 @@ pub fn ensure_directories(root: &Path, components: &[String]) -> Result<()> {
 }
 
 fn partial_path(final_path: &Path, tag: &str) -> PathBuf {
-    let mut name = final_path.file_name().unwrap_or_default().to_owned();
-    name.push(format!(".{tag}{PART_EXTENSION}"));
-    final_path.with_file_name(name)
+    let name = final_path.file_name().unwrap_or_default().to_string_lossy();
+    final_path.with_file_name(names::temporary(&name, &format!(".{tag}{PART_EXTENSION}")))
 }
 
 /// Marca un temporal como ocupado mientras siga abierto: así se distingue lo que alguien está escribiendo de lo que dejó

@@ -12,8 +12,9 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::sign::CertifiedKey;
 use zeroize::Zeroizing;
 
-use super::{SecretProtector, keys, pkcs12, sha256};
-use crate::{paths::AppPaths, secure_file};
+use super::{SecretProtector, keys, pkcs12, protector, sha256};
+use crate::paths::AppPaths;
+use crate::secure_file::{self, Stored};
 
 /// Marca del formato propio: después va el escalar de la clave. Las versiones 0.2.x guardaban un PKCS#12.
 const MAGIC: &[u8] = b"ATQR1";
@@ -30,18 +31,8 @@ pub struct DeviceIdentity {
 }
 
 impl DeviceIdentity {
-    /// Dice también si se creó ahora (no había, o la guardada es de otro usuario o equipo).
-    pub fn load_or_create(paths: &AppPaths, protector: &dyn SecretProtector) -> io::Result<(Self, bool)> {
-        if let Some(identity) = secure_file::read(&paths.identity_file())
-            .and_then(|stored| protector.unprotect(&stored))
-            .map(Zeroizing::new)
-            .and_then(|plain| Self::decode(&plain))
-        {
-            return Ok((identity, false));
-        }
-        let fresh = Self::generate();
-        fresh.save(paths, protector)?;
-        Ok((fresh, true))
+    pub fn load(paths: &AppPaths, protector: &dyn SecretProtector) -> io::Result<Stored<Self>> {
+        protector::load(&paths.identity_file(), protector, Self::decode)
     }
 
     fn decode(plain: &[u8]) -> Option<Self> {
@@ -63,7 +54,7 @@ impl DeviceIdentity {
 
     pub fn save(&self, paths: &AppPaths, protector: &dyn SecretProtector) -> io::Result<()> {
         let plain = Zeroizing::new([MAGIC, &self.secret.to_bytes()[..]].concat());
-        secure_file::write(&paths.identity_file(), &protector.protect(&plain)?)
+        secure_file::save(&paths.identity_file(), &protector.protect(&plain)?)
     }
 
     fn from_secret(secret: SecretKey) -> Self {

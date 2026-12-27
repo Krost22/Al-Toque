@@ -1,10 +1,14 @@
 //! Descubrimiento por UDP multicast (239.255.0.0/16, TTL 1) con broadcast dirigido a la subred como respaldo.
 //!
 //! Anuncia al iniciar, al cambiar de red y cada 30 a 60 s; responde consultas con un retardo aleatorio.
+//!
+//! A un equipo con el firewall cerrado no le llegan los anuncios de los demás, pero sí lo que le contestan a él: mientras no oiga a
+//! nadie, pregunta cada poco.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,11 +21,18 @@ use tokio_util::sync::CancellationToken;
 
 use super::network;
 use super::packet::{MAX_BYTES, Packet, PacketType};
+use crate::protocol::messages::caps;
 use crate::{info, log};
 
 const RATE_WINDOW: Duration = Duration::from_secs(10);
 const RATE_MAX: u32 = 30;
 const DUPLICATE_WINDOW: Duration = Duration::from_secs(5);
+/// Cada cuánto se anuncia un equipo, en milisegundos.
+const ANNOUNCE_EVERY: Range<u64> = 30_000..60_000;
+/// Sin oír ningún anuncio en este tiempo, o no hay nadie o no se los dejan llegar.
+const DEAF_AFTER: Duration = Duration::from_secs(130);
+/// Cada cuánto pregunta entonces, en milisegundos. También es lo que tarda en enterarse de que alguien quiere que lo llame.
+const DEAF_ASKS_EVERY: Range<u64> = 9_000..13_000;
 
 /// Lo que este equipo anuncia.
 #[derive(Debug, Clone, Default)]
@@ -53,6 +64,14 @@ pub trait DiscoveryHandler: Send + Sync + 'static {
     fn exclude_virtual(&self) -> bool;
     fn on_hint(&self, hint: Hint);
     fn on_bye(&self, device_id: &str);
+    /// ¿Se espera que ese equipo llame a este? Se le dice al contestarle.
+    fn awaits_call(&self, _device_id: &str) -> bool {
+        false
+    }
+    /// ¿Hace falta saber quién más hay?
+    fn looks_for_others(&self) -> bool {
+        true
+    }
 }
 
 struct Inner {
@@ -64,6 +83,8 @@ struct Inner {
     /// servidor de la red y la app), y lo que va dirigido al equipo le llega a uno solo: en Windows, al que abrió primero.
     asking: Option<UdpSocket>,
     joined: Mutex<HashSet<Ipv4Addr>>,
+    /// Cuándo llegó por última vez algo que no se había pedido.
+    heard: Mutex<Option<Instant>>,
     announce: Notify,
     stop: CancellationToken,
 }
@@ -80,6 +101,7 @@ impl DiscoveryService {
             socket: open_socket(port)?,
             asking: open_socket(0).ok(),
             joined: Mutex::default(),
+            heard: Mutex::default(),
             announce: Notify::new(),
             stop: CancellationToken::new(),
         });
@@ -97,12 +119,18 @@ impl DiscoveryService {
 
     /// Pregunta quién está, para no esperar al siguiente anuncio.
     pub fn query(&self) {
-        self.0.send(PacketType::Query, None);
+        self.0.send(PacketType::Query);
+    }
+
+    /// Le dice a un equipo que se espera que llame a este. Si su firewall no lo deja pasar, se le dirá al contestar lo siguiente que
+    /// anuncie.
+    pub fn ask_to_call(&self, device_id: &str, ip: Ipv4Addr) {
+        self.0.reply(SocketAddrV4::new(ip, self.0.port), device_id);
     }
 
     /// Avisa que este equipo deja de estar visible.
     pub fn say_goodbye(&self) {
-        self.0.send(PacketType::Bye, None);
+        self.0.send(PacketType::Bye);
     }
 
     pub fn network_changed(&self) {
@@ -164,27 +192,48 @@ impl Inner {
         }
     }
 
-    fn send(&self, t: PacketType, unicast: Option<SocketAddrV4>) {
+    /// Lo que se anuncia, para todos o para quien preguntó. `None`: invisible.
+    fn advert(&self, t: PacketType) -> Option<Packet> {
+        let advert = self.handler.advert()?;
         let mut packet = Packet::new(t, &self.own_id);
-        if matches!(t, PacketType::Announce | PacketType::Reply) {
-            let Some(advert) = self.handler.advert() else { return };
-            packet.port = advert.port.into();
-            packet.os = advert.alias.is_some().then(|| info::os_name().to_owned());
-            packet.av = advert.avatar.filter(|_| advert.alias.is_some());
-            packet.alias = advert.alias;
-            packet.busy = advert.busy;
-            packet.pairing = advert.pairing;
-            packet.caps = Some(advert.caps);
-        }
-        if let Some(to) = unicast {
-            let _ = self.socket.try_send_to(&packet.to_bytes(), to.into());
-            return;
-        }
+        packet.port = advert.port.into();
+        packet.os = advert.alias.is_some().then(|| info::os_name().to_owned());
+        packet.av = advert.avatar.filter(|_| advert.alias.is_some());
+        packet.alias = advert.alias;
+        packet.busy = advert.busy;
+        packet.pairing = advert.pairing;
+        packet.caps = Some(advert.caps);
+        Some(packet)
+    }
+
+    fn send(&self, t: PacketType) {
+        let packet = if t == PacketType::Announce { self.advert(t) } else { Some(Packet::new(t, &self.own_id)) };
+        let Some(packet) = packet else { return };
         self.send_to_all(&self.socket, &packet);
-        if let (PacketType::Query, Some(asking)) = (t, &self.asking) {
+        if t == PacketType::Query && self.asking.is_some() {
             // Es otra pregunta: con el mismo número la tomarían por repetida.
-            self.send_to_all(asking, &Packet::new(t, &self.own_id));
+            self.ask();
         }
+    }
+
+    /// Pregunta quién está desde el puerto propio.
+    fn ask(&self) {
+        self.send_to_all(self.asking.as_ref().unwrap_or(&self.socket), &Packet::new(PacketType::Query, &self.own_id));
+    }
+
+    fn reply(&self, to: SocketAddrV4, device_id: &str) {
+        let Some(mut packet) = self.advert(PacketType::Reply) else { return };
+        if self.handler.awaits_call(device_id) {
+            packet.caps.get_or_insert_default().push(caps::CALL_ME.into());
+        }
+        let _ = self.socket.try_send_to(&packet.to_bytes(), to.into());
+    }
+
+    /// Hace rato que no le llega nada que no haya pedido. (A un teléfono no se lo tapa un firewall sino el ahorro de batería).
+    fn is_deaf(&self) -> bool {
+        cfg!(not(target_os = "android"))
+            && self.handler.looks_for_others()
+            && self.heard.lock().is_none_or(|at| at.elapsed() > DEAF_AFTER)
     }
 
     fn send_to_all(&self, socket: &UdpSocket, packet: &Packet) {
@@ -206,18 +255,27 @@ async fn announce_loop(inner: Arc<Inner>) {
             let _ = socket.writable().await;
         }
         // Ráfaga inicial para sobrevivir a pérdidas de paquetes.
-        inner.send(PacketType::Announce, None);
-        inner.send(PacketType::Query, None);
+        inner.send(PacketType::Announce);
+        inner.send(PacketType::Query);
         for wait in [1500, 2500] {
             tokio::time::sleep(Duration::from_millis(wait)).await;
-            inner.send(PacketType::Announce, None);
+            inner.send(PacketType::Announce);
         }
+        let within = |range: Range<u64>| Instant::now() + Duration::from_millis(rand::rng().random_range(range));
+        let mut next = within(ANNOUNCE_EVERY);
         loop {
-            let wait = Duration::from_millis(rand::rng().random_range(30_000..60_000));
-            if tokio::time::timeout(wait, inner.announce.notified()).await.is_ok() {
+            let wake = if inner.is_deaf() { next.min(within(DEAF_ASKS_EVERY)) } else { next };
+            let asked = tokio::time::timeout_at(wake.into(), inner.announce.notified()).await.is_ok();
+            if asked {
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
-            inner.send(PacketType::Announce, None);
+            if asked || Instant::now() >= next {
+                inner.send(PacketType::Announce);
+                next = within(ANNOUNCE_EVERY);
+            }
+            if inner.is_deaf() {
+                inner.ask();
+            }
         }
     };
     inner.stop.run_until_cancelled(announce).await;
@@ -286,6 +344,10 @@ async fn receive_loop(inner: Arc<Inner>, socket: fn(&Inner) -> Option<&UdpSocket
             let Some(packet) = Packet::parse(&buffer[..length]).filter(|p| p.id != inner.own_id && filter.is_new(p)) else {
                 continue;
             };
+            // Lo de este mismo equipo no pasa por el firewall.
+            if packet.t != PacketType::Reply && !network::is_own_address(source) {
+                *inner.heard.lock() = Some(Instant::now());
+            }
             handle(&inner, packet, SocketAddrV4::new(source, from.port()));
         }
     };
@@ -293,13 +355,16 @@ async fn receive_loop(inner: Arc<Inner>, socket: fn(&Inner) -> Option<&UdpSocket
 }
 
 fn handle(inner: &Arc<Inner>, packet: Packet, from: SocketAddrV4) {
+    if packet.t == PacketType::Announce && inner.handler.awaits_call(&packet.id) {
+        inner.reply(from, &packet.id);
+    }
     match packet.t {
         PacketType::Query => {
             let inner = inner.clone();
             let delay = Duration::from_millis(rand::rng().random_range(0..100));
             tokio::spawn(async move {
                 tokio::time::sleep(delay).await;
-                inner.send(PacketType::Reply, Some(from));
+                inner.reply(from, &packet.id);
             });
         }
         PacketType::Bye => inner.handler.on_bye(&packet.id),
@@ -333,29 +398,105 @@ mod tests {
         fn on_bye(&self, _: &str) {}
     }
 
+    /// Espera que lo llame «b».
+    struct Waiting;
+
+    impl DiscoveryHandler for Waiting {
+        fn advert(&self) -> Option<Advert> {
+            Some(Advert { port: 45_831, ..Advert::default() })
+        }
+        fn exclude_virtual(&self) -> bool {
+            true
+        }
+        fn on_hint(&self, _: Hint) {}
+        fn on_bye(&self, _: &str) {}
+        fn awaits_call(&self, device_id: &str) -> bool {
+            device_id.starts_with('b')
+        }
+    }
+
+    /// Oye lo que se manda a todos en ese puerto.
+    struct Ear(UdpSocket);
+
+    impl Ear {
+        fn on(port: u16) -> Self {
+            network::stay_here();
+            let socket = open_socket(port).unwrap();
+            for nic in network::interfaces(true) {
+                socket.join_multicast_v4(info::MULTICAST_GROUP, nic.address).unwrap();
+                SockRef::from(&socket).set_multicast_if_v4(&nic.address).unwrap();
+            }
+            Self(socket)
+        }
+
+        /// Desde qué puertos se pregunta quién está, durante ese tiempo o hasta que sean tantos.
+        async fn asked(&self, most: usize, time: Duration) -> HashSet<u16> {
+            let (mut from_ports, mut buffer) = (HashSet::new(), [0u8; 2048]);
+            let listen = async {
+                while from_ports.len() < most {
+                    let (length, from) = self.0.recv_from(&mut buffer).await.unwrap();
+                    if Packet::parse(&buffer[..length]).is_some_and(|p| p.t == PacketType::Query) {
+                        from_ports.insert(from.port());
+                    }
+                }
+            };
+            let _ = tokio::time::timeout(time, listen).await;
+            from_ports
+        }
+    }
+
     /// La primera pregunta sale una sola vez: si se pierde, los demás no aparecen hasta que vuelvan a anunciarse. Con un solo
     /// hilo, al mandarla el sistema todavía no avisó que el socket está listo.
     #[tokio::test]
     async fn al_abrir_se_pregunta_quien_esta() {
-        network::stay_here();
         let port = 47_900 + u16::from(rand::random::<u8>());
-        let listening = open_socket(port).unwrap();
-        for nic in network::interfaces(true) {
-            listening.join_multicast_v4(info::MULTICAST_GROUP, nic.address).unwrap();
-        }
+        let ear = Ear::on(port);
         let _service = DiscoveryService::start(&"a".repeat(26), port, Arc::new(Hidden)).unwrap();
-        let mut asked = HashSet::new();
-        let mut buffer = [0u8; 2048];
         // Una por el puerto de siempre y otra por el propio.
-        let both = async {
-            while asked.len() < 2 {
-                let (length, from) = listening.recv_from(&mut buffer).await.unwrap();
-                if Packet::parse(&buffer[..length]).is_some_and(|p| p.t == PacketType::Query) {
-                    asked.insert(from.port());
-                }
-            }
-        };
-        let _ = tokio::time::timeout(Duration::from_secs(3), both).await;
+        let asked = ear.asked(2, Duration::from_secs(3)).await;
         assert_eq!(asked.len(), 2, "se preguntó desde {asked:?}");
+    }
+
+    /// A quien no se puede llamar se le pide en lo que se le contesta: es lo único que su firewall deja entrar.
+    #[tokio::test]
+    async fn al_contestarle_se_le_pide_que_llame() {
+        network::stay_here();
+        let port = 48_800 + u16::from(rand::random::<u8>());
+        let _service = DiscoveryService::start(&"a".repeat(26), port, Arc::new(Waiting)).unwrap();
+        // Lo que se le contesta a uno: si trae el recado, o `None` si no le contestan.
+        let answer = async |id: &str, t: PacketType| {
+            let (socket, mut buffer) = (UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap(), [0u8; 2048]);
+            let mut packet = Packet::new(t, &id.repeat(26));
+            packet.port = 45_831;
+            socket.send_to(&packet.to_bytes(), (Ipv4Addr::LOCALHOST, port)).await.unwrap();
+            let (length, _) = tokio::time::timeout(Duration::from_secs(2), socket.recv_from(&mut buffer)).await.ok()?.unwrap();
+            let reply = Packet::parse(&buffer[..length]).filter(|p| p.t == PacketType::Reply).unwrap();
+            Some(reply.caps.unwrap_or_default().contains(&caps::CALL_ME.to_owned()))
+        };
+        let answers = tokio::join!(
+            answer("b", PacketType::Query),
+            answer("b", PacketType::Announce),
+            answer("c", PacketType::Query),
+            answer("c", PacketType::Announce)
+        );
+        assert_eq!(answers, (Some(true), Some(true), Some(false), None));
+    }
+
+    /// Con el firewall cerrado no le llegan los anuncios de los demás, pero sí lo que le contestan a él.
+    #[tokio::test]
+    async fn quien_no_oye_a_nadie_sigue_preguntando() {
+        let (alone, in_company) = (48_200 + u16::from(rand::random::<u8>()), 48_500 + u16::from(rand::random::<u8>()));
+        let (ear, other_ear) = (Ear::on(alone), Ear::on(in_company));
+        let start = |port| DiscoveryService::start(&"a".repeat(26), port, Arc::new(Hidden)).unwrap();
+        let _services = (start(alone), start(in_company));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // Con que se oiga a uno basta.
+        let neighbor = Packet::new(PacketType::Query, &"b".repeat(26)).to_bytes();
+        other_ear.0.send_to(&neighbor, (info::MULTICAST_GROUP, in_company)).await.unwrap();
+        ear.asked(9, Duration::from_millis(500)).await;
+        other_ear.asked(9, Duration::from_millis(500)).await;
+        let time = Duration::from_millis(DEAF_ASKS_EVERY.end + 4_000);
+        let (asked, not_asked) = tokio::join!(ear.asked(1, time), other_ear.asked(1, time));
+        assert_eq!((asked.len(), not_asked.len()), (1, 0));
     }
 }

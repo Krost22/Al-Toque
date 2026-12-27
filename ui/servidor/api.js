@@ -26,6 +26,7 @@ const explain = (code, detail) =>
     denied: t('El servidor no tiene permiso para usar esa carpeta.', "The server isn't allowed to use that folder."),
     inside: t('Una carpeta no cabe dentro de sí misma.', "A folder can't go inside itself."),
     interrupted: t('La subida se cortó. Prueba otra vez.', 'The upload was interrupted. Try again.'),
+    unreadable: t('Ese archivo cambió o ya no está donde estaba. Elígelo otra vez.', 'That file changed or is no longer where it was. Choose it again.'),
     diskFull: t('El disco del servidor está lleno.', "The server's disk is full."),
     tooMany: t('El servidor está muy ocupado. Prueba en un momento.', 'The server is very busy. Try again in a moment.'),
   })[code] || t(`El servidor no pudo hacerlo (${code}).`, `The server couldn't do it (${code}).`);
@@ -34,6 +35,7 @@ export class Problem extends Error {
   constructor(code, detail) {
     super(explain(code, detail));
     this.code = code;
+    this.detail = detail;
   }
 }
 

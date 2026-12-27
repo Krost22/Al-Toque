@@ -9,7 +9,7 @@ use altoque_core::chat::{ChatKind, ChatMessage, ChatStore};
 use altoque_core::discovery::Presence;
 use altoque_core::paths::AppPaths;
 use altoque_core::protocol::messages::ChatWire;
-use altoque_core::security::{FilePermissions, keys, random_bytes};
+use altoque_core::security::{keys, random_bytes};
 use altoque_core::transfer::TransferState;
 use tempfile::tempdir;
 
@@ -20,7 +20,7 @@ fn new_id() -> String {
 }
 
 fn open(dir: &Path, me: &str) -> ChatStore {
-    ChatStore::load(&AppPaths::create(dir, false).unwrap(), &FilePermissions, me, Bus::default()).unwrap()
+    ChatStore::load(&AppPaths::create(dir, false).unwrap(), &[7; 32], me, Bus::default()).unwrap()
 }
 
 fn wire(seq: i64, text: &str) -> ChatWire {

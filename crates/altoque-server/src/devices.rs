@@ -115,6 +115,10 @@ impl Devices {
 
     // ── Consultas ───────────────────────────────────────────────────────────────
 
+    pub fn is_empty(&self) -> bool {
+        self.saved.read(HashMap::is_empty)
+    }
+
     pub fn membership(&self, id: &str) -> Membership {
         self.saved.read(|all| match all.get(id) {
             None => Membership::Guest,

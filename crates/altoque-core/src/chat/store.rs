@@ -18,7 +18,7 @@ use crate::bus::{Bus, Event};
 use crate::error::{Error, Result};
 use crate::protocol::messages::ChatWire;
 use crate::security::keys::is_valid_device_id;
-use crate::security::{SecretProtector, random_bytes, sealer, visuals};
+use crate::security::{random_bytes, visuals};
 use crate::storage::HistoryEntry;
 use crate::transfer::{Direction, TransferInfo, TransferState};
 use crate::{log, paths::AppPaths, secure_file};
@@ -252,15 +252,10 @@ pub struct ChatStore {
 }
 
 impl ChatStore {
-    pub fn load(paths: &AppPaths, protector: &dyn SecretProtector, my_id: &str, bus: Bus) -> io::Result<Self> {
-        let (key, replaced) = sealer::load_or_create_key(&paths.chat_key_file(), protector)?;
-        if replaced {
-            // Perfil copiado de otro equipo o usuario: los chats anteriores no se pueden leer.
-            log::write("La llave de los chats no se pudo recuperar; se creó una nueva.");
-        }
+    pub fn load(paths: &AppPaths, key: &[u8; 32], my_id: &str, bus: Bus) -> io::Result<Self> {
         let store = Self {
             dir: paths.chat_dir(),
-            cipher: Aes256Gcm::new_from_slice(&key[..]).map_err(io::Error::other)?,
+            cipher: Aes256Gcm::new_from_slice(key).map_err(io::Error::other)?,
             me: my_id.to_owned(),
             bus,
             conversations: Mutex::default(),
@@ -272,17 +267,20 @@ impl ChatStore {
     fn load_all(&self) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
         let mut conversations = self.conversations.lock();
+        let mut is_patient = true;
         for path in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "log")) {
             let Some(peer) = path.file_stem().and_then(|s| s.to_str()).filter(|id| is_valid_device_id(id)) else { continue };
-            match std::fs::read(&path) {
-                Ok(raw) => {
-                    let conversation = conversations.entry(peer.to_owned()).or_default();
-                    // Una línea a medio escribir (corte de luz) o de otra llave se ignora.
-                    for event in String::from_utf8_lossy(&raw).lines().filter_map(|line| self.decrypt(peer, line)) {
-                        conversation.apply(&self.me, event);
-                    }
-                }
-                Err(error) => log::write(format!("No se pudo leer un chat: {error}")),
+            let raw =
+                if is_patient { secure_file::read(&path) } else { std::fs::read(&path).map(Some) }.unwrap_or_else(|error| {
+                    // Un chat que no se deja leer no impide abrir los demás, ni se espera otra vez por cada uno.
+                    is_patient = false;
+                    log::write(format!("Falta un chat: {error}"));
+                    None
+                });
+            let conversation = conversations.entry(peer.to_owned()).or_default();
+            // Una línea a medio escribir (corte de luz) o de otra llave se ignora.
+            for event in String::from_utf8_lossy(&raw.unwrap_or_default()).lines().filter_map(|line| self.decrypt(peer, line)) {
+                conversation.apply(&self.me, event);
             }
         }
     }
@@ -641,7 +639,8 @@ impl ChatStore {
     }
 
     fn append(&self, peer: &str, events: &[ChatEvent]) {
-        let text: String = events.iter().map(|e| self.encrypt(peer, e) + "\n").collect();
+        // En renglón aparte, aunque un apagón dejara el último a medias: pegado a él, lo nuevo se perdería también.
+        let text: String = std::iter::once("\n".into()).chain(events.iter().map(|e| self.encrypt(peer, e) + "\n")).collect();
         let write = || -> io::Result<()> {
             secure_file::ensure_private_dir(&self.dir)?;
             let mut file = secure_file::private_options().create(true).append(true).open(self.path_for(peer))?;

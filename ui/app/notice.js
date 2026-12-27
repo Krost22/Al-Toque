@@ -20,6 +20,12 @@ export async function installUpdate() {
 
 const NEWS = 'https://github.com/Krost22/Al-Toque/releases/latest';
 
+/** Los datos de siempre no se dejaron abrir y se empezó aparte: la persona tiene que saber que no se perdieron. */
+export const StartedApart = () => html`<${Banner} warn icon="shieldAlert" text=${t(
+  'No se pudo abrir lo que tenías (tu gente, tus chats y tus ajustes), pero sigue guardado. Si este es tu equipo de siempre, reinícialo y abre Al Toque otra vez antes de volver a conectarte con nadie.',
+  "What you had (your people, chats and settings) couldn't be opened, but it's still saved. If this is your usual device, restart it and open Al Toque again before connecting with anyone.",
+)}><${Button} size="small" onClick=${() => tell('change_settings', { change: { startedApart: false } })}>${t('Entendido', 'Got it')}<//><//>`;
+
 export function Notice({ mine }) {
   const { merge } = people.use(), { state, version, justUpdated } = update.use(), [later, setLater] = useState('');
   if (mine.paused) {
@@ -32,6 +38,7 @@ export function Notice({ mine }) {
       <${Button} size="small" onClick=${answer(false)}>${t('Es otra', "It's not")}<//>
       <${Button} size="small" kind="primary" onClick=${answer(true)}>${t('Sí, unir', 'Yes, merge')}<//><//>`;
   }
+  if (mine.settings.startedApart) return html`<${StartedApart} />`;
   if (mine.tampered) {
     return html`<${Banner} warn icon="shieldAlert" text=${t(
       'Algo cambió la lista de compañeros por fuera de Al Toque. Por seguridad se descartó: hay que volver a conectarse.',

@@ -3,7 +3,7 @@
 //! Cada aparato atiende primero lo suyo (mover una ventana, fijar un chat) y deja el resto a [`invoke`].
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -106,7 +106,7 @@ pub async fn invoke(on: &Arc<Session>, page: &str, name: &str, given: Value) -> 
 
         // ── Lo último
         history() => history(on).await,
-        retry_recent(id: String) => retry_recent(on, &id),
+        retry_recent(id: String) => retry_recent(on, id).await,
         reveal_recent(id: String) => reveal_recent(on, &id).await,
         clear_history() => Ok(clear_history(on)),
 
@@ -213,7 +213,7 @@ fn retry(on: &Arc<Session>, id: &str) -> Result {
     on.corner.remove(&format!("transfer:{id}"));
     on.touch(Topic::Corner);
     forget_transfer(on, id);
-    if on.retry(&peer, details.sources, details.message) { Ok(()) } else { Err(failure(codes::GONE)) }
+    if on.retry(&peer, details.sources.to_vec(), details.message) { Ok(()) } else { Err(failure(codes::GONE)) }
 }
 
 fn forget_transfer(on: &Session, id: &str) {
@@ -236,21 +236,27 @@ async fn open_received(on: &Arc<Session>, id: &str, folder: bool, sure: bool) ->
 
 /// `sure`: la persona ya confirmó que quiere abrir un programa.
 async fn open_file(on: &Arc<Session>, path: PathBuf, sure: bool) -> Result {
-    if !path.exists() {
-        return Err(failure(codes::GONE));
-    }
-    if kinds::is_dangerous(&path.to_string_lossy()) && !sure {
-        return Err(failure("dangerous"));
-    }
     let on = on.clone();
-    Ok(apart(move || on.host().open(&path)).await??)
+    let open = move || {
+        if !path.exists() {
+            return Err(failure(codes::GONE));
+        }
+        if kinds::is_dangerous(&path.to_string_lossy()) && !sure {
+            return Err(failure("dangerous"));
+        }
+        Ok(on.host().open(&path)?)
+    };
+    apart(open).await?
 }
 
 async fn reveal(on: &Arc<Session>, path: PathBuf) -> Result {
-    // Si el archivo ya no está, al menos su carpeta.
-    let there = if path.exists() { Some(path) } else { path.parent().filter(|p| p.is_dir()).map(Path::to_path_buf) };
-    let (on, there) = (on.clone(), there.ok_or_else(|| failure(codes::GONE))?);
-    Ok(apart(move || on.host().reveal(&there)).await??)
+    let on = on.clone();
+    let reveal = move || {
+        // Si el archivo ya no está, al menos su carpeta.
+        let there = if path.exists() { Some(&*path) } else { path.parent().filter(|p| p.is_dir()) };
+        Ok(on.host().reveal(there.ok_or_else(|| failure(codes::GONE))?)?)
+    };
+    apart(reveal).await?
 }
 
 // ── Lo último ───────────────────────────────────────────────────────────────────
@@ -260,10 +266,14 @@ async fn history(on: &Arc<Session>) -> Result<Vec<state::Recent>> {
     apart(move || state::recent(&on, usize::MAX)).await
 }
 
-fn retry_recent(on: &Arc<Session>, id: &str) -> Result {
-    let entry = on.find_recent(id).ok_or_else(|| failure(codes::GONE))?;
-    let paths = entry.paths.unwrap_or_default().into_iter().map(PathBuf::from).collect();
-    if on.retry(&entry.peer_id, paths, None) { Ok(()) } else { Err(failure(codes::GONE)) }
+async fn retry_recent(on: &Arc<Session>, id: String) -> Result {
+    let on = on.clone();
+    let retry = move || {
+        let entry = on.find_recent(&id)?;
+        let paths = entry.paths?.into_iter().map(PathBuf::from).collect();
+        on.retry(&entry.peer_id, paths, None).then_some(())
+    };
+    apart(retry).await?.ok_or_else(|| failure(codes::GONE))
 }
 
 async fn reveal_recent(on: &Arc<Session>, id: &str) -> Result {
@@ -521,6 +531,7 @@ struct SettingsChange {
     auto_update: Option<bool>,
     welcome_done: Option<bool>,
     tutorial_done: Option<bool>,
+    started_apart: Option<bool>,
 }
 
 fn change_settings(on: &Arc<Session>, c: SettingsChange) {
@@ -553,7 +564,8 @@ fn change_settings(on: &Arc<Session>, c: SettingsChange) {
             copy_send_offer,
             auto_update,
             welcome_done,
-            tutorial_done
+            tutorial_done,
+            started_apart
         );
     });
 }

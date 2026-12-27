@@ -24,3 +24,7 @@ pub use server::TransferServer;
 
 /// Tope de archivos por envío.
 pub const MAX_FILES: usize = 100_000;
+
+/// El de los equipos que no anuncian [`MANY`](crate::protocol::messages::caps::MANY): la respuesta, con un permiso por archivo,
+/// no les cabe en una trama.
+const COMMON_FILES: usize = 15_000;

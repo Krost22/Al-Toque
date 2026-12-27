@@ -4,6 +4,7 @@
 //! puede estar unido: ese recibe la actividad de este equipo y sus reglas se cumplen aunque el servidor no responda.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::io;
 use std::net::SocketAddrV4;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -92,21 +93,24 @@ pub struct HubClient {
 }
 
 impl HubClient {
-    pub fn new(shared: Arc<Shared>) -> Arc<Self> {
-        let raw = secure_file::read_text(&shared.paths.hub_file());
-        let saved: Option<Saved> = raw.and_then(|r| shared.sealer.unseal(&r)).and_then(|json| serde_json::from_str(&json).ok());
+    pub fn new(shared: Arc<Shared>) -> io::Result<Arc<Self>> {
+        let saved = shared.sealer.load::<Saved>(&shared.paths.hub_file())?.or_missing().unwrap_or_else(|_| {
+            log::write("Lo guardado del servidor no lleva el sello de este equipo: hay que volver a unirse.");
+            secure_file::set_aside(&shared.paths.hub_file());
+            None
+        });
         let saved = saved.filter(|s| keys::is_valid_device_id(&s.id) && s.membership != Membership::Guest);
         if let Some(joined) = saved.as_ref().filter(|s| s.membership == Membership::Member) {
             shared.set_rules(joined.rules.clone());
         }
-        Arc::new(Self {
+        Ok(Arc::new(Self {
             http: HubHttp::new(shared.identity.clone()),
             shared,
             state: Mutex::new(State { saved, ..State::default() }),
             flush: Notify::new(),
             wake: Notify::new(),
             stop: CancellationToken::new(),
-        })
+        }))
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -230,12 +234,8 @@ impl HubClient {
     fn save(&self, state: &State) {
         let path = self.shared.paths.hub_file();
         let written = match &state.saved {
-            Some(saved) => serde_json::to_string(saved)
-                .map_err(std::io::Error::other)
-                .and_then(|json| secure_file::write(&path, self.shared.sealer.seal(json).as_bytes())),
-            None => {
-                std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
-            }
+            Some(saved) => self.shared.sealer.save(&path, saved),
+            None => secure_file::remove(&path),
         };
         if let Err(error) = written {
             log::write(format!("No se pudo guardar el servidor: {error}"));

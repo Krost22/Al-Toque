@@ -76,7 +76,7 @@ impl Portraits {
     }
 
     pub fn read(&self, hash: &str) -> Option<Vec<u8>> {
-        if is_hash(hash) { secure_file::read(&self.file(hash)) } else { None }
+        if is_hash(hash) { fs::read(self.file(hash)).ok() } else { None }
     }
 
     pub fn has(&self, hash: &str) -> bool {

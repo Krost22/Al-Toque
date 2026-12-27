@@ -255,6 +255,8 @@ async fn tras_un_no_hay_que_esperar() {
     assert_eq!(ask(&a, &b).await.unwrap(), PairingOutcome::RemoteRejected);
     assert_eq!(b.seen().prompts.len(), 2);
     b.agent.close_pairing();
+    // Laura se entera un instante antes de que él termine con eso.
+    until("Andrés terminó", || b.seen().paired == [PairingOutcome::Rejected; 2]).await;
     // Y si Andrés cambia de idea, lo pide él.
     b.seen().confirm = Some(true);
     assert_eq!(ask(&b, &a).await.unwrap(), PairingOutcome::Paired);

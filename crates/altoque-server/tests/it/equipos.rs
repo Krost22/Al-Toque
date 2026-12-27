@@ -126,6 +126,46 @@ async fn una_descarga_cortada_sigue_desde_donde_quedo() {
     assert_eq!(laura.inbox_names(), ["video.mp4"]);
 }
 
+/// Mientras no hay red, quien administra cambia el archivo que se estaba bajando.
+#[tokio::test(flavor = "multi_thread")]
+async fn lo_que_cambia_a_mitad_de_una_descarga_no_se_mezcla() {
+    const BIG: usize = 60_000_000;
+    let replaced_by = async |new: Vec<u8>| {
+        let hub = TestHub::new();
+        let store = hub.store("Planos", false, &["notas.txt"]).await;
+        let file = hub.root(&store).join("plano.dwg");
+        std::fs::write(&file, vec![b'V'; BIG]).unwrap();
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+        hub.until_files(&store, 2).await;
+        let proxy = cutting_proxy(hub.hub.port(), 20_000_000).await;
+        let laura = TestAgent::new("Laura");
+        laura.agent.hub.add_manual(hub.id(), std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, proxy));
+        until("ve el servidor", || hub.view(&laura).is_some_and(|v| v.online)).await;
+        let info = laura.agent.download(hub.id(), &store, vec!["plano.dwg".into(), "notas.txt".into()]);
+        until("se corta", || info.state() == TransferState::Reconnecting).await;
+        let temporary = file.with_extension("nuevo");
+        std::fs::write(&temporary, new).unwrap();
+        std::fs::rename(&temporary, &file).unwrap();
+        finished(&info).await;
+        (laura, info)
+    };
+    // Corregido, del mismo tamaño: llega entero el nuevo.
+    let (laura, info) = replaced_by(vec![b'N'; BIG]).await;
+    assert_eq!(
+        (info.state(), info.transferred()),
+        (TransferState::Completed, info.details().total_bytes),
+        "{:?}",
+        info.details()
+    );
+    assert!(std::fs::read(laura.inbox().join("plano.dwg")).unwrap() == vec![b'N'; BIG]);
+    // De otro tamaño: no es lo que se eligió. Se cuenta como que falta, y lo demás llega.
+    for size in [1000, BIG + 1] {
+        let (laura, info) = replaced_by(vec![b'N'; size]).await;
+        assert_eq!(laura.inbox_names(), ["notas.txt"]);
+        assert_eq!((info.files_done(), info.transferred()), (1, info.details().total_bytes), "{:?}", info.details());
+    }
+}
+
 /// Reenvía conexiones al puerto dado y corta, una sola vez, la que pase de `limit` bytes de bajada.
 async fn cutting_proxy(port: u16, limit: usize) -> u16 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

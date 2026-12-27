@@ -2,7 +2,8 @@
 //! nunca se queda con la mitad de una noticia.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use altoque_core::chat::{ChatKind, ChatMessage, ChatSummary};
 use altoque_core::discovery::PeerInfo;
@@ -55,7 +56,7 @@ const RECENT: usize = 12;
 /// Una oferta de miles de archivos no se dibuja entera.
 const LISTED: usize = 60;
 
-pub fn read(session: &Session, topic: Topic) -> Value {
+pub fn read(session: &Arc<Session>, topic: Topic) -> Value {
     let value = match topic {
         Topic::Me => serde_json::to_value(me(session)),
         Topic::People => serde_json::to_value(people(session)),
@@ -90,7 +91,7 @@ pub fn portrait_of(session: &Session, id: &str) -> Option<String> {
     session.agent.shared.trust.find(id)?.portrait
 }
 
-fn me(session: &Session) -> Value {
+fn me(session: &Arc<Session>) -> Value {
     let shared = &session.agent.shared;
     let settings = shared.settings.current();
     let id = &shared.identity.device_id;
@@ -130,6 +131,7 @@ fn me(session: &Session) -> Value {
             "keepConnected": settings.keep_connected,
             "welcomeDone": settings.welcome_done,
             "tutorialDone": settings.tutorial_done,
+            "startedApart": settings.started_apart,
             "pinned": settings.pinned_chats.unwrap_or_default().into_iter().map(|p| p.peer_id).collect::<Vec<_>>(),
         },
     });
@@ -342,9 +344,16 @@ fn is_one_folder(entry: &HistoryEntry) -> bool {
         }
 }
 
-pub fn recent(session: &Session, most: usize) -> Vec<Recent> {
+/// Dónde quedó lo recibido.
+fn arrived_at(entry: &HistoryEntry) -> Option<&String> {
+    let arrived = entry.direction != "sent" && matches!(entry.result.as_str(), "ok" | "partial");
+    entry.first_file.as_ref().or(entry.folder.as_ref()).filter(|_| arrived)
+}
+
+pub fn recent(session: &Arc<Session>, most: usize) -> Vec<Recent> {
     let shared = &session.agent.shared;
     let entries = shared.history.recent(most);
+    let is_there = session.are_there(entries.iter().filter_map(arrived_at).map(PathBuf::from).collect());
     entries
         .into_iter()
         .map(|e| {
@@ -359,9 +368,7 @@ pub fn recent(session: &Session, most: usize) -> Vec<Recent> {
                 portrait: known.and_then(|t| t.portrait),
                 one_folder: is_one_folder(&e),
                 can_retry: mine && !e.peer_id.is_empty() && e.paths.iter().flatten().any(|p| !lent::is_gone(Path::new(p))),
-                can_open: !mine
-                    && matches!(e.result.as_str(), "ok" | "partial")
-                    && e.first_file.as_ref().or(e.folder.as_ref()).is_some_and(|there| Path::new(there).exists()),
+                can_open: arrived_at(&e).is_some_and(|path| is_there(Path::new(path))),
                 time: e.time,
                 peer_id: e.peer_id,
                 names: e.sample_names,
@@ -369,7 +376,7 @@ pub fn recent(session: &Session, most: usize) -> Vec<Recent> {
                 total_bytes: e.total_bytes,
                 result: e.result,
                 error: e.error,
-                error_detail: e.broken_rule,
+                error_detail: e.detail,
             }
         })
         .collect()

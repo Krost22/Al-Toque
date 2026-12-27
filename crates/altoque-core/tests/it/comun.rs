@@ -38,6 +38,7 @@ pub struct TestAgent {
     seen: Arc<Mutex<Seen>>,
     public_network: bool,
     pair_requests: bool,
+    discovery_port: Option<u16>,
 }
 
 /// Un puerto que no usa ninguna otra prueba, tampoco las de otro proceso que corra a la vez: cada proceso reserva un tramo
@@ -59,6 +60,15 @@ impl TestAgent {
 
     /// `pair_requests`: muestra solicitudes de conexión sin abrir «Emparejar», como la app de escritorio.
     pub fn with(alias: &str, public_network: bool, pair_requests: bool) -> Self {
+        Self::build(alias, public_network, pair_requests, None)
+    }
+
+    /// Como la app: se anuncia en la red y oye a los que usan ese mismo puerto.
+    pub fn on_air(alias: &str, discovery_port: u16) -> Self {
+        Self::build(alias, false, true, Some(discovery_port))
+    }
+
+    fn build(alias: &str, public_network: bool, pair_requests: bool, discovery_port: Option<u16>) -> Self {
         network::stay_here();
         if std::env::var_os("ALTOQUE_REGISTRO").is_some() {
             altoque_core::log::set_echo(|line| eprintln!("{line}"));
@@ -67,13 +77,13 @@ impl TestAgent {
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::create_dir_all(dir.path().join("inbox")).unwrap();
         let seen = Arc::default();
-        let agent = open(dir.path(), public_network, pair_requests, &seen, |s| {
+        let agent = open(dir.path(), public_network, pair_requests, discovery_port, &seen, |s| {
             s.alias = alias.into();
             s.welcome_done = true;
             s.tcp_port = own_port().into();
             s.receive_folder = dir.path().join("inbox");
         });
-        Self { dir, agent, seen, public_network, pair_requests }
+        Self { dir, agent, seen, public_network, pair_requests, discovery_port }
     }
 
     pub async fn stop(&self) {
@@ -88,7 +98,7 @@ impl TestAgent {
     /// Cierra el agente y lo vuelve a abrir con sus mismos datos, como reiniciar la PC; si se quiere, en otro puerto.
     pub async fn restart(&mut self, port: Option<u16>) {
         self.stop().await;
-        self.agent = open(self.dir.path(), self.public_network, self.pair_requests, &self.seen, |s| {
+        self.agent = open(self.dir.path(), self.public_network, self.pair_requests, self.discovery_port, &self.seen, |s| {
             if let Some(port) = port {
                 s.tcp_port = port.into();
             }
@@ -120,6 +130,13 @@ impl TestAgent {
         self.on_offer(|o| o.accept(None, Default::default()));
     }
 
+    /// Como si su firewall no dejara entrar a nadie: donde dice que escucha no contesta ninguno.
+    pub fn wall_off(&self) -> SocketAddrV4 {
+        let closed = own_port();
+        self.agent.shared.set_listening(Some(closed));
+        SocketAddrV4::new(Ipv4Addr::LOCALHOST, closed)
+    }
+
     pub fn on_offer(&self, reply: impl Fn(&IncomingOffer) -> bool + Send + 'static) {
         self.seen().reply = Some(Box::new(reply));
     }
@@ -148,6 +165,7 @@ fn open(
     dir: &Path,
     public_network: bool,
     allow_pair_requests: bool,
+    discovery_port: Option<u16>,
     seen: &Arc<Mutex<Seen>>,
     configure: impl FnOnce(&mut AppSettings),
 ) -> Arc<Agent> {
@@ -155,7 +173,7 @@ fn open(
         protector: Arc::new(FilePermissions),
         is_public_network: Some(Arc::new(move || public_network)),
         ipc: false,
-        discovery_port: None,
+        discovery_port,
         allow_pair_requests,
         ..AgentOptions::new(AppPaths::create(dir.join("config"), false).unwrap())
     })

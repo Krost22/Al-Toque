@@ -94,6 +94,8 @@ crates/altoque-core      Núcleo sin interfaz, común a todo
   transfer/              Enviar y recibir: plan, saneamiento de nombres, escritura segura, reanudar
   chat/                  Conversaciones cifradas y el enlace permanente con cada compañero
   hub/                   El servidor de la red visto desde un equipo: unirse, reglas, almacenes
+  calls.rs               Llegar a quien tiene el firewall cerrado: pedirle que llame él
+  profile.rs             Los secretos de este equipo, y qué hacer si no se dejan abrir
   releases.rs            Versiones publicadas en GitHub
   agent.rs               Une todo lo anterior
 crates/altoque-session   Lo que la app sabe y puede hacer, sin saber quién la dibuja
@@ -112,6 +114,10 @@ tests/legado             La 0.2.2 en C# como contraparte de pruebas
 Los datos de la versión personal están en `%APPDATA%\AlToque`, `~/.config/altoque`, `~/Library/Application Support/AlToque`, la
 carpeta privada de la app en Android, o `AlToque.data` junto al programa si existe `portable.flag`. Son los mismos archivos que
 usaba la 0.2: por eso quien se actualiza no pierde nada.
+
+De los que no se pueden perder (`secure_file::save`) hay copia en `backup`. Al abrir, uno dañado se aparta como `.damaged` y vuelve su
+copia; uno que no se deja leer detiene el arranque o se deja como está, pero nunca se toma por vacío. Si lo que no se abre son los
+secretos, `profile.rs` empieza en `profile-2` (o el siguiente número) y vuelve a la carpeta de siempre en cuanto se puede.
 
 El protocolo entre equipos está en la [especificación, sección 8](especificacion.md#8-protocolo-de-red), y el del servidor en la
 [8.10](especificacion.md#810-servidor-de-la-red).

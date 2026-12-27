@@ -238,16 +238,19 @@ impl Session<'_> {
     }
 }
 
-fn open(data: PathBuf, change: impl FnOnce(&mut Options)) -> Arc<Hub> {
-    let paths = AppPaths::create(data, false).unwrap();
-    let mut options = Options {
+pub fn options(data: PathBuf) -> Options {
+    Options {
         protector: Arc::new(FilePermissions),
         port: 0,
         discovery_port: None,
         // Ninguna prueba consulta internet.
         releases: "http://127.0.0.1:9/".into(),
-        ..Options::new(paths)
-    };
+        ..Options::new(AppPaths::create(data, false).unwrap())
+    }
+}
+
+fn open(data: PathBuf, change: impl FnOnce(&mut Options)) -> Arc<Hub> {
+    let mut options = options(data);
     change(&mut options);
     let hub = Hub::new(options).unwrap();
     hub.start().unwrap();

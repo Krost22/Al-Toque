@@ -4,7 +4,7 @@ import { html, t, useEffect, useState } from '/comun/core.js';
 import { bytes } from '/comun/format.js';
 import { Icon } from '/comun/icons.js';
 import { FAMILIES, kindIcon, kindName } from '/comun/kinds.js';
-import { Button, Choice, Field, Sheet, Switch, ask, attempt, copyText, toast } from '/comun/widgets.js';
+import { Button, Choice, Field, Sheet, Switch, ask, attempt, confirm, copyText, toast } from '/comun/widgets.js';
 import { post } from './api.js';
 import { overview } from './state.js';
 
@@ -78,8 +78,21 @@ function Rules({ rules }) {
 
 function Updates({ hub }) {
   const { update, settings } = hub, [checked, setChecked] = useState(false);
+  const install = async () => {
+    try {
+      await post('/api/admin/update');
+    } catch (problem) {
+      if (problem.code !== 'inUse') throw problem;
+      const sure = await confirm({
+        title: t('Hay archivos en camino', 'Files are on their way'),
+        text: t('Al instalarla se reinicia el servidor y se corta lo que alguien esté subiendo o bajando con el navegador.', 'Installing it restarts the server and cuts off whatever someone is uploading or downloading in a browser.'),
+        action: t('Instalar igual', 'Install anyway'),
+      });
+      if (sure) await post('/api/admin/update', { force: true });
+    }
+  };
   const check = async () => {
-    await attempt(() => post('/api/admin/update'));
+    await attempt(install);
     setChecked(true);
   };
   return html`<${Section} title=${t('Actualizaciones', 'Updates')}>
@@ -90,7 +103,7 @@ function Updates({ hub }) {
       : checked ? t(`Estás al día con la ${hub.version}`, `You're up to date with ${hub.version}`)
       : t(`Versión ${hub.version}`, `Version ${hub.version}`)}</span>
       <${Button} size="small" busy=${update.busy} onClick=${check}>${update.canInstall ? t('Instalar ahora', 'Install now') : t('Buscar', 'Check')}<//></p>
-    <${Switch} label=${t('Actualizar el servidor solo', 'Update the server automatically')} hint=${t('De madrugada, o cuando no haya nadie conectado.', 'At night, or when nobody is connected.')} checked=${settings.autoUpdate} onChange=${autoUpdate => save({ autoUpdate })} />
+    <${Switch} label=${t('Actualizar el servidor solo', 'Update the server automatically')} hint=${t('De madrugada o cuando no haya nadie conectado, sin cortar nada a medias.', 'At night or when nobody is connected, without cutting anything off.')} checked=${settings.autoUpdate} onChange=${autoUpdate => save({ autoUpdate })} />
     <${Switch} label=${t('Repartir las actualizaciones de Al Toque', 'Hand out Al Toque updates')} hint=${t('Se descargan una sola vez de internet y los equipos unidos las toman del servidor.', 'They are downloaded once from the internet and joined devices get them from the server.')}
       checked=${settings.shareUpdates} onChange=${shareUpdates => save({ shareUpdates })} />
   <//>`;

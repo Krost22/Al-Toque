@@ -8,6 +8,7 @@ mod corner;
 mod host;
 pub mod pages;
 mod people;
+mod places;
 mod sending;
 mod session;
 mod state;

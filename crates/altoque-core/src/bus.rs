@@ -9,6 +9,14 @@ use crate::chat::ChatMessage;
 use crate::pairing::{PairingOutcome, PairingPrompt};
 use crate::transfer::{IncomingOffer, TransferInfo};
 
+/// Lo elegido en el menú del clic derecho.
+#[derive(Clone)]
+pub struct Picked {
+    pub paths: Vec<PathBuf>,
+    /// Es otra parte de la selección de hace un momento.
+    pub more: bool,
+}
+
 #[derive(Clone)]
 pub enum Event {
     /// Llega una oferta que el usuario tiene que aceptar o rechazar.
@@ -40,8 +48,8 @@ pub enum Event {
     /// Cambió algo del servidor de la red o de sus reglas.
     Hub,
     /// El menú contextual pidió elegir destino, o conectar por código, para estas rutas.
-    Pick(Vec<PathBuf>),
-    PickCode(Vec<PathBuf>),
+    Pick(Picked),
+    PickCode(Picked),
     Show,
     Quit,
     /// Enviar lo copiado.

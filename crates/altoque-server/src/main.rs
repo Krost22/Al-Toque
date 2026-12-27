@@ -4,13 +4,14 @@ mod service;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use altoque_core::paths::AppPaths;
 use altoque_core::{info, log};
-use altoque_server::{FORGET_FILE, Hub, Options, SETUP_FILE};
+use altoque_server::{FORGET_FILE, Hub, NEW_IDENTITY_FILE, Options, SETUP_FILE};
 
 const HELP: &str = "\
 Al Toque, versión servidor
@@ -19,6 +20,7 @@ Al Toque, versión servidor
   altoque-servidor instalar      dejarlo siempre encendido, como servicio del sistema
   altoque-servidor desinstalar   quitar el servicio (los datos quedan)
   altoque-servidor clave         olvidar la contraseña del panel para poner otra
+  altoque-servidor identidad     empezar con otra identidad si se perdió la suya
 
   --datos CARPETA   dónde guarda sus datos y los almacenes
   --puerto N        puerto en que atiende (45833)
@@ -70,6 +72,7 @@ fn main() -> ExitCode {
         Some("instalar") => service::install(args.port),
         Some("desinstalar") => service::uninstall(),
         Some("clave") => forget_password(&args.data.unwrap_or_else(service::data_dir)),
+        Some("identidad") => ask_new_identity(&args.data.unwrap_or_else(service::data_dir)),
         // Lo abre el sistema, no una persona.
         Some("servicio") => service::run(args.port),
         None if service::opened_by_double_click() => return welcome(),
@@ -117,23 +120,42 @@ fn read_line() -> String {
 }
 
 /// Prepara y pone en marcha el servidor. Devuelve cuando hay que cerrar: `true` si es para volver a abrirse (se actualizó).
+/// `alone`: nadie mira esta ventana. Si los datos no se dejan abrir, lo cuenta el panel y se sigue intentando.
 async fn serve(
     data: &Path,
     port: Option<u16>,
     local_only: bool,
-    ready: impl FnOnce(&Arc<Hub>),
+    alone: bool,
+    ready: impl Fn(Option<&Arc<Hub>>),
     stop: impl Future<Output = ()>,
 ) -> Result<bool, String> {
     let paths = AppPaths::create(data, false).map_err(|e| format!("No se puede usar la carpeta {}: {e}", data.display()))?;
     // Al desarrollar no se cambia a sí mismo, salvo que se esté ensayando justo eso.
     let updates_itself = !cfg!(debug_assertions) || std::env::var_os("ALTOQUE_VERSIONES").is_some();
     let exe = std::env::current_exe().ok().filter(|_| updates_itself);
-    let options = Options { port: port.unwrap_or(info::HUB_PORT), exe, local_only, ..Options::new(paths) };
-    let port = options.port;
-    let hub = Hub::new(options).map_err(|e| format!("No se pudo abrir el servidor: {e}"))?;
+    let port = port.unwrap_or(info::HUB_PORT);
+    let (mut stop, mut told) = (pin!(stop), String::new());
+    let hub = loop {
+        let problem = match Hub::new(Options { port, exe: exe.clone(), local_only, ..Options::new(paths.clone()) }) {
+            Ok(hub) => break hub,
+            Err(error) => error.to_string(),
+        };
+        if !alone {
+            return Err(format!("No se pudo abrir el servidor.\n{problem}"));
+        }
+        if problem != told {
+            log::write(format!("No se pudo abrir el servidor: {problem}"));
+            told = problem;
+        }
+        ready(None);
+        tokio::select! {
+            () = &mut stop => return Ok(false),
+            () = altoque_server::explain(port, local_only, &told) => {}
+        }
+    };
     hub.start()
         .map_err(|e| format!("No se puede atender en el puerto {port}: {e}\n¿Ya hay otro servidor de Al Toque abierto?"))?;
-    ready(&hub);
+    ready(Some(&hub));
     let restart = tokio::select! {
         () = stop => false,
         () = hub.restart.notified() => true,
@@ -151,7 +173,8 @@ fn console(data: PathBuf, port: Option<u16>, local_only: bool) -> Result<(), Str
     // Ahora y no al final: después de actualizarse, Linux contesta con la ruta del programa viejo.
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     log::set_echo(|line| println!("  {line}"));
-    let ready = |hub: &Arc<Hub>| {
+    let ready = |hub: Option<&Arc<Hub>>| {
+        let Some(hub) = hub else { return };
         println!("\n  Panel en este equipo:  http://localhost:{}/admin", hub.port());
         for address in hub.addresses().iter().filter(|_| !local_only) {
             println!("  En la red:             {address}");
@@ -164,7 +187,8 @@ fn console(data: PathBuf, port: Option<u16>, local_only: bool) -> Result<(), Str
         }
         println!("  Ctrl+C para cerrarlo.\n");
     };
-    let restart = runtime()?.block_on(serve(&data, port, local_only, ready, quit_signal()))?;
+    let alone = !std::io::stdout().is_terminal();
+    let restart = runtime()?.block_on(serve(&data, port, local_only, alone, ready, quit_signal()))?;
     if restart { reopen(&exe) } else { Ok(()) }
 }
 
@@ -233,6 +257,19 @@ fn forget_password(data: &Path) -> Result<(), String> {
     if let Ok(code) = std::fs::read_to_string(data.join(SETUP_FILE)) {
         println!("Desde otro equipo hace falta este código: {code}");
     }
+    Ok(())
+}
+
+/// La próxima vez que se abra, y solo si no puede recuperar la suya, el servidor empieza con otra identidad.
+fn ask_new_identity(data: &Path) -> Result<(), String> {
+    if !data.join("servidor.json").is_file() {
+        return Err(format!("No hay un servidor en {}. Indica su carpeta con --datos.", data.display()));
+    }
+    std::fs::write(data.join(NEW_IDENTITY_FILE), "").map_err(|e| format!("Hace falta ser administrador del sistema: {e}"))?;
+    println!(
+        "Listo. Si la identidad del servidor no se puede recuperar, empezará con otra en unos segundos o la próxima vez que se abra."
+    );
+    println!("Los equipos unidos tendrán que unirse otra vez.");
     Ok(())
 }
 

@@ -1,12 +1,13 @@
 //! Valida una oferta y decide dónde iría cada archivo.
 //!
 //! Toda la oferta se rechaza ante cualquier anomalía: identificadores repetidos, rutas maliciosas o tamaños
-//! inconsistentes.
+//! inconsistentes. Un nombre que este sistema no admite no lo es: se guarda con el más parecido.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::{MAX_FILES, incoming, kinds, names};
+use super::names::{self, Rules};
+use super::{MAX_FILES, incoming, kinds};
 use crate::error::{Error, Result, codes};
 use crate::hub::api::MAX_NAMES;
 use crate::protocol::messages::{Offer, OfferFile};
@@ -59,27 +60,19 @@ fn is_valid_file_id(id: &str) -> bool {
 }
 
 impl ReceivePlan {
-    pub fn build(offer: &Offer, root: &Path, policy: ConflictPolicy, windows_rules: bool) -> Result<Self> {
+    pub fn build(offer: &Offer, root: &Path, policy: ConflictPolicy, rules: Rules) -> Result<Self> {
         if !base32::is_valid(&offer.session_id, 26) {
             return Err(bad("identificador de sesión inválido"));
         }
         let offered_dirs = offer.dirs.as_deref().unwrap_or_default();
         if offer.files.len() > MAX_FILES || offered_dirs.len() > MAX_FILES {
-            return Err(bad("demasiados archivos"));
+            return Err(Error::with(codes::TOO_LARGE, "demasiados archivos"));
         }
         if offer.files.is_empty() && offered_dirs.is_empty() {
             return Err(bad("oferta vacía"));
         }
-        let validate = |path: &str| {
-            names::validate(path, windows_rules).map_err(|e| {
-                let preview: String = path.chars().filter(|c| !c.is_control()).take(80).collect();
-                bad(format!("nombre no válido ({e}): {preview}"))
-            })
-        };
-
         let mut ids = HashSet::new();
         let mut total = 0i64;
-        let mut files = Vec::with_capacity(offer.files.len());
         for file in &offer.files {
             if !is_valid_file_id(&file.file_id) || !ids.insert(&file.file_id) {
                 return Err(bad("identificador de archivo repetido o inválido"));
@@ -91,36 +84,20 @@ impl ReceivePlan {
             if file.mime.as_deref().is_some_and(|m| m.len() > 128) {
                 return Err(bad("tipo MIME inválido"));
             }
-            files.push((file, validate(&file.path)?));
         }
         if total != offer.total_size {
             return Err(bad("el tamaño total no coincide"));
         }
-        let dirs = offered_dirs.iter().map(|d| validate(d).map(|c| c.components)).collect::<Result<Vec<_>>>()?;
+        let paths: Vec<_> = offer.files.iter().map(|f| f.path.as_str()).collect();
+        let folders: Vec<_> = offered_dirs.iter().map(String::as_str).collect();
+        let (names, dirs) = names::repair_all(&paths, &folders, rules).map_err(bad)?;
 
-        // Rutas únicas y sin conflictos entre archivo y carpeta ("a" como archivo y "a/b" a la vez).
-        let ignore_case = windows_rules || names::IGNORES_CASE;
-        let key = |parts: &[String]| names::fold_case(&parts.join("/"), ignore_case);
-        let mut file_paths = HashSet::new();
-        let mut dir_paths = HashSet::new();
-        for (_, name) in &files {
-            if !file_paths.insert(key(&name.components)) {
-                return Err(bad("hay dos archivos con la misma ruta"));
-            }
-            dir_paths.extend((1..name.components.len()).map(|i| key(&name.components[..i])));
-        }
-        for dir in &dirs {
-            dir_paths.extend((1..=dir.len()).map(|i| key(&dir[..i])));
-        }
-        if !file_paths.is_disjoint(&dir_paths) {
-            return Err(bad("un archivo y una carpeta comparten nombre"));
-        }
-
+        let ignore_case = rules.ignores_case();
         let root = std::path::absolute(root).map_err(Error::disk)?;
         let combine = |parts: &[String]| names::combine(&root, parts).ok_or_else(|| bad("ruta fuera del destino"));
         let renames = if policy == ConflictPolicy::Rename {
-            let tops = files.iter().map(|(_, n)| &n.components).chain(&dirs).map(|c| (c[0].as_str(), c.len() == 1));
-            plan_renames(&root, tops, ignore_case)
+            let files = names.iter().map(|n| (n.components[0].as_str(), n.components.len() == 1));
+            plan_renames(&root, files.chain(dirs.iter().map(|d| (d[0].as_str(), false))), ignore_case)
         } else {
             HashMap::new()
         };
@@ -132,8 +109,10 @@ impl ReceivePlan {
             parts
         };
 
-        let planned = files
-            .into_iter()
+        let planned = offer
+            .files
+            .iter()
+            .zip(names)
             .map(|(file, name)| {
                 let components = rename(&name.components);
                 let final_path = combine(&components)?;

@@ -3,7 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use altoque_core::secure_file;
 use altoque_core::transfer::{self, names};
@@ -29,7 +29,7 @@ pub enum Conflict {
 
 /// La ruta en disco de algo nuevo. Los nombres tienen que servir también en Windows: ahí se van a descargar.
 pub fn locate(root: &Path, path: &str) -> Result<PathBuf> {
-    let clean = names::validate(path, true).map_err(|e| Failure::bad("name", e))?;
+    let clean = names::validate(path).map_err(|e| Failure::bad("name", e))?;
     if clean.components.iter().any(|c| c.starts_with('.')) {
         return Err(Failure::bad("name", "Ese nombre empieza por punto."));
     }
@@ -49,12 +49,22 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf> {
     Ok(target)
 }
 
+/// ¿Hay ahí un archivo de ese tamaño y esa fecha? Una subida puede llegar entera y perderse la respuesta en un corte: al
+/// repetirla, así se sabe que ya está. Hay discos que guardan la fecha de dos en dos segundos.
+pub fn is_there(target: &Path, size: u64, modified: SystemTime) -> bool {
+    let near = |at: SystemTime| at.duration_since(modified).unwrap_or_else(|e| e.duration()) <= Duration::from_secs(2);
+    target.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == size && m.modified().is_ok_and(near))
+}
+
 /// Deja `from` en `to` según lo que se haya elegido para los nombres repetidos. Devuelve dónde quedó.
 pub fn place(root: &Path, from: &Path, to: &Path, conflict: Conflict) -> Result<PathBuf> {
     let mut target = to.to_owned();
     if to.symlink_metadata().is_ok() && !same_file(from, to) {
         match conflict {
-            Conflict::Ask => return Err(Failure::conflict()),
+            Conflict::Ask => {
+                let same = from.symlink_metadata().is_ok_and(|m| m.modified().is_ok_and(|at| is_there(to, m.len(), at)));
+                return Err(if same { Failure::already_there() } else { Failure::conflict() });
+            }
             Conflict::Replace => drop(discard(root, to)?),
             Conflict::Rename => {
                 let name = to.file_name().unwrap_or_default().to_string_lossy();

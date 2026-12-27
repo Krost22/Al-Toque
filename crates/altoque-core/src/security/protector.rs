@@ -1,9 +1,24 @@
 //! Protege secretos en reposo con el almacén del sistema.
 
+use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
+use zeroize::Zeroizing;
+
+use crate::secure_file::{self, Stored};
+
+/// Abre un secreto guardado. `Damaged`: está, pero aquí no se puede abrir.
+pub(super) fn load<T>(
+    path: &Path,
+    protector: &dyn SecretProtector,
+    decode: impl Fn(&[u8]) -> Option<T>,
+) -> io::Result<Stored<T>> {
+    secure_file::load(path, |stored| decode(&Zeroizing::new(protector.unprotect(stored)?)))
+}
+
 pub trait SecretProtector: Send + Sync {
-    fn protect(&self, plain: &[u8]) -> std::io::Result<Vec<u8>>;
+    fn protect(&self, plain: &[u8]) -> io::Result<Vec<u8>>;
 
     /// `None` si el secreto no se puede recuperar (otro usuario, otro equipo).
     fn unprotect(&self, data: &[u8]) -> Option<Vec<u8>>;
@@ -22,7 +37,7 @@ pub struct FilePermissions;
 const MAGIC: &[u8] = b"ATQ0";
 
 impl SecretProtector for FilePermissions {
-    fn protect(&self, plain: &[u8]) -> std::io::Result<Vec<u8>> {
+    fn protect(&self, plain: &[u8]) -> io::Result<Vec<u8>> {
         Ok([MAGIC, plain].concat())
     }
 
@@ -39,7 +54,7 @@ pub struct Dpapi;
 impl Dpapi {
     const ENTROPY: &[u8] = b"AlToque.secret.v1";
 
-    fn call(input: &[u8], protect: bool) -> std::io::Result<Vec<u8>> {
+    fn call(input: &[u8], protect: bool) -> io::Result<Vec<u8>> {
         use windows_sys::Win32::Foundation::LocalFree;
         use windows_sys::Win32::Security::Cryptography::{
             CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
@@ -72,7 +87,7 @@ impl Dpapi {
                 )
             };
             if ok == 0 {
-                return Err(std::io::Error::last_os_error());
+                return Err(io::Error::last_os_error());
             }
             let slice = std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize);
             let result = slice.to_vec();
@@ -85,7 +100,7 @@ impl Dpapi {
 
 #[cfg(windows)]
 impl SecretProtector for Dpapi {
-    fn protect(&self, plain: &[u8]) -> std::io::Result<Vec<u8>> {
+    fn protect(&self, plain: &[u8]) -> io::Result<Vec<u8>> {
         Self::call(plain, true)
     }
 

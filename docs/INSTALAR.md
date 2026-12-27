@@ -106,7 +106,8 @@ Lo recibido queda en *Descargas › Al Toque*.
 2. **¿La red es pública?** Es lo más común en Windows. En redes públicas Al Toque no recibe nada, y el panel lo avisa. Si es
    tu casa u oficina, márcala como privada: *Configuración → Red e Internet → tu red → Red privada*. Si solo confías en ella
    por ahora, pulsa **Confío en esta red** en el aviso.
-3. **¿El firewall?** *Ajustes → Red e identidad → Firewall de Windows → Permitir*. Con otro antivirus, permite `AlToque.exe` en él.
+3. **¿El firewall?** *Ajustes → Red e identidad → Firewall de Windows → Permitir*. Pide un administrador, pero basta con hacerlo en
+   **uno de los dos** equipos si ambos tienen la 0.4.1 o una posterior. Con otro antivirus, permite `AlToque.exe` en él.
 4. **Conéctense con un código.** Pulsa **Con un código** (o **Conectar**, si ya tienes compañeros) y escribe el código corto que
    ve la otra persona en esa misma pantalla, o su dirección IP.
 5. **Wi-Fi de cafés, hoteles o invitados.** Muchos aíslan los equipos entre sí y ahí ninguna app de red local funciona. Usen
@@ -117,11 +118,19 @@ Lo recibido queda en *Descargas › Al Toque*.
 1. **Actualicen los dos.** Antes de la 0.3.1 fallaba si ambos pulsaban **Conectar** a la vez, o si se insistía con quien no había
    respondido.
 2. **Que lo pida la otra persona.** Un firewall puede dejar pasar en un solo sentido: que toque **Conectar** junto a tu nombre.
-   Si así funciona, en el equipo al que no se llegaba pulsen *Ajustes → Red e identidad → Firewall de Windows → Permitir*: sin
-   eso no le llegarán los archivos.
+   Desde la 0.4.1 eso se resuelve solo si uno de los dos deja entrar a Al Toque; con una versión anterior, en el equipo al que no se
+   llegaba hay que pulsar *Ajustes → Red e identidad → Firewall de Windows → Permitir*, o no le llegarán los archivos.
 3. **¿Ya eran compañeros?** Si alguien reinstaló su equipo o quitó al otro, clic derecho en la persona → **Volver a conectar**.
 4. **¿Sigue igual?** El archivo `altoque.log` del equipo que no responde dice qué pasó. Está en `AlToque.data\logs` junto al
    programa en la versión portable, y en `%APPDATA%\AlToque\logs` en la instalada.
+
+## «No se pudo abrir lo que tenías»
+
+Windows guarda las claves de Al Toque para tu cuenta en ese equipo. Si llevas la carpeta portable a otra computadora, o un
+administrador te restablece la contraseña, no las deja abrir. Al Toque no borra nada: empieza aparte y lo avisa.
+
+- **Es tu equipo de siempre:** reinícialo y abre Al Toque otra vez. Si vuelve a dejarse abrir, todo está como antes.
+- **Es otro equipo:** conéctate de nuevo con tu gente. Lo anterior sigue en su sitio, por si vuelves al primero.
 
 ## Actualizaciones
 

@@ -57,8 +57,9 @@ export const fullDate = when => new Date(when).toLocaleString(locale(), { dateSt
 
 export const capital = text => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** «Ana, Luis y 3 más». */
-export function some(names, most = 2) {
-  if (names.length <= most + 1) return new Intl.ListFormat(locale()).format(names);
-  return t(`${names.slice(0, most).join(', ')} y ${names.length - most} más`, `${names.slice(0, most).join(', ')} and ${names.length - most} more`);
+/** «Ana, Luis y 3 más». `all`: cuántos son en total, si `names` no los trae todos. */
+export function some(names, most = 2, all = names.length) {
+  if (all <= most + 1 && names.length === all) return new Intl.ListFormat(locale()).format(names);
+  const shown = names.slice(0, most), rest = count(all - shown.length);
+  return t(`${shown.join(', ')} y ${rest} más`, `${shown.join(', ')} and ${rest} more`);
 }

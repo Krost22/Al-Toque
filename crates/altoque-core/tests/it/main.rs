@@ -2,7 +2,10 @@
 
 mod chats;
 mod comun;
+mod datos;
+mod dificiles;
 mod envios;
+mod firewall;
 mod legado;
 mod piezas;
 mod reanudar;

@@ -1,12 +1,16 @@
 //! Sella archivos de configuración con HMAC-SHA256 para detectar cambios hechos por fuera de la app.
 
+use std::io;
+use std::path::Path;
+
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use hmac::{Hmac, KeyInit, Mac};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-use super::SecretProtector;
-use crate::{paths::AppPaths, secure_file};
+use super::{SecretProtector, protector, random_bytes};
+use crate::secure_file::{self, Stored};
 
 #[derive(Clone)]
 pub struct Sealer {
@@ -22,8 +26,13 @@ struct Envelope {
 }
 
 impl Sealer {
-    pub fn load_or_create(paths: &AppPaths, protector: &dyn SecretProtector) -> std::io::Result<Self> {
-        Ok(Self { key: load_or_create_key(&paths.seal_key_file(), protector)?.0 })
+    /// Un archivo sellado. `Damaged`: ni él ni su copia tienen el sello de este equipo.
+    pub fn load<T: DeserializeOwned>(&self, path: &Path) -> io::Result<Stored<T>> {
+        secure_file::load(path, |raw| serde_json::from_str(&self.unseal(&String::from_utf8_lossy(raw))?).ok())
+    }
+
+    pub fn save(&self, path: &Path, value: &impl Serialize) -> io::Result<()> {
+        secure_file::save(path, self.seal(serde_json::to_string(value).map_err(io::Error::other)?).as_bytes())
     }
 
     pub fn from_key(key: [u8; 32]) -> Self {
@@ -50,13 +59,13 @@ impl Sealer {
     }
 }
 
-/// Una llave de 32 bytes protegida por el sistema. Dice también si hubo que crearla porque la anterior no se pudo leer.
-pub(crate) fn load_or_create_key(path: &std::path::Path, protector: &dyn SecretProtector) -> std::io::Result<([u8; 32], bool)> {
-    let stored = secure_file::read(path);
-    if let Some(key) = stored.as_deref().and_then(|s| protector.unprotect(s)).and_then(|k| k.try_into().ok()) {
-        return Ok((key, false));
-    }
-    let fresh = super::random_bytes::<32>();
-    secure_file::write(path, &protector.protect(&fresh)?)?;
-    Ok((fresh, stored.is_some()))
+/// Una llave de 32 bytes protegida por el sistema.
+pub(crate) fn load_key(path: &Path, protector: &dyn SecretProtector) -> io::Result<Stored<[u8; 32]>> {
+    protector::load(path, protector, |key| key.try_into().ok())
+}
+
+pub(crate) fn new_key(path: &Path, protector: &dyn SecretProtector) -> io::Result<[u8; 32]> {
+    let key = random_bytes();
+    secure_file::save(path, &protector.protect(&key)?)?;
+    Ok(key)
 }

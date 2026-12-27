@@ -345,7 +345,8 @@ impl PairingService {
 
     fn end(&self, mut running: Running, outcome: PairingOutcome) {
         running.outcome = outcome;
-        let Attempt { peer, outgoing, .. } = &*running.attempt;
+        let attempt = running.attempt.clone();
+        let Attempt { peer, outgoing, .. } = &*attempt;
         let another = {
             let mut state = self.state.lock();
             if matches!(outcome, PairingOutcome::Paired | PairingOutcome::Rejected) {
@@ -357,8 +358,10 @@ impl PairingService {
             if outcome == PairingOutcome::Rejected && !outgoing {
                 state.declined_until.insert(peer.clone(), Instant::now() + DECLINED_COOLDOWN);
             }
-            state.attempts.iter().any(|a| a.peer == *peer && !Arc::ptr_eq(a, &running.attempt))
+            state.attempts.iter().any(|a| a.peer == *peer && !Arc::ptr_eq(a, &attempt))
         };
+        // Antes de contarlo: quien al saberlo lo pida otra vez no tiene que encontrarse con este.
+        drop(running);
         // Del que se dejó por otro no hay nada que contar.
         if outcome == PairingOutcome::Paired || !another {
             log::write(format!("Emparejamiento con {}: {outcome:?}.", visuals::short_code(peer)));
@@ -446,7 +449,8 @@ impl PairingService {
             let expected = expected_id.clone();
             Arc::new(move |key: &[u8]| expected.as_deref().is_none_or(|id| keys::device_id(key) == id))
         };
-        let conn = match PeerConnection::connect(addr.into(), &self.shared.identity, accept).await {
+        let peer = expected_id.clone().or_else(|| self.shared.peers.caller_at(*addr.ip()));
+        let conn = match self.shared.reach(addr, peer.as_deref(), accept, None).await {
             Ok(conn) => conn,
             Err(error) => {
                 log::write(format!("No se pudo pedir conexión en {addr}: {error}."));
@@ -589,11 +593,11 @@ impl PairingService {
         }
         self.shared.unblock(&conn.remote_id);
         self.close_window();
-        let dialed = match conn.remote_addr {
-            SocketAddr::V4(addr) if attempt.outgoing => Some(addr),
+        let listens_at = match conn.remote_addr {
+            SocketAddr::V4(addr) if conn.dialed => Some(addr),
             _ => conn.listens_at(hello),
         };
-        self.shared.peer_verified(&conn.remote_id, dialed, hello);
+        self.shared.peer_verified(&conn.remote_id, listens_at, hello);
         PairingOutcome::Paired
     }
 

@@ -4,7 +4,7 @@ import { html, t, useEffect, useRef, useState } from '/comun/core.js';
 import { Avatar } from '/comun/avatars.js';
 import { Chasqui } from '/comun/chasqui.js';
 import { Icon } from '/comun/icons.js';
-import { Button, Field, Sheet, ask, attempt, copyText } from '/comun/widgets.js';
+import { Button, Field, Sheet, ask, attempt, copyText, toast } from '/comun/widgets.js';
 import { call, me, pairing, pending, people, tell } from './bridge.js';
 import { phone } from './host.js';
 import { go } from './route.js';
@@ -13,7 +13,13 @@ import { Face, nearby } from './who.js';
 /** Mientras la hoja está abierta, los demás pueden pedir conectarse. Se cierra sola a los dos minutos, así que se renueva. */
 const RENEW = 60_000;
 
-const WHY = name => ({
+/** Pide permiso para que los demás puedan llamar a este equipo. Lo tiene que dar un administrador. */
+export async function openFirewall() {
+  if (await call('allow_firewall')) toast(t('Listo: el firewall ya deja pasar a Al Toque', 'Done: the firewall now lets Al Toque through'));
+  else toast(t('No se cambió nada en el firewall.', 'Nothing was changed in the firewall.'), { kind: 'error' });
+}
+
+const WHY = (name, code) => ({
   rejected: t('Dijiste que los códigos no coinciden. No se guardó nada.', "You said the codes don't match. Nothing was saved."),
   remoteRejected: t(`${name} no confirmó el código. No se guardó nada.`, `${name} didn't confirm the code. Nothing was saved.`),
   tampered: t('Algo interfirió en la conexión. No se guardó nada.', 'Something interfered with the connection. Nothing was saved.'),
@@ -22,7 +28,9 @@ const WHY = name => ({
   declined: t(`${name} dijo que no hace un momento. Si cambia de idea, que toque «Conectar» junto a tu nombre.`, `${name} said no a moment ago. If they change their mind, they can tap “Connect” next to your name.`),
   busy: t(`A ${name} le están llegando muchas solicitudes. Prueba de nuevo en un minuto.`, `${name} is getting a lot of requests. Try again in a minute.`),
   notPairing: t(`${name} no recibe solicitudes ahora. Pídele que abra Al Toque y toque «Conectar» junto a tu nombre.`, `${name} isn't accepting requests right now. Ask them to open Al Toque and tap “Connect” next to your name.`),
-  failed: t(`No se pudo llegar a su equipo. Pídele a ${name} que toque «Conectar» junto a tu nombre: a veces solo funciona en un sentido.`, `Their device couldn't be reached. Ask ${name} to tap “Connect” next to your name: sometimes it only works one way.`),
+  failed: code
+    ? t(`No se pudo llegar a su equipo. Pídele a ${name} que toque «Conectar» junto a tu nombre o, si no te ve, que escriba tu código: ${code}`, `Their device couldn't be reached. Ask ${name} to tap “Connect” next to your name or, if they can't see you, to type your code: ${code}`)
+    : t(`No se pudo llegar a su equipo. Pídele a ${name} que toque «Conectar» junto a tu nombre: a veces solo funciona en un sentido.`, `Their device couldn't be reached. Ask ${name} to tap “Connect” next to your name: sometimes it only works one way.`),
 });
 
 /** Los dos códigos a comparar. La usan quien pide y quien responde, en el panel o en la esquina. */
@@ -42,7 +50,7 @@ export function Compare({ prompt }) {
 /** Desde que se pide hasta que quedan conectados. Si no sale, esta hoja sigue esperando a que lo pida la otra persona. */
 function Pairing({ person, onAgain, onClose }) {
   const mine = me.use(), waiting = pending.use(), peer = person.deviceId, { name } = person;
-  const prompt = pairing.use().prompts.find(p => p.peerId === peer), open = !!people.use().list.find(p => p.deviceId === peer)?.pairing;
+  const { prompts, myCode } = pairing.use(), prompt = prompts.find(p => p.peerId === peer), open = !!people.use().list.find(p => p.deviceId === peer)?.pairing;
   const [outcome, setOutcome] = useState(null), alive = useRef(true);
   const begin = async () => {
     setOutcome(null);
@@ -80,7 +88,7 @@ function Pairing({ person, onAgain, onClose }) {
             <div class="pair-answer"><${Button} onClick=${() => void onClose()}>${t('Listo', 'Done')}<//>
               <${Button} kind="primary" data-focus icon="message" onClick=${() => void (onClose(), go('chat', peer))}>${t('Escribirle', 'Say hi')}<//></div>`
         : wrong
-          ? html`<h2>${t('No se conectaron', "You didn't connect")}</h2><p class="soft">${WHY(name)[outcome]}</p>
+          ? html`<h2>${t('No se conectaron', "You didn't connect")}</h2><p class="soft">${WHY(name, myCode)[outcome]}</p>
               <div class="pair-answer"><${Button} onClick=${() => void onAgain()}>${t('Volver', 'Back')}<//><${Button} kind="primary" icon="retry" onClick=${() => void begin()}>${t('Reintentar', 'Try again')}<//></div>`
           : html`<p class="soft wait-line"><span class="spinner" />${t(`Avisando a ${name}`, `Letting ${name} know`)}</p>`}
   </div>`;
@@ -151,7 +159,7 @@ export function Connect({ onClose }) {
       setFound(await call('find', { text: text.trim() }));
     } catch (problem) {
       setError(problem.code === 'E_UNREACHABLE' || problem.code === 'E_TIMEOUT'
-        ? t('No hay nadie ahí. Comprueba que tenga Al Toque abierto y que estén en la misma red.', "There's nobody there. Check they have Al Toque open and you're on the same network.")
+        ? t('No contesta nadie. Comprueba que tenga Al Toque abierto y que estén en la misma red. Si es así, que escriba tu código en su equipo: a veces solo funciona en un sentido.', "Nobody answers. Check they have Al Toque open and you're on the same network. If so, have them type your code on their device: sometimes it only works one way.")
         : problem.message);
     }
     setBusy(false);

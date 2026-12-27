@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::{Method, Request, StatusCode, header};
+use http::{HeaderValue, Method, Request, StatusCode, header};
 use http_body_util::Full;
 use parking_lot::Mutex;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -21,7 +21,8 @@ use crate::protocol::messages::{Offer, OfferFile};
 use crate::security::base32;
 use crate::shared::Shared;
 use crate::storage::ConflictPolicy;
-use crate::transfer::{Direction, IncomingFile, PlannedFile, ReceivePlan, TransferInfo, TransferState, missing_space, names};
+use crate::transfer::names::Rules;
+use crate::transfer::{Direction, IncomingFile, PlannedFile, ReceivePlan, TransferInfo, TransferState, missing_space};
 
 const PARALLEL: usize = 4;
 const RETRIES: [u64; 6] = [1, 2, 4, 8, 15, 30];
@@ -38,6 +39,13 @@ pub fn encode_path(path: &str) -> String {
 struct Job {
     file: PlannedFile,
     source: String,
+}
+
+/// Lo que ya llegó de un archivo.
+struct Partial {
+    file: IncomingFile,
+    /// La fecha que tenía en el servidor al empezar: si cambió, ya es otro.
+    version: Option<HeaderValue>,
 }
 
 impl HubClient {
@@ -65,7 +73,7 @@ impl HubClient {
         shared.runtime.clone().spawn(async move {
             let work = this.run_download(&shared, &progress, &hub_id, &store, paths);
             match progress.cancel.clone().run_until_cancelled(work).await.unwrap_or(Err(Error::Cancelled)) {
-                Ok(()) => progress.finish(None),
+                Ok(()) => progress.finish(),
                 Err(Error::Cancelled) => progress.set_state(TransferState::Cancelled, Some(codes::CANCELLED.into()), None),
                 Err(error) => progress.set_state(TransferState::Failed, Some(error.to_code()), Some(error.to_string())),
             }
@@ -110,7 +118,7 @@ impl HubClient {
         let sources: HashMap<_, _> =
             offer.files.iter().zip(&selected).map(|(o, s)| (o.file_id.clone(), s.path.clone())).collect();
         let settings = shared.settings.current();
-        let plan = ReceivePlan::build(&offer, &settings.receive_folder, settings.conflict_policy, names::WINDOWS_RULES)?;
+        let plan = ReceivePlan::build(&offer, &settings.receive_folder, settings.conflict_policy, Rules::HERE)?;
         if let Some(missing) = missing_space(&plan) {
             return Err(Error::with(codes::DISK_FULL, missing.to_string()));
         }
@@ -166,14 +174,15 @@ impl Context {
     /// Descarga un archivo, reintentando los cortes. Solo un problema general (sin espacio, sin red) detiene el resto.
     async fn fetch(&self, job: Job) -> Result<()> {
         self.info.edit(|d| d.current_file = Some(job.file.name().to_owned()));
-        let mut file: Option<IncomingFile> = None;
+        let mut partial = None;
+        let written = |partial: &Option<Partial>| partial.as_ref().map_or(0, |p| p.file.written);
         let mut failures = 0;
         loop {
-            let before = file.as_ref().map_or(0, |f| f.written);
-            match self.attempt(&job, &mut file).await {
+            let before = written(&partial);
+            match self.attempt(&job, &mut partial).await {
                 Ok(()) => break,
                 Err(error) if (error.is_connection_loss() || matches!(error, Error::Connect(_))) && failures < RETRIES.len() => {
-                    if file.as_ref().map_or(0, |f| f.written) > before {
+                    if written(&partial) > before {
                         failures = 0;
                     }
                     self.info.advance(TransferState::Reconnecting);
@@ -184,24 +193,24 @@ impl Context {
                     let code = error.to_code();
                     // Ese archivo ya no está o cambió: los demás siguen.
                     if matches!(code.as_ref(), codes::GONE | codes::SOURCE_CHANGED | codes::SKIPPED) {
-                        self.info.add_bytes(job.file.offer.size - file.map_or(0, |f| f.written));
-                        self.info.file_done(false, None);
+                        self.info.add_bytes(job.file.offer.size - written(&partial));
+                        self.info.file_lost(job.file.name(), code);
                         return Ok(());
                     }
                     return Err(error);
                 }
             }
         }
-        let file = file.ok_or_else(|| Error::code(codes::IO))?;
+        let file = partial.ok_or_else(|| Error::code(codes::IO))?.file;
         let sender = self.hub_id.clone();
         let saved = spawn_blocking(move || file.keep(&sender)).await.map_err(|e| Error::with(codes::IO, e.to_string()))??;
-        self.info.file_done(true, Some(saved));
+        self.info.file_done(Some(saved));
         Ok(())
     }
 
-    async fn attempt(&self, job: &Job, file: &mut Option<IncomingFile>) -> Result<()> {
+    async fn attempt(&self, job: &Job, partial: &mut Option<Partial>) -> Result<()> {
         let size = job.file.offer.size;
-        let have = file.as_ref().map_or(0, |f| f.written);
+        let have = partial.as_ref().map_or(0, |p| p.file.written);
         let hub: HubAddr = self.client.address(&self.hub_id)?;
         let mut request = Request::builder().method(Method::GET).uri(&job.source).header(header::HOST, "altoque");
         if have > 0 {
@@ -209,7 +218,13 @@ impl Context {
         }
         let request = request.body(Full::<Bytes>::default()).map_err(|e| Error::protocol(e.to_string()))?;
         let response = self.client.http.send(&hub, request).await?;
-        // El tamaño total tiene que seguir siendo el elegido: si cambió, no se mezcla lo viejo con lo nuevo.
+        let version = response.headers().get(header::LAST_MODIFIED).cloned();
+        if have > 0 && partial.take_if(|p| p.version != version).is_some() {
+            // Lo reemplazaron mientras no había red. No se puede seguir a partir de lo que llegó del otro.
+            self.info.add_bytes(-have);
+            return Box::pin(self.attempt(job, partial)).await;
+        }
+        // El tamaño total tiene que seguir siendo el elegido.
         let total = if have > 0 {
             let range = response.headers().get(header::CONTENT_RANGE).and_then(|v| v.to_str().ok()).unwrap_or_default();
             (response.status() == StatusCode::PARTIAL_CONTENT).then(|| range.rsplit('/').next()?.parse::<i64>().ok()).flatten()
@@ -222,8 +237,8 @@ impl Context {
         if self.info.state() == TransferState::Reconnecting {
             self.info.advance(TransferState::Transferring);
         }
-        let mut writer = match file.take() {
-            Some(mut file) => file.rewind().map(|()| file)?,
+        let mut writer = match partial.take() {
+            Some(Partial { mut file, .. }) => file.rewind().map(|()| file)?,
             None => {
                 let (planned, root, policy, tag) = (job.file.clone(), self.root.clone(), self.policy, self.tag.clone());
                 spawn_blocking(move || IncomingFile::create(planned, &root, policy, &tag))
@@ -244,7 +259,7 @@ impl Context {
             Ok(())
         };
         let result = result.await;
-        *file = Some(writer);
+        *partial = Some(Partial { file: writer, version });
         result
     }
 }

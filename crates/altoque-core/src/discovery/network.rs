@@ -186,6 +186,11 @@ pub fn is_eligible(local: Ipv4Addr, exclude_virtual: bool) -> bool {
     interfaces_cached(exclude_virtual).iter().any(|i| i.address == local)
 }
 
+/// ¿Es una dirección de este mismo equipo? En los ensayos, los demás también están en 127.0.0.1.
+pub fn is_own_address(ip: Ipv4Addr) -> bool {
+    !is_only_here() && (ip.is_loopback() || all_cached().iter().any(|i| i.address == ip))
+}
+
 /// ¿Lo que manda ese equipo llega por una red que no se usa? Por ella nadie podría conectarse.
 pub fn is_unused(other: Ipv4Addr, exclude_virtual: bool) -> bool {
     exclude_virtual && comes_through_virtual(&all_cached(), other)

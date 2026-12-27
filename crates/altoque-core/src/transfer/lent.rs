@@ -45,7 +45,7 @@ pub fn new_folder() -> io::Result<PathBuf> {
 /// que todavía está en la nube) sí se copia.
 pub fn lend(folder: &Path, name: &str, mut file: File) -> io::Result<PathBuf> {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
-    let name = names::clean_component(name, names::WINDOWS_RULES).unwrap_or_else(|_| "archivo".to_owned());
+    let name = names::repair_component(name, names::Rules::HERE).unwrap_or_else(|| "archivo".to_owned());
     let mut path = folder.join(&name);
     let mut n = 1;
     while path.symlink_metadata().is_ok() {

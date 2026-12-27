@@ -6,6 +6,7 @@ import { CHARACTERS } from '/comun/characters.js';
 import { Icon } from '/comun/icons.js';
 import { Button, Choice, Field, Path, Sheet, Switch, ask, confirm, toast } from '/comun/widgets.js';
 import { call, hubs, me, people, tell, update } from './bridge.js';
+import { openFirewall } from './connect.js';
 import { PageHead, chooseMode, receiving } from './header.js';
 import { phone } from './host.js';
 import { join } from './libraries.js';
@@ -133,10 +134,6 @@ function System({ mine }) {
 
 function Network({ mine }) {
   const { settings, platform } = mine;
-  const firewall = async () => {
-    if (await call('allow_firewall')) toast(t('Listo: el firewall ya deja pasar a Al Toque', 'Done: the firewall now lets Al Toque through'));
-    else toast(t('No se cambió nada en el firewall.', "Nothing was changed in the firewall."), { kind: 'error' });
-  };
   return html`<${Group} title=${t('Red', 'Network')}>
     <${Switch} checked=${settings.visibleNearby} onChange=${visibleNearby => save({ visibleNearby })} label=${t('Que me vean los equipos cercanos', 'Let nearby devices see me')}
       hint=${t('Ven tu nombre y tu avatar para pedirte conectar. No pueden enviarte nada sin eso.', "They see your name and avatar so they can ask to connect. They can't send you anything without that.")} />
@@ -145,7 +142,7 @@ function Network({ mine }) {
       <${Switch} checked=${settings.allowPublicNetworks} onChange=${allowPublicNetworks => save({ allowPublicNetworks })} label=${t('Recibir también en redes públicas', 'Also receive on public networks')}
         hint=${t('Solo si confías en ellas. Es mejor marcar tu red como privada en Windows.', "Only if you trust them. It's better to mark your network as private in Windows.")} />
       <${Row} label=${t('Firewall de Windows', 'Windows firewall')} hint=${t('Si los demás no te encuentran, o te ven pero no logran conectarse ni enviarte nada, dale permiso. Se pide una sola vez.', "If others can't find you, or they see you but can't connect or send you anything, allow it. You're asked only once.")}>
-        <${Button} size="small" icon="shield" onClick=${firewall}>${t('Permitir', 'Allow')}<//><//>`}
+        <${Button} size="small" icon="shield" onClick=${openFirewall}>${t('Permitir', 'Allow')}<//><//>`}
   <//>`;
 }
 

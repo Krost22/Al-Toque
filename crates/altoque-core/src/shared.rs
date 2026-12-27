@@ -13,10 +13,12 @@ use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
 use crate::bus::{Bus, Event};
+use crate::calls::Calls;
 use crate::discovery::PeerDirectory;
 use crate::hub::Rules;
 use crate::paths::AppPaths;
 use crate::portraits::Portraits;
+use crate::profile::Profile;
 use crate::protocol::messages::{Hello, caps};
 use crate::security::{DeviceIdentity, Sealer, SecretProtector, visuals};
 use crate::storage::{AppSettings, HistoryStore, PeerCache, ReceiveMode, SettingsStore, TrustStore};
@@ -42,12 +44,15 @@ pub struct Shared {
     pub identity_was_created: bool,
     /// Sella los archivos de datos de este equipo.
     pub sealer: Sealer,
+    pub(crate) chat_key: [u8; 32],
     pub settings: SettingsStore,
     pub trust: Arc<TrustStore>,
     pub history: HistoryStore,
     pub portraits: Portraits,
     pub peer_cache: Arc<PeerCache>,
     pub peers: PeerDirectory,
+    /// Con quienes no se dejan llamar.
+    pub calls: Calls,
     pub bus: Bus,
     pub runtime: Handle,
     /// Cambió algo que decide si se escucha y qué se anuncia; lo atiende el agente.
@@ -61,9 +66,11 @@ pub struct Shared {
 
 impl Shared {
     pub fn load(paths: AppPaths, protector: Arc<dyn SecretProtector>, allow_pair_requests: bool) -> io::Result<Arc<Self>> {
-        let (identity, identity_was_created) = DeviceIdentity::load_or_create(&paths, &*protector)?;
-        let sealer = Sealer::load_or_create(&paths, &*protector)?;
+        let Profile { paths, identity, is_new, sealer, chat_key, is_apart } = Profile::open(paths, &*protector)?;
         let settings = SettingsStore::load(&paths, sealer.clone())?;
+        if is_apart {
+            settings.update(|s| s.started_apart = true)?;
+        }
         let trust = Arc::new(TrustStore::load(&paths, sealer.clone())?);
         let peer_cache = Arc::new(PeerCache::load(&paths));
         let bus = Bus::default();
@@ -71,11 +78,13 @@ impl Shared {
             history: HistoryStore::load(&paths),
             portraits: Portraits::new(paths.portrait_dir()),
             peers: PeerDirectory::new(trust.clone(), peer_cache.clone(), bus.clone()),
+            calls: Calls::default(),
             paths,
             protector,
             identity,
-            identity_was_created,
+            identity_was_created: is_new,
             sealer,
+            chat_key,
             settings,
             trust,
             peer_cache,
@@ -95,12 +104,13 @@ impl Shared {
             alias: s.alias.clone(),
             os: info::os_name().into(),
             app_version: info::VERSION.into(),
-            caps: caps::for_hello(
-                s.avatar.as_deref(),
-                Some(self.listening.load(Ordering::Relaxed)).filter(|p| *p > 0),
-                Utc::now(),
-            ),
+            caps: caps::for_hello(s.avatar.as_deref(), self.listening(), Utc::now()),
         })
+    }
+
+    /// El puerto en el que se escucha ahora.
+    pub fn listening(&self) -> Option<u16> {
+        Some(self.listening.load(Ordering::Relaxed)).filter(|port| *port > 0)
     }
 
     pub fn set_listening(&self, port: Option<u16>) {

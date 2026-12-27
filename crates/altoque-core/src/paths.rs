@@ -59,6 +59,11 @@ impl AppPaths {
         self.config_dir.join("hub.json")
     }
 
+    /// Los datos con los que se empieza aparte cuando los de siempre no se dejan abrir (ver `profile.rs`).
+    pub fn apart(&self, number: usize) -> Self {
+        Self { config_dir: self.config_dir.join(format!("profile-{number}")), is_portable: self.is_portable }
+    }
+
     pub fn create(dir: impl AsRef<Path>, is_portable: bool) -> io::Result<Self> {
         let config_dir = std::path::absolute(dir.as_ref())?;
         secure_file::ensure_private_dir(&config_dir)?;

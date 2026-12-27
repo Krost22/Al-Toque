@@ -719,6 +719,26 @@ details .field + .field {
 body:has(.chosen-bar) .upload-bar {
   bottom: 92px;
 }
+body:has(.upload-bar) .toasts {
+  bottom: 128px;
+}
+body:has(.chosen-bar):has(.upload-bar) .toasts {
+  bottom: 196px;
+}
+.upload-bar .cord {
+  margin-top: 4px;
+}
+.upload-lost {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font-weight: 600;
+  text-align: left;
+}
+.upload-lost:hover {
+  text-decoration: underline;
+}
 
 /* ── Entrar ──────────────────────────────────────────────────────────────── */
 
@@ -900,5 +920,11 @@ body:has(.chosen-bar) .upload-bar {
   }
   body:has(.chosen-bar) .toasts {
     bottom: calc(148px + env(safe-area-inset-bottom));
+  }
+  body:has(.upload-bar) .toasts {
+    bottom: calc(184px + env(safe-area-inset-bottom));
+  }
+  body:has(.chosen-bar):has(.upload-bar) .toasts {
+    bottom: calc(256px + env(safe-area-inset-bottom));
   }
 }

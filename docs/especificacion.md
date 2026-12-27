@@ -330,7 +330,7 @@ El protocolo tiene dos planos: **descubrimiento** por UDP, que solo da pistas de
 | Aspecto | Diseño |
 |---|---|
 | Transporte | UDP multicast IPv4 en una dirección de ámbito local (bloque `239.255.0.0/16`) con TTL = 1, más IPv6 de enlace local (`ff02::/16`). Puerto fijo por defecto y configurable, elegido evitando los registrados en IANA |
-| Mensajes | `ANNOUNCE` (al iniciar, al cambiar de red y cada 30 a 60 s con variación aleatoria), `QUERY` (al abrir el selector, para no esperar el siguiente anuncio; las respuestas llegan con 0 a 100 ms de retardo aleatorio), `BYE` (al cerrar) |
+| Mensajes | `ANNOUNCE` (al iniciar, al cambiar de red y cada 30 a 60 s con variación aleatoria), `QUERY` (al abrir el selector, para no esperar el siguiente anuncio; las respuestas llegan con 0 a 100 ms de retardo aleatorio), `BYE` (al cerrar). Un equipo que hace más de dos minutos que no oye el anuncio de nadie supone que un firewall no se los deja oír, y pregunta con `QUERY` cada unos 11 s: a lo que se le contesta sí llega |
 | Contenido | Versión, tipo, `deviceId`, puerto TCP, capacidades y un nonce. El alias solo se incluye si el modo de recepción es "Todos" |
 | Modo "Nadie" | No se anuncia ni responde consultas: el equipo es invisible |
 | Respaldo | Broadcast dirigido a la subred → búsqueda TCP en la subred bajo demanda ("Buscar a fondo") → conexión manual por IP o código |
@@ -352,14 +352,22 @@ El protocolo tiene dos planos: **descubrimiento** por UDP, que solo da pistas de
    - aplica la política: un compañero de confianza pasa; uno desconocido solo pasa si el receptor está en modo "Todos", y queda marcado como **no verificado**, o si el receptor abrió la ventana de emparejamiento (dura 2 minutos), y en ese caso la conexión solo sirve para emparejar; en cualquier otro caso se corta durante el apretón de manos, sin revelar nada.
 4. **La identidad del emisor sale del certificado del canal, nunca de campos del JSON.** El alias que viaja en los mensajes es solo decorativo.
 
+**A quien no se le puede llamar** (sin permiso de administrador, el firewall de Windows deja salir, pero no entrar) se le pide que llame él. Solo se le pide a quien anuncia la capacidad `callback`, y si tarda más de 0,7 s en contestar a la llamada normal:
+
+- por una conexión que ya esté abierta con él (el enlace de chat o el canal de control de un envío), con `CALL_ME`, que lleva el puerto en que se le espera;
+- si no hay ninguna, en la respuesta a su siguiente `QUERY`, con la capacidad `callme` dirigida solo a él.
+
+La conexión que abre empieza con un `HELLO` de propósito `answer` y sigue como si la hubiera abierto quien lo pidió: las mismas claves fijadas, las mismas reglas y los mismos tokens. Solo se admite de un equipo al que se le pidió y al que todavía se espera; cualquier otra se cierra. Si los dos tienen el firewall cerrado no hay manera de conectarse.
+
 ### 8.4 Mensajes de control
 
-Formato de trama: `[u32 longitud][u8 tipo][contenido]`. Los mensajes de control van en JSON (serializado con generadores de código de `System.Text.Json`), con un máximo de 1 MiB por trama y 16 MiB para el manifiesto. Las tramas de datos son binarias.
+Formato de trama: `[u32 longitud][u8 tipo][contenido]`. Los mensajes de control van en JSON (serializado con generadores de código de `System.Text.Json`), con un máximo de 1 MiB por trama. El manifiesto llega a 16 MiB, o a 64 MiB si lo manda un compañero a quien anuncia `many`, y la decisión a 16 MiB. Las tramas de datos son binarias.
 
 | Mensaje | Dirección | Contenido |
 |---|---|---|
-| `HELLO` | ↔ | Versión, alias y capacidades: reanudación, metadatos, chats y reglas del servidor. Entre ellas viajan también el avatar (`av:`), el puerto en que escucha (`port:`) y qué hora tiene (`now:`), porque las versiones hasta la 0.2.2 rechazan los campos que no conocen pero ignoran las capacidades |
+| `HELLO` | ↔ | Versión, alias y capacidades: reanudación, metadatos, chats, reglas del servidor, fila de espera (`queue`), envíos de más de 15 000 archivos (`many`), arreglo de nombres (`names`) y llamar cuando se le pide (`callback`). Entre ellas viajan también el avatar (`av:`), el puerto en que escucha (`port:`) y qué hora tiene (`now:`), porque las versiones hasta la 0.2.2 rechazan los campos que no conocen pero ignoran las capacidades |
 | `OFFER` | emisor → receptor | `sessionId` aleatorio de 128 bits; lista de archivos (`fileId`, ruta relativa, tamaño, fechas, tipo MIME, indicador de ejecutable); tamaño total; mensaje opcional; miniaturas pequeñas opcionales |
+| `QUEUED` | receptor → emisor | Está aceptado, pero espera su turno. Se repite cada 30 s mientras dure la espera. Solo hacia quien anuncia `queue` |
 | `DECISION` | receptor → emisor | Aceptado, parcial o rechazado; un **token aleatorio de un solo uso por archivo aceptado**; offsets de reanudación si existen |
 | `STREAM_OPEN` | emisor → receptor | En una conexión de datos: `sessionId`, `fileId`, token y offset |
 | `CHUNK` | emisor → receptor | Datos (hasta 1 MiB por trama, agrupados en bloques lógicos de 8 MiB para verificar) |
@@ -367,6 +375,7 @@ Formato de trama: `[u32 longitud][u8 tipo][contenido]`. Los mensajes de control 
 | `FILE_END` | emisor → receptor | Tamaño final y SHA-256 del archivo completo |
 | `FILE_RESULT` | receptor → emisor | Correcto, o error de hash, disco o permisos |
 | `PORTRAIT_IS` / `PORTRAIT_ASK` / `PORTRAIT` | ↔ | Foto de perfil, por el enlace permanente y solo entre compañeros que anuncian `portrait`: la huella SHA-256 de la que tiene cada uno, el pedido de la que falta y la imagen (JPEG, hasta 256 KiB). Quien la recibe comprueba la huella y la vuelve a codificar antes de guardarla |
+| `CALL_ME` | ↔ | «No llego a ti: llámame tú a este puerto» (sección 8.3). Solo hacia quien anuncia `callback` |
 | `PAUSE` / `RESUME` / `CANCEL` | ↔ | Control de la sesión |
 | `ERROR` | ↔ | Código y mensaje legible |
 | `BYE` | ↔ | Cierre ordenado |
@@ -396,6 +405,8 @@ Ejemplo de `OFFER`:
 - **Escritura segura:** se preasigna el tamaño, se escribe como `.pasalo-part`, se sincroniza a disco al final, se renombra de forma atómica, se aplican las fechas originales y la marca de origen (sección 12.6).
 - **Reanudación:** cada sesión guarda `sessionId`, clave del compañero, archivos, offset verificado y hashes de bloques. Al reconectar, el emisor envía `RESUME` con la misma `sessionId` y el receptor responde con los offsets. Antes de continuar, el emisor comprueba que el archivo de origen no cambió (tamaño, fecha y hash del bloque frontera); si cambió, ese archivo se reinicia. Los `.pasalo-part` de una sesión cortada se conservan 24 h.
 - **Cancelación:** borra los `.pasalo-part` de inmediato.
+- **Fila de espera:** de los compañeros se reciben 3 envíos a la vez y pueden esperar 20 más de cada uno. Al que no anuncia `queue` se le contesta `E_BUSY` antes de que se canse de esperar.
+- **Lo que no se puede leer** (abierto en otro programa, borrado, sin permiso) no detiene el envío: llegan los demás, y a los dos lados les sale cuántos faltan y cuáles.
 
 ### 8.6 Secuencia de un envío típico
 
@@ -929,10 +940,10 @@ stateDiagram-v2
 
 **Saneamiento de nombres y rutas:**
 - Normalizar Unicode (NFC).
-- Rechazar caracteres de control (U+0000 a U+001F, U+007F). Los caracteres de control bidireccional (U+202A a U+202E, U+2066 a U+2069) se eliminan y el archivo se marca con advertencia.
-- En las rutas relativas solo vale `/` como separador. Se rechazan rutas absolutas, letras de unidad (`C:`), rutas UNC, componentes `..` y componentes vacíos.
-- En Windows se rechazan `:` (flujos alternativos), `< > " | ? *`, los nombres reservados (`CON`, `PRN`, `AUX`, `NUL`, `COM1` a `COM9`, `LPT1` a `LPT9`, con o sin extensión) y los puntos o espacios al final.
-- Máximo 255 bytes por componente; se usan rutas largas (`\\?\`) cuando hace falta.
+- Los caracteres de control bidireccional (U+202A a U+202E, U+2066 a U+2069) se eliminan y el archivo se marca con advertencia.
+- En las rutas relativas solo vale `/` como separador. Se rechazan las absolutas, las rutas UNC, los componentes `..` y los vacíos.
+- Lo que solo es un nombre que este sistema no admite **se arregla, no se rechaza**, para no perder un envío por uno: se cambian por `_` los caracteres de control, `\` y, en Windows y Android, `:` (flujos alternativos) y `< > " | ? *`; se quitan los puntos y espacios del final, y a los nombres reservados (`CON`, `PRN`, `AUX`, `NUL`, `COM1` a `COM9`, `LPT1` a `LPT9`, con o sin extensión) se les antepone `_`. Si dos quedan iguales, el segundo se numera. Con una versión sin la capacidad `names`, los arregla quien envía.
+- Máximo 255 por componente (letras en Windows, bytes en los demás): lo que sobra se corta sin tocar la extensión. Se usan rutas largas (`\\?\`) cuando hace falta.
 - Después de armar la ruta final, se canonicaliza y se verifica que queda **dentro** de la carpeta destino.
 - Nunca se crean ni se siguen enlaces simbólicos o *junctions*.
 - La extensión real se muestra destacada: `instalador.pdf.exe` aparece como "Programa (.exe)".
@@ -946,8 +957,8 @@ stateDiagram-v2
 
 **Cuotas y límites:**
 - Antes de aceptar se comprueba el espacio libre (total declarado + 5 % de margen).
-- Máximo 100 000 archivos por sesión, 64 niveles de profundidad y 16 MiB de manifiesto.
-- Máximo 3 sesiones simultáneas, 1 solicitud pendiente por compañero y unas 5 solicitudes por minuto por origen.
+- Máximo 100 000 archivos por sesión y 64 niveles de profundidad. El manifiesto, 64 MiB si viene de un compañero y 16 MiB si no.
+- De compañeros: 3 envíos a la vez, 20 más en fila de cada uno y 60 por minuto. De quien no lo es: 1 solicitud pendiente por equipo, 3 en total y 5 por minuto por origen.
 
 **Lectura robusta:** esquema JSON estricto, longitudes máximas en cada campo, tipos de mensaje desconocidos rechazados y fuzzing continuo.
 

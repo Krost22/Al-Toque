@@ -13,7 +13,7 @@ use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::activity::Activity;
-use crate::bus::Event;
+use crate::bus::{Event, Picked};
 use crate::chat::{ChatMessage, ChatStore, LinkService};
 use crate::discovery::code::{self, ConnectionCode};
 use crate::discovery::{Advert, DiscoveryHandler, DiscoveryService, Hint, Presence, network};
@@ -28,10 +28,18 @@ use crate::storage::{AppSettings, ReceiveMode};
 use crate::transfer::{
     Direction, MAX_FILES, Manifest, Relocate, Target, TransferClient, TransferInfo, TransferServer, TransferState, names,
 };
-use crate::{info, ipc, log, paths::AppPaths, text};
+use crate::{calls, info, ipc, log, paths::AppPaths, text};
 
+/// Cuánto silencio hace falta para dar por terminada una selección. Si ya vino más de un archivo, más: abrir un programa por cada
+/// uno puede ir a tirones.
 const BATCH_WINDOW: Duration = Duration::from_millis(300);
+const LONG_BATCH_WINDOW: Duration = Duration::from_millis(1200);
+/// Nadie espera más que esto para ver algo: lo que siga llegando se suma.
 const BATCH_MAX: Duration = Duration::from_secs(3);
+/// Con destino ya elegido no hay nada que mostrar: conviene que salga todo junto.
+const SENT_BATCH_MAX: Duration = Duration::from_secs(10);
+/// Lo que llega tan seguido es de la misma selección: una persona no alcanza a hacer otra.
+const SAME_SELECTION: Duration = Duration::from_millis(1500);
 const NETWORK_POLL: Duration = Duration::from_secs(3);
 const HOUSEKEEPING: Duration = Duration::from_secs(15);
 /// Cuánto se busca en la red a un compañero que no se ve antes de dar el envío por fallido.
@@ -90,6 +98,15 @@ struct Batch {
     message: Option<String>,
     started: Instant,
     arrivals: u32,
+    /// Sigue a otra que ya se entregó.
+    more: bool,
+}
+
+/// Lo que va llegando del menú del clic derecho.
+#[derive(Default)]
+struct Batches {
+    open: HashMap<BatchKey, Batch>,
+    last: Option<(BatchKey, Instant)>,
 }
 
 pub struct Agent {
@@ -106,7 +123,7 @@ pub struct Agent {
     use_ipc: bool,
     discovery: OnceLock<DiscoveryService>,
     ipc: Mutex<Option<ipc::Server>>,
-    batches: Mutex<HashMap<BatchKey, Batch>>,
+    batches: Mutex<Batches>,
     stop: CancellationToken,
 }
 
@@ -122,10 +139,10 @@ impl Agent {
             visuals::short_code(&shared.identity.device_id),
             if shared.identity_was_created { " (identidad nueva)" } else { "" }
         ));
-        let chats = Arc::new(ChatStore::load(&shared.paths, &*shared.protector, &shared.identity.device_id, shared.bus.clone())?);
+        let chats = Arc::new(ChatStore::load(&shared.paths, &shared.chat_key, &shared.identity.device_id, shared.bus.clone())?);
         let links = LinkService::new(shared.clone(), chats.clone());
         let pairing = Arc::new(PairingService::new(shared.clone()));
-        let hub = HubClient::new(shared.clone());
+        let hub = HubClient::new(shared.clone())?;
         let activity = Arc::new(Activity::new(shared.clone(), chats.clone(), hub.clone()));
         let server = TransferServer::new(shared.clone(), pairing.clone(), links.clone(), activity.clone());
         let agent = Arc::new(Self {
@@ -145,8 +162,27 @@ impl Agent {
             batches: Mutex::default(),
             stop: CancellationToken::new(),
         });
+        let (asking, answering) = (Arc::downgrade(&agent), Arc::downgrade(&agent.server));
+        agent.shared.calls.connect(
+            Box::new(move |peer, port| asking.upgrade()?.ask_to_call(peer, port)),
+            Box::new(move |peer, addr| {
+                if let Some(server) = answering.upgrade() {
+                    server.call_back(peer, addr, false);
+                }
+            }),
+        );
         agent.migrate();
         Ok(agent)
+    }
+
+    /// Le pide a ese equipo que llame a este puerto. Devuelve cuánto puede tardar, o `None` si no hay manera de pedírselo.
+    fn ask_to_call(&self, peer: &str, port: u16) -> Option<Duration> {
+        if self.links.ask_to_call(peer, port) {
+            return Some(calls::BY_CONNECTION);
+        }
+        let addr = self.shared.peers.can_call(peer)?;
+        self.discovery.get()?.ask_to_call(peer, *addr.ip());
+        Some(calls::BY_ANNOUNCE)
     }
 
     /// Una sola vez: "recibir sin preguntar" pasó a ser lo normal, y el historial pasó a los chats.
@@ -182,7 +218,7 @@ impl Agent {
             let agent = Arc::downgrade(self);
             let handler: ipc::Handler = Arc::new(move |request| {
                 let agent = agent.upgrade();
-                Box::pin(async move { agent.map_or_else(|| ipc::Response::error("closing"), |a| a.handle_ipc(request)) })
+                Box::pin(async move { agent.map_or_else(|| ipc::Response::error("closing"), |a| a.ask(request)) })
             });
             match ipc::Server::start(handler) {
                 Ok(server) => *self.ipc.lock() = Some(server),
@@ -347,7 +383,7 @@ impl Agent {
     }
 
     fn advert(&self) -> Option<Advert> {
-        let port = self.server.port().filter(|_| !self.shared.is_paused_by_network())?;
+        let port = self.shared.listening().filter(|_| !self.shared.is_paused_by_network())?;
         let mode = self.shared.effective_mode();
         let pairing = self.pairing.is_window_open();
         if mode == ReceiveMode::Nobody && !pairing {
@@ -493,7 +529,7 @@ impl Agent {
             d.peer_avatar = peer.and_then(|p| p.avatar);
             d.first_name = paths.first().and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy().into_owned();
             d.file_count = paths.len();
-            d.sources.clone_from(&paths);
+            d.sources = Arc::new(paths.clone());
             d.message.clone_from(&message);
         });
         self.activity.started(&info);
@@ -511,7 +547,7 @@ impl Agent {
                     progress.edit(|d| {
                         d.session.clone_from(&manifest.offer.session_id);
                         d.names = manifest.sample_names();
-                        d.file_count = manifest.offer.files.len();
+                        d.file_count = manifest.offer.files.len() + manifest.unreadable.len();
                         d.total_bytes = manifest.offer.total_size;
                         d.first_name = manifest.first_name();
                     });
@@ -586,7 +622,8 @@ impl Agent {
 
     // ── Peticiones del CLI ──────────────────────────────────────────────────────
 
-    fn handle_ipc(self: &Arc<Self>, request: ipc::Request) -> ipc::Response {
+    /// Lo que pide otra copia del programa.
+    pub fn ask(self: &Arc<Self>, request: ipc::Request) -> ipc::Response {
         let event = match request.command.as_str() {
             "ping" => return ipc::Response::ok(),
             "show" => Event::Show,
@@ -619,27 +656,28 @@ impl Agent {
     fn batch(self: &Arc<Self>, key: BatchKey, paths: Vec<PathBuf>, message: Option<String>) {
         let (arrival, started) = {
             let mut batches = self.batches.lock();
-            let batch = batches.entry(key.clone()).or_insert_with(|| Batch {
-                paths: Vec::new(),
-                message,
-                started: Instant::now(),
-                arrivals: 0,
-            });
+            let now = Instant::now();
+            let last = batches.last.replace((key.clone(), now));
+            let more = last.is_some_and(|(last, at)| last == key && now - at < SAME_SELECTION);
+            let batch = Batch { paths: Vec::new(), message, started: now, arrivals: 0, more };
+            let batch = batches.open.entry(key.clone()).or_insert(batch);
             batch.paths.extend(paths);
             batch.arrivals += 1;
             (batch.arrivals, batch.started)
         };
+        let window = if arrival == 1 { BATCH_WINDOW } else { LONG_BATCH_WINDOW };
+        let most = if matches!(key, BatchKey::To(_)) { SENT_BATCH_MAX } else { BATCH_MAX };
         let this = self.clone();
         self.shared.runtime.spawn(async move {
-            tokio::time::sleep(BATCH_WINDOW).await;
+            tokio::time::sleep(window.min(most.saturating_sub(started.elapsed()))).await;
             let batch = {
                 let mut batches = this.batches.lock();
                 // Solo entrega la última en llegar, o cualquiera si ya se esperó bastante.
-                let ready = |b: &Batch| b.started == started && (b.arrivals == arrival || started.elapsed() > BATCH_MAX);
-                if !batches.get(&key).is_some_and(ready) {
+                let ready = |b: &Batch| b.started == started && (b.arrivals == arrival || started.elapsed() >= most);
+                if !batches.open.get(&key).is_some_and(ready) {
                     return;
                 }
-                batches.remove(&key)
+                batches.open.remove(&key)
             };
             if let Some(batch) = batch {
                 this.deliver(key, batch).await;
@@ -651,13 +689,14 @@ impl Agent {
         let mut seen = HashSet::new();
         let mut paths = batch.paths;
         paths.retain(|p| seen.insert(names::fold_case(&p.to_string_lossy(), names::IGNORES_CASE)));
+        let picked = |paths| Picked { paths, more: batch.more };
         let event = match key {
-            BatchKey::Code => Event::PickCode(paths),
-            BatchKey::Pick => Event::Pick(paths),
+            BatchKey::Code => Event::PickCode(picked(paths)),
+            BatchKey::Pick => Event::Pick(picked(paths)),
             BatchKey::To(id) => match self.locate(&id, Duration::from_secs(2)).await {
                 Some(target) => return drop(self.begin_send(target, paths, batch.message)),
                 // No sabemos dónde está: se ofrece elegir otro destino o conectar por código.
-                None => Event::Pick(paths),
+                None => Event::Pick(picked(paths)),
             },
         };
         self.shared.bus.emit(event);
@@ -709,9 +748,13 @@ impl DiscoveryHandler for Radar {
 
     fn on_hint(&self, hint: Hint) {
         let Some(agent) = self.0.upgrade() else { return };
-        let id = hint.device_id.clone();
-        let is_hub = hint.caps.iter().any(|c| c == caps::HUB);
+        let (id, addr) = (hint.device_id.clone(), hint.addr);
+        let has = |cap: &str| hint.caps.iter().any(|c| c == cap);
+        let (is_hub, wants_call) = (has(caps::HUB), has(caps::CALL_ME));
         agent.shared.peers.on_hint(hint);
+        if wants_call {
+            agent.server.call_back(&id, addr, true);
+        }
         if is_hub {
             agent.hub.notice();
         } else if agent.shared.trust.contains(&id) && !agent.links.is_linked(&id) {
@@ -724,5 +767,9 @@ impl DiscoveryHandler for Radar {
         if let Some(agent) = self.0.upgrade() {
             agent.shared.peers.on_bye(device_id);
         }
+    }
+
+    fn awaits_call(&self, device_id: &str) -> bool {
+        self.0.upgrade().is_some_and(|a| a.shared.calls.expects(device_id))
     }
 }

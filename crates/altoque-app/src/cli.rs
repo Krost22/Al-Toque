@@ -119,7 +119,8 @@ pub fn deliver(request: &Request, start: bool) -> bool {
         let mut response = ipc::send(request, Duration::from_millis(400)).await;
         if response.is_none() && start {
             start_agent();
-            let deadline = Instant::now() + Duration::from_secs(10);
+            // Un equipo recién encendido puede tardar bastante en abrirla: rendirse antes perdería lo elegido sin decir nada.
+            let deadline = Instant::now() + Duration::from_secs(60);
             while response.is_none() && Instant::now() < deadline {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 response = ipc::send(request, Duration::from_millis(500)).await;

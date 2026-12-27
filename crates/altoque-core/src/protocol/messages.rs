@@ -11,6 +11,8 @@ pub mod purposes {
     pub const PROBE: &str = "probe";
     /// Enlace permanente entre dos compañeros de confianza: chats y presencia.
     pub const LINK: &str = "link";
+    /// Llama porque se lo pidieron: de ahí en adelante manda quien lo pidió, como si hubiera llamado él.
+    pub const ANSWER: &str = "answer";
 }
 
 pub mod caps {
@@ -32,8 +34,20 @@ pub mod caps {
 
     /// Manda y recibe fotos de perfil por el enlace permanente.
     pub const PORTRAIT: &str = "portrait";
+    /// Entiende QUEUED: sabe que su envío está en la fila y espera el tiempo que haga falta.
+    pub const QUEUE: &str = "queue";
+    /// Admite un envío con todos los archivos que caben en [`MAX_FILES`](crate::transfer::MAX_FILES): los de antes no pasan de
+    /// unos quince mil.
+    pub const MANY: &str = "many";
+    /// Arregla los nombres que su sistema no admite. Los de antes rechazan el envío entero por uno solo.
+    pub const NAMES: &str = "names";
+    /// Llama cuando se le pide: entiende CALL_ME, y [`CALL_ME`] en lo que le contestan a sus anuncios.
+    pub const CALLBACK: &str = "callback";
+    /// En la respuesta a lo que un equipo anuncia: «no llego a ti, llámame tú». No es de quien la manda, sino para quien la recibe.
+    pub const CALL_ME: &str = "callme";
 
-    pub const LOCAL: [&str; 8] = ["burst", "metadata", "message", CHAT, RESUME, RULES, PAIR_YIELDS, PORTRAIT];
+    pub const LOCAL: [&str; 12] =
+        ["burst", "metadata", "message", CHAT, RESUME, RULES, PAIR_YIELDS, PORTRAIT, QUEUE, MANY, NAMES, CALLBACK];
 
     /// Prefijo con el que el avatar viaja dentro de las capacidades del HELLO.
     const AVATAR_PREFIX: &str = "av:";
@@ -127,6 +141,14 @@ pub struct OfferFile {
     pub mime: Option<String>,
     #[serde(default)]
     pub executable: bool,
+}
+
+/// «Está aceptado, pero hay otros antes». Se repite mientras dure la espera, para que se sepa que sigue en la fila. Solo se manda
+/// a equipos que anuncian `queue`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Queued {
+    pub session_id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,6 +286,14 @@ pub struct ChatAck {
 pub struct Ping {
     #[serde(default)]
     pub t: i64,
+}
+
+/// «No llego a ti: llámame tú, que escucho en este puerto». Solo hacia quien anuncia `callback`, por el enlace o por el canal de
+/// control de un envío. Se contesta abriendo una conexión que empieza con un HELLO de propósito "answer".
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallMe {
+    pub port: u16,
 }
 
 /// «Mi foto de perfil es la de esta huella» (SHA-256 en hexadecimal), o ninguna. Se manda al abrir el enlace y al cambiarla.

@@ -29,6 +29,10 @@ pub mod codes {
     pub const SKIPPED: &str = "E_SKIPPED";
     /// Está a la vista, pero no hay forma de entrar en su equipo: casi siempre es un firewall. Se anota aquí, no viaja.
     pub const BLOCKED: &str = "E_BLOCKED";
+    /// Su versión es anterior y no admite tantos archivos en un envío. Se anota aquí, no viaja.
+    pub const OUTDATED: &str = "E_OUTDATED";
+    /// Algo de lo que se eligió no se pudo leer: sin permiso, o abierto en otro programa. Se anota aquí, no viaja.
+    pub const UNREADABLE: &str = "E_UNREADABLE";
 
     /// Una regla del servidor de la red no permite ese envío.
     pub const RULES: &str = "E_RULES";

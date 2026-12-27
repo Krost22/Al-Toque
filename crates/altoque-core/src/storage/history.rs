@@ -38,9 +38,9 @@ pub struct HistoryEntry {
     /// Por qué no llegó ("E_…").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Qué regla del servidor lo impidió, si fue eso.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub broken_rule: Option<String>,
+    /// Qué regla del servidor lo impidió, o qué archivos faltaron.
+    #[serde(rename = "brokenRule", skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 impl Default for HistoryEntry {
@@ -59,7 +59,7 @@ impl Default for HistoryEntry {
             paths: None,
             avatar: None,
             error: None,
-            broken_rule: None,
+            detail: None,
         }
     }
 }
@@ -76,7 +76,12 @@ pub struct HistoryStore {
 
 impl HistoryStore {
     pub fn load(paths: &AppPaths) -> Self {
-        let raw = secure_file::read_text(&paths.history_file()).unwrap_or_default();
+        // Si no se deja leer se sigue sin él: lo nuevo se añade detrás.
+        let raw = secure_file::read(&paths.history_file()).unwrap_or_else(|error| {
+            log::write(error.to_string());
+            None
+        });
+        let raw = String::from_utf8_lossy(raw.as_deref().unwrap_or_default());
         let lines: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
         let mut entries: VecDeque<_> = lines.iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
         entries.drain(..entries.len().saturating_sub(MAX_ENTRIES));

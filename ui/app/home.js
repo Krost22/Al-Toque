@@ -7,7 +7,7 @@ import { ago, bytes, capital, count, files, some } from '/comun/format.js';
 import { Icon } from '/comun/icons.js';
 import { Button, ask, openMenu } from '/comun/widgets.js';
 import { call, hubs, me, people, pending, recent, tell, transfers } from './bridge.js';
-import { Connect, connectWith } from './connect.js';
+import { Connect, connectWith, openFirewall } from './connect.js';
 import { change, choose, forget, pinChat, rename } from './contact.js';
 import { over } from './drop.js';
 import { phone } from './host.js';
@@ -77,8 +77,16 @@ function Near({ list, sending, onCode }) {
   </section>`;
 }
 
+/** Con la app abierta en el otro equipo, a estas alturas ya habría aparecido. */
+const LATE = 30_000;
+
 /** Todavía no hay compañeros. */
 function Nobody({ near, onConnect }) {
+  const [late, setLate] = useState(false), walled = me.use().platform === 'windows' && late;
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), LATE);
+    return () => clearTimeout(timer);
+  }, []);
   return html`<section class="nobody">
     <${Chasqui} state=${near.length ? 'attentive' : 'searching'} size="132" />
     ${near.length
@@ -86,7 +94,9 @@ function Nobody({ near, onConnect }) {
           <p class="soft">${t('Conéctense una vez y ya podrán enviarse cosas cuando quieran.', 'Connect once and you can send things to each other whenever you like.')}</p>`
       : html`<h2>${t('Buscando en tu red', 'Looking around your network')}</h2>
           <p class="soft">${t('Abre Al Toque en el otro equipo y aparecerá aquí.', "Open Al Toque on the other device and it'll show up here.")}</p>
-          <${Button} icon="hash" onClick=${onConnect}>${t('Conectar con un código', 'Connect with a code')}<//>`}
+          ${walled && html`<p class="soft">${t('¿Ya está abierto? Puede que el firewall de los dos lo bloquee. Basta con permitirlo en uno.', 'Already open? The firewall on both devices may be blocking it. Allowing it on one is enough.')}</p>`}
+          <${Button} icon="hash" onClick=${onConnect}>${t('Conectar con un código', 'Connect with a code')}<//>
+          ${walled && html`<${Button} icon="shield" onClick=${openFirewall}>${t('Permitir en este equipo', 'Allow on this device')}<//>`}`}
   </section>`;
 }
 

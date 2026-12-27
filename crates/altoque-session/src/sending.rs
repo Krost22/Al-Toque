@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use altoque_core::security::base32;
 use altoque_core::storage::HistoryEntry;
 use altoque_core::transfer::{Direction, MAX_FILES, TransferInfo, lent};
-use altoque_core::{Destination, log};
+use altoque_core::{Destination, Picked, log};
 use parking_lot::Mutex;
 use serde::Serialize;
 
@@ -108,6 +108,18 @@ impl Session {
 
     pub fn set_pending(self: &Arc<Self>, paths: Vec<PathBuf>) {
         self.hold(paths, None, None);
+    }
+
+    /// Lo elegido en el menú del clic derecho. Una selección grande va llegando por partes: se suman.
+    pub(crate) fn pick(self: &Arc<Self>, picked: Picked, route: &str) {
+        let mut paths = picked.paths;
+        if picked.more {
+            let before = self.sending.pending.lock().as_ref().map(|p| p.paths.clone()).unwrap_or_default();
+            paths.retain(|p| !before.contains(p));
+            paths.splice(0..0, before);
+        }
+        self.set_pending(paths);
+        self.host().show_panel(route);
     }
 
     /// Lo que comparte otra app: archivos, o un texto. `to`: la persona que dice, que queda elegida.
@@ -213,7 +225,7 @@ impl Session {
         // Un doble clic no lo manda dos veces.
         let going = |t: &Arc<TransferInfo>| {
             let d = t.details();
-            t.direction == Direction::Send && d.peer_id.as_deref() == Some(peer) && d.sources == there
+            t.direction == Direction::Send && d.peer_id.as_deref() == Some(peer) && *d.sources == there
         };
         if self.agent.activity.active().iter().any(going) {
             return true;

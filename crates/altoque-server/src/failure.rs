@@ -36,6 +36,11 @@ impl Failure {
         Self::new(StatusCode::CONFLICT, "exists")
     }
 
+    /// Ya hay algo con ese nombre, y es lo mismo que se quería poner.
+    pub fn already_there() -> Self {
+        Self { detail: Some("same".into()), ..Self::conflict() }
+    }
+
     pub fn forbidden() -> Self {
         Self::new(StatusCode::FORBIDDEN, "forbidden")
     }

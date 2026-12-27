@@ -17,7 +17,9 @@ use tokio_util::sync::CancellationToken;
 use super::ChatStore;
 use crate::bus::Event;
 use crate::error::{Error, Result};
-use crate::protocol::messages::{ChatAck, ChatSync, ChatWire, Farewell, Hello, Ping, PortraitAsk, PortraitIs, caps, purposes};
+use crate::protocol::messages::{
+    CallMe, ChatAck, ChatSync, ChatWire, Farewell, Hello, Ping, PortraitAsk, PortraitIs, caps, purposes,
+};
 use crate::protocol::{FrameType, PeerConnection};
 use crate::security::{same_bytes, visuals};
 use crate::shared::Shared;
@@ -48,6 +50,8 @@ struct Link {
     sent_up_to: tokio::sync::Mutex<Option<i64>>,
     /// Su versión entiende las fotos de perfil.
     portraits: bool,
+    /// Y sabe llamar cuando se le pide.
+    calls_back: bool,
     /// La foto que se le pidió y todavía no llega.
     asked: Mutex<Option<String>>,
     cancel: CancellationToken,
@@ -65,6 +69,7 @@ impl Link {
             deadline: Mutex::new(now + DEAD_AFTER),
             sent_up_to: tokio::sync::Mutex::new(None),
             portraits: hello.has(caps::PORTRAIT),
+            calls_back: hello.has(caps::CALLBACK),
             asked: Mutex::default(),
             cancel: CancellationToken::new(),
         })
@@ -165,6 +170,17 @@ impl LinkService {
                 }
             });
         }
+    }
+
+    /// Le pide a ese compañero que llame a este puerto. Falso si no hay enlace o su versión no sabe.
+    pub fn ask_to_call(&self, peer: &str, port: u16) -> bool {
+        let Some(link) = self.state.lock().links.get(peer).filter(|link| link.calls_back).cloned() else { return false };
+        self.shared.runtime.spawn(async move {
+            if link.conn.send(FrameType::CallMe, &CallMe { port }).await.is_err() {
+                link.cancel.cancel();
+            }
+        });
+        true
     }
 
     /// Ese equipo ya no es de confianza.
@@ -390,6 +406,11 @@ impl LinkService {
                     let asked = link.asked.lock().take_if(|asked| *asked == hash);
                     if asked.is_some() {
                         self.keep_portrait(peer, asked, Some(frame.payload)).await;
+                    }
+                }
+                FrameType::CallMe => {
+                    if let Some(addr) = conn.at_port(frame.parse::<CallMe>()?.port) {
+                        self.shared.calls.asked_by(peer, addr);
                     }
                 }
                 FrameType::Bye => return Ok(()),

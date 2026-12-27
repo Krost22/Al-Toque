@@ -7,8 +7,9 @@ use chrono::{DateTime, Utc};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
+use crate::secure_file::{self, Stored};
 use crate::security::{Sealer, keys, same_bytes};
-use crate::{paths::AppPaths, portraits, secure_file, text};
+use crate::{paths::AppPaths, portraits, text};
 
 pub const MAX_PEERS: usize = 512;
 
@@ -80,13 +81,15 @@ pub struct TrustStore {
 
 impl TrustStore {
     pub fn load(paths: &AppPaths, sealer: Sealer) -> io::Result<Self> {
-        let raw = secure_file::read_text(&paths.trust_file());
-        let exists = raw.is_some();
-        let loaded = raw.and_then(|r| sealer.unseal(&r)).and_then(|p| serde_json::from_str::<Vec<TrustedPeer>>(&p).ok());
-        let was_tampered = exists && loaded.is_none();
-        let peers = loaded.unwrap_or_default().into_iter().filter(TrustedPeer::is_valid).take(MAX_PEERS).collect();
-        let store = Self { path: paths.trust_file(), sealer, peers: RwLock::new(peers), was_tampered };
+        let path = paths.trust_file();
+        let (peers, was_tampered) = match sealer.load::<Vec<TrustedPeer>>(&path)? {
+            Stored::Good(peers) => (peers.into_iter().filter(TrustedPeer::is_valid).take(MAX_PEERS).collect(), false),
+            Stored::Missing => (Vec::new(), false),
+            Stored::Damaged => (Vec::new(), true),
+        };
+        let store = Self { path, sealer, peers: RwLock::new(peers), was_tampered };
         if was_tampered {
+            secure_file::set_aside(&store.path);
             store.save(&store.peers.read())?;
         }
         Ok(store)
@@ -162,7 +165,6 @@ impl TrustStore {
     }
 
     fn save(&self, peers: &[TrustedPeer]) -> io::Result<()> {
-        let json = serde_json::to_string(peers).map_err(io::Error::other)?;
-        secure_file::write(&self.path, self.sealer.seal(json).as_bytes())
+        self.sealer.save(&self.path, &peers)
     }
 }

@@ -35,6 +35,9 @@ use crate::store::{Store, index};
 
 type Shared = State<Arc<Hub>>;
 
+/// Si hace menos de esto que pasó algo, alguien está subiendo o bajando.
+const IN_USE: Duration = Duration::from_secs(10);
+
 pub fn router() -> Router<Arc<Hub>> {
     Router::new()
         .route("/state", get(state))
@@ -295,9 +298,22 @@ async fn settings(State(hub): Shared, _: Admin, Json(change): Json<SettingsChang
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct UpdateNow {
+    /// Aunque se corte lo que alguien esté subiendo o bajando.
+    #[serde(default)]
+    force: bool,
+}
+
 /// Buscar una versión nueva y, si la hay, instalarla ya.
-async fn update(State(hub): Shared, _: Admin) -> Result<Json<Value>> {
-    hub.updates.check_now(&hub).await;
+async fn update(State(hub): Shared, _: Admin, Json(how): Json<UpdateNow>) -> Result<Json<Value>> {
+    hub.updates.check(&hub).await;
+    if hub.updates.view().can_install {
+        if !how.force && !hub.traffic.is_calm(IN_USE) {
+            return Err(Failure::new(StatusCode::CONFLICT, "inUse"));
+        }
+        hub.updates.install(&hub, || true).await;
+    }
     Ok(Json(json!(hub.updates.view())))
 }
 
@@ -396,7 +412,7 @@ impl StoreChange {
 /// El nombre de la carpeta de un almacén nuevo: reconocible para quien la abra en el servidor.
 fn folder_name(hub: &Hub, name: &str) -> String {
     let clean: String = name.chars().map(|c| if c.is_control() || r#"\/:<>"|?*"#.contains(c) { '_' } else { c }).collect();
-    let base = names::clean_component(clean.trim().trim_matches('.'), true).unwrap_or_else(|_| "Almacén".into());
+    let base = names::clean_component(clean.trim().trim_matches('.')).unwrap_or_else(|_| "Almacén".into());
     let free = |candidate: &String| !hub.stores.dir.join(candidate).exists();
     std::iter::once(base.clone()).chain((2..).map(|i| format!("{base} {i}"))).find(free).unwrap_or(base)
 }
@@ -478,15 +494,21 @@ struct UploadQuery {
     modified: Option<u64>,
 }
 
+/// La fecha que dice el navegador, en milisegundos.
+fn date(modified: Option<u64>) -> Option<SystemTime> {
+    modified.map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms.min(4_102_444_800_000)))
+}
+
 /// Dónde queda lo que se sube, si se puede recibir.
-fn may_upload(store: &Store, path: &str, conflict: Conflict, size: Option<u64>) -> Result<PathBuf> {
+fn may_upload(store: &Store, path: &str, how: &UploadQuery, size: Option<u64>) -> Result<PathBuf> {
     let target = files::locate(&store.root, path)?;
     let name = target.file_name().unwrap_or_default().to_string_lossy();
     if !index::is_allowed(&store.config().only, &name) {
         return Err(Failure::bad("kind", name));
     }
-    if conflict == Conflict::Ask && target.symlink_metadata().is_ok() {
-        return Err(Failure::conflict());
+    if how.conflict == Conflict::Ask && target.symlink_metadata().is_ok() {
+        let same = size.zip(date(how.modified)).is_some_and(|(size, date)| files::is_there(&target, size, date));
+        return Err(if same { Failure::already_there() } else { Failure::conflict() });
     }
     if let (Some(size), Some(free)) = (size, crate::free_bytes(&store.root))
         && size > free
@@ -500,14 +522,14 @@ fn may_upload(store: &Store, path: &str, conflict: Conflict, size: Option<u64>) 
 struct Check {
     path: String,
     size: u64,
-    #[serde(default)]
-    conflict: Conflict,
+    #[serde(flatten)]
+    how: UploadQuery,
 }
 
 /// Lo que no es pequeño se pregunta antes de mandarlo: negarse con el archivo en camino corta la conexión, y el navegador
 /// contaría un corte en vez del motivo.
 async fn check_upload(State(hub): Shared, _: Admin, Path(id): Path<String>, Json(new): Json<Check>) -> Result<()> {
-    may_upload(&*find(&hub, &id)?, &new.path, new.conflict, Some(new.size)).map(drop)
+    may_upload(&*find(&hub, &id)?, &new.path, &new.how, Some(new.size)).map(drop)
 }
 
 /// El cuerpo de la petición es el archivo tal cual.
@@ -520,18 +542,19 @@ async fn upload(
     body: axum::body::Body,
 ) -> Result<Json<Value>> {
     let store = find(&hub, &id)?;
-    let target = may_upload(&store, &path, query.conflict, super::length_of(&headers))?;
+    let target = may_upload(&store, &path, &query, super::length_of(&headers))?;
     let mut upload = Upload::create(&target).await?;
     let mut writer = tokio::io::BufWriter::with_capacity(1 << 20, &mut upload.file);
     let mut body = body.into_data_stream();
     while let Some(chunk) = body.next().await {
         // Si se corta a mitad, lo escrito se descarta solo.
         let chunk = chunk.map_err(|_| Failure::bad("interrupted", ""))?;
+        hub.traffic.moved();
         writer.write_all(&chunk).await?;
     }
+    let _saving = hub.traffic.saving();
     writer.flush().await?;
-    let modified = query.modified.map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms.min(4_102_444_800_000)));
-    let placed = upload.finish(store.root.clone(), target, modified, query.conflict).await?;
+    let placed = upload.finish(store.root.clone(), target, date(query.modified), query.conflict).await?;
     // Suben muchos seguidos: el índice se rehace cuando se calman.
     store.refresh_soon();
     Ok(Json(json!({ "name": placed.file_name().unwrap_or_default().to_string_lossy() })))

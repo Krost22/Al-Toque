@@ -17,6 +17,9 @@ use crate::protocol::tls;
 pub const PAGE: &str = "https://github.com/Krost22/Al-Toque/releases/latest";
 pub const API: &str = "https://api.github.com/repos/Krost22/Al-Toque/releases/latest";
 
+/// Cuánto se espera a que siga llegando algo. Un proxy o un antivirus a veces retienen una descarga sin cortarla nunca.
+const SILENCE: Duration = Duration::from_secs(30);
+
 /// Dónde se pregunta por la última versión. Al desarrollar se puede ensayar con otra dirección.
 pub fn api() -> String {
     std::env::var("ALTOQUE_VERSIONES").ok().filter(|_| cfg!(debug_assertions)).unwrap_or_else(|| API.into())
@@ -120,6 +123,10 @@ impl Default for Releases {
 
 impl Releases {
     pub fn new(api: &str) -> Self {
+        Self::with_patience(api, SILENCE)
+    }
+
+    pub fn with_patience(api: &str, silence: Duration) -> Self {
         // El verificador del sistema respeta los certificados que haya puesto la empresa. En Android necesitaría arrancarse
         // desde Java.
         let roots = if cfg!(target_os = "android") { RootCerts::WebPki } else { RootCerts::PlatformVerifier };
@@ -130,7 +137,8 @@ impl Releases {
             // Tampoco si la dirección lleva a otra. Los ensayos preguntan a este mismo equipo, sin cifrar.
             .https_only(!cfg!(debug_assertions))
             .timeout_connect(Some(Duration::from_secs(15)))
-            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_recv_response(Some(silence))
+            .timeout_per_read(Some(silence))
             .build();
         Self { api: api.to_owned(), http: http.into() }
     }

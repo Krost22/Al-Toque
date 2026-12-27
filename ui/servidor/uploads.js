@@ -2,17 +2,29 @@
 
 import { ask, attempt, Button, Sheet, toast } from '/comun/widgets.js';
 import { Cord } from '/comun/cord.js';
-import { bytes, files as filesOf } from '/comun/format.js';
-import { html, shared, t, useState } from '/comun/core.js';
-import { Problem, post, problemOf } from './api.js';
+import { bytes, count, files as filesOf } from '/comun/format.js';
+import { html, shared, t, useEffect, useState } from '/comun/core.js';
+import { Icon } from '/comun/icons.js';
+import { get, Problem, post, problemOf } from './api.js';
 
 const AT_ONCE = 3;
+/** Cuántas veces se corta un archivo antes de darlo por fallido. */
+const TRIES = 5;
+/** Pasan cuando el servidor se reinicia o la red falla un momento: se espera a que vuelva y se sigue. */
+const PASSING = ['offline', 'interrupted', '502', '503', '504'];
+/** Les va a pasar a todos: no se sigue con los demás. */
+const FOR_ALL = ['diskFull', 'denied'];
 /** Desde este tamaño se pregunta antes de mandar: el servidor no puede decir que no a mitad de un archivo sin cortar la conexión. */
 const ASK_FIRST = 64 * 1024;
 
-/** Lo que se está subiendo: { where, total, bytes, sent, done, failed, skipped, stopped }. */
+/**
+ * Lo que se está subiendo: { where, total, bytes, sent, done, good, waiting }. `waiting` dice que no sale nada más hasta que el
+ * servidor conteste o, si es 'login', hasta que se vuelva a entrar.
+ */
 const batch = shared(null);
-let queue = [], active = new Set(), answer = null, asking = null;
+/** Lo que no se pudo añadir, hasta que se reintente o se descarte: [{ task, problem }]. */
+const failed = shared([]);
+let queue = [], active = new Set(), answer = null, asking = null, afterwards = null;
 
 // ── Elegir ──────────────────────────────────────────────────────────────────────
 
@@ -58,8 +70,8 @@ export async function dropped(event) {
 
 async function send(task, conflict) {
   const { store, folder, file } = task, path = [folder, task.path].filter(Boolean).join('/');
-  if (file.size > ASK_FIRST) await post(`/api/admin/stores/${store.id}/check`, { path, size: file.size, conflict });
-  if (batch.get()?.stopped) throw new Problem('stopped');
+  if (file.size > ASK_FIRST) await post(`/api/admin/stores/${store.id}/check`, { path, size: file.size, modified: file.lastModified, conflict });
+  if (task.stopped) throw new Problem('stopped');
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest(), target = path.split('/').map(encodeURIComponent).join('/');
     request.open('PUT', `/api/admin/stores/${store.id}/files/${target}?conflict=${conflict}&modified=${file.lastModified}`);
@@ -103,96 +115,201 @@ function ConflictSheet({ name, left, close }) {
   <//>`;
 }
 
+/** Lo que se había mandado deja de contar: ese archivo empieza de nuevo. */
+function rewind(task) {
+  batch.set(now => now && { ...now, sent: now.sent - task.sent });
+  task.sent = 0;
+}
+
+/** Dice si quedó en el almacén. */
 async function run(task) {
   let conflict = answer && answer !== 'skip' ? answer : 'ask';
   for (;;) {
     try {
-      return await send(task, conflict);
+      await send(task, conflict);
+      return true;
     } catch (problem) {
       if (problem.code !== 'exists') throw problem;
+      // Había llegado entero: lo que se perdió en el corte fue la respuesta.
+      if (task.cuts && problem.detail === 'same') return true;
       const what = await resolveConflict(task);
-      if (what === 'skip') {
-        batch.set(now => now && { ...now, skipped: now.skipped + 1 });
-        return undefined;
-      }
-      batch.set(now => now && { ...now, sent: now.sent - task.sent });
-      task.sent = 0;
+      if (what === 'skip') return false;
+      rewind(task);
       conflict = what;
     }
   }
 }
 
+/** Si se borró, se movió o está bloqueado, el navegador lo cuenta igual que un corte. Uno borrado se lee como si estuviera vacío. */
+const isReadable = ({ file, size }) => file.slice(0, 1).arrayBuffer().then(start => start.byteLength > 0 || !size, () => false);
+
+async function work(task) {
+  let problem = null, good = false;
+  try {
+    good = await run(task);
+  } catch (error) {
+    problem = PASSING.includes(error.code) && !(await isReadable(task)) ? new Problem('unreadable') : error;
+  }
+  active.delete(task);
+  const signedOut = problem?.code === 'login';
+  if (!task.stopped && (signedOut || (PASSING.includes(problem?.code) && ++task.cuts < TRIES))) {
+    rewind(task);
+    queue.unshift(task);
+    hold(signedOut);
+    return;
+  }
+  batch.set(now => now && { ...now, done: now.done + 1, good: now.good + good, sent: now.sent + task.size - task.sent });
+  if (problem && !task.stopped) {
+    const lost = FOR_ALL.includes(problem.code) ? [task, ...queue.splice(0)] : [task];
+    failed.set(list => [...list, ...lost.map(task => ({ task, problem }))]);
+  }
+  pump();
+}
+
 function pump() {
+  if (batch.get()?.waiting) return;
   while (active.size < AT_ONCE && queue.length) {
     const task = queue.shift();
     active.add(task);
-    run(task)
-      .catch(problem => {
-        if (problem.code === 'stopped') return;
-        batch.set(now => now && { ...now, failed: [...now.failed, { path: task.path, problem }] });
-        // Sin disco o sin sesión no tiene sentido seguir con los demás.
-        if (['diskFull', 'login', 'denied'].includes(problem.code)) queue = [];
-      })
-      .finally(() => {
-        active.delete(task);
-        batch.set(now => now && { ...now, done: now.done + 1, sent: now.sent + task.file.size - task.sent });
-        pump();
-      });
+    work(task);
   }
   if (!active.size && !queue.length) finish();
 }
 
+/** Nada más sale hasta que el servidor conteste, o hasta que se vuelva a entrar. */
+async function hold(signedOut) {
+  if (signedOut) batch.set(now => now && { ...now, waiting: 'login' });
+  if (!batch.get() || batch.get().waiting) return;
+  const turn = {};
+  batch.set(now => ({ ...now, waiting: turn }));
+  for (let pause = 1000; ; pause = Math.min(pause * 1.5, 15_000)) {
+    await new Promise(done => setTimeout(done, pause));
+    if (batch.get()?.waiting !== turn) return;
+    if (await get('/api/admin/state').then(() => true, () => false)) break;
+  }
+  goOn(turn);
+}
+
+function goOn(turn) {
+  if (batch.get()?.waiting !== turn) return;
+  batch.set(now => ({ ...now, waiting: null }));
+  pump();
+}
+
 function finish() {
   const ended = batch.get();
+  if (!ended) return;
   batch.set(null);
   answer = null;
-  if (!ended || ended.stopped) return;
-  const good = ended.total - ended.failed.length - ended.skipped;
-  if (!ended.failed.length && !good) return;
-  if (!ended.failed.length) toast(t(`${filesOf(good)} en ${ended.where}`, `${filesOf(good)} added to ${ended.where}`));
-  else {
-    const [{ path, problem }] = ended.failed, others = ended.failed.length - 1, name = path.split('/').pop();
-    toast(`${problem.message.includes(name) ? '' : `${name}: `}${problem.message}${others ? t(` Y ${others} más.`, ` And ${others} more.`) : ''}`, { kind: 'error', ms: 9000 });
-  }
+  if (ended.good) toast(t(`${filesOf(ended.good)} en ${ended.where}`, `${filesOf(ended.good)} added to ${ended.where}`));
+  rest();
+}
+
+/** Lo que recarga la página perdería lo que falta por añadir. Se hace cuando no quede nada, o ya si no hay nada. */
+export function whenIdle(act) {
+  if (batch.get() || failed.get().length) afterwards = act;
+  else act();
+}
+
+// Con tiempo para leer cómo terminó.
+const rest = () => afterwards && setTimeout(() => whenIdle(afterwards), 4000);
+
+function enqueue(tasks) {
+  const size = tasks.reduce((sum, task) => sum + task.size, 0), names = new Set(tasks.map(({ store }) => store.name));
+  batch.set(now => ({
+    ...(now ?? { total: 0, bytes: 0, sent: 0, done: 0, good: 0, waiting: null }),
+    where: names.size > 1 || (now && !names.has(now.where)) ? t('los almacenes', 'the libraries') : tasks[0].store.name,
+    total: (now?.total ?? 0) + tasks.length,
+    bytes: (now?.bytes ?? 0) + size,
+  }));
+  queue = queue.concat(tasks);
+  pump();
 }
 
 /** `list` es lo que devuelven `choose` o `dropped`. */
 export function upload(store, folder, list) {
-  list = list.filter(({ path }) => !/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(path));
-  if (!list.length) return;
-  const size = list.reduce((sum, { file }) => sum + file.size, 0), where = store.name;
-  batch.set(now => ({
-    where: now && now.where !== where ? t('los almacenes', 'the libraries') : where,
-    total: (now?.total ?? 0) + list.length,
-    bytes: (now?.bytes ?? 0) + size,
-    sent: now?.sent ?? 0,
-    done: now?.done ?? 0,
-    failed: now?.failed ?? [],
-    skipped: now?.skipped ?? 0,
-  }));
-  queue.push(...list.map(({ file, path }) => ({ store, folder, file, path, sent: 0 })));
-  pump();
+  const tasks = list
+    .filter(({ path }) => !/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(path))
+    .map(({ file, path }) => ({ store, folder, file, path, size: file.size, sent: 0, cuts: 0 }));
+  if (tasks.length) enqueue(tasks);
+}
+
+function retry() {
+  const tasks = failed.get().map(({ task }) => ({ ...task, sent: 0, cuts: 0 }));
+  failed.set([]);
+  if (tasks.length) enqueue(tasks);
+}
+
+function dismiss() {
+  failed.set([]);
+  rest();
 }
 
 function stop() {
-  batch.set(now => now && { ...now, stopped: true });
   queue = [];
-  for (const task of active) task.request?.abort();
+  for (const task of active) {
+    task.stopped = true;
+    task.request?.abort();
+  }
+  batch.set(now => now && { ...now, good: 0, waiting: null });
+  pump();
 }
 
 addEventListener('beforeunload', event => batch.get() && event.preventDefault());
 
 export function UploadBar() {
-  const now = batch.use();
-  if (!now) return null;
+  const now = batch.use(), lost = failed.use();
+  // Esta barra vuelve a aparecer al entrar de nuevo.
+  useEffect(() => goOn('login'), []);
+  if (!now) return lost.length > 0 && html`<${FailedBar} lost=${lost} />`;
   return html`<div class="upload-bar" role="status">
     <div class="grow">
       <p class="num"><b>${now.total === 1 ? t(`Añadiendo a ${now.where}`, `Adding to ${now.where}`) : t(`Añadiendo ${Math.min(now.done + 1, now.total)} de ${now.total} a ${now.where}`, `Adding ${Math.min(now.done + 1, now.total)} of ${now.total} to ${now.where}`)}</b>
-        <span class="soft"> ${bytes(now.sent)} ${t('de', 'of')} ${bytes(now.bytes)}</span></p>
-      <${Cord} progress=${now.bytes ? now.sent / now.bytes : now.done / now.total} files=${now.total} label=${t('Avance', 'Progress')} />
+        <span class="soft"> ${now.waiting ? t('Sin conexión. Sigue solo cuando vuelva.', "No connection. It'll go on when it's back.") : `${bytes(now.sent)} ${t('de', 'of')} ${bytes(now.bytes)}`}</span></p>
+      <${Cord} progress=${now.bytes ? now.sent / now.bytes : now.done / now.total} files=${now.total} state=${now.waiting ? 'pause' : 'run'} label=${t('Avance', 'Progress')} />
+      ${lost.length > 0 && html`<button type="button" class="upload-lost" onClick=${showFailed}>${notAdded(lost.length)}</button>`}
     </div>
     <${Button} icon="close" kind="quiet" aria-label=${t('Dejar de añadir', 'Stop adding')} onClick=${stop} />
   </div>`;
+}
+
+const notAdded = number => (number === 1 ? t('1 archivo no se añadió', "1 file wasn't added") : t(`${count(number)} archivos no se añadieron`, `${count(number)} files weren't added`));
+
+/** Queda a la vista hasta que se decida qué hacer: un aviso que se va solo no lo ve quien dejó subiendo una carpeta. */
+function FailedBar({ lost }) {
+  const [{ task, problem }] = lost, name = task.path.split('/').pop();
+  return html`<div class="upload-bar" role="alert">
+    <div class="grow">
+      <p><b>${lost.length === 1 ? t(`«${name}» no se añadió`, `“${name}” wasn't added`) : notAdded(lost.length)}</b></p>
+      <p class="soft">${lost.length === 1 ? problem.message : html`<button type="button" class="upload-lost" onClick=${showFailed}>${t('Ver cuáles y por qué', 'See which and why')}</button>`}</p>
+    </div>
+    <${Button} size="small" onClick=${retry}>${t('Reintentar', 'Try again')}<//>
+    <${Button} icon="close" kind="quiet" aria-label=${t('Descartar', 'Dismiss')} onClick=${dismiss} />
+  </div>`;
+}
+
+const SHOWN = 200;
+
+function showFailed() {
+  const lost = failed.get();
+  ask(close => html`<${FailedSheet} lost=${lost} close=${close} />`);
+}
+
+function FailedSheet({ lost, close }) {
+  return html`<${Sheet} title=${notAdded(lost.length)} onClose=${close} wide>
+    <ul class="trash">${lost.slice(0, SHOWN).map(
+      ({ task, problem }) => html`<li key=${task.path}><${Icon} name="file" />
+        <span class="grow"><b class="ellipsis">${task.path}</b><span class="soft">${problem.message}</span></span></li>`,
+    )}</ul>
+    ${lost.length > SHOWN && html`<p class="soft">${t(`Y ${count(lost.length - SHOWN)} más.`, `And ${count(lost.length - SHOWN)} more.`)}</p>`}
+    <footer class="sheet-actions">
+      <${Button} onClick=${() => void close()}>${t('Cerrar', 'Close')}<//>
+      <${Button} kind="primary" data-focus onClick=${() => {
+        close();
+        retry();
+      }}>${t('Reintentar', 'Try again')}<//>
+    </footer>
+  <//>`;
 }
 
 /** Lo borrado se puede recuperar un momento después, desde el aviso. */

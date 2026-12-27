@@ -8,6 +8,7 @@ pub mod devices;
 pub mod events;
 pub mod failure;
 pub mod store;
+pub mod traffic;
 pub mod updates;
 pub mod web;
 
@@ -22,8 +23,10 @@ use altoque_core::hub::Rules;
 use altoque_core::paths::AppPaths;
 use altoque_core::protocol::messages::caps;
 use altoque_core::protocol::{bind, tls};
+use altoque_core::secure_file::Stored;
 use altoque_core::security::{DeviceIdentity, SecretProtector, default_protector, visuals};
 use altoque_core::{info, log, releases, secure_file};
+use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_util::sync::CancellationToken;
@@ -34,6 +37,7 @@ use crate::devices::Devices;
 use crate::events::{Events, Signal};
 use crate::failure::{Failure, Result};
 use crate::store::Stores;
+use crate::traffic::Traffic;
 use crate::updates::Updates;
 use crate::web::auth::Auth;
 
@@ -41,7 +45,10 @@ pub const LOG_FILE: &str = "servidor.log";
 pub const SETUP_FILE: &str = "codigo-inicial.txt";
 /// Si aparece en la carpeta de datos, se olvida la contraseña: solo puede crearlo quien administra el sistema.
 pub const FORGET_FILE: &str = "olvidar-clave";
+/// Igual, para empezar con otra identidad cuando la suya se perdió.
+pub const NEW_IDENTITY_FILE: &str = "identidad-nueva";
 const HOUSEKEEPING: Duration = Duration::from_secs(600);
+const TRY_AGAIN: Duration = Duration::from_secs(15);
 
 pub struct Options {
     pub paths: AppPaths,
@@ -80,6 +87,7 @@ pub struct Hub {
     pub stores: Stores,
     pub auth: Auth,
     pub updates: Updates,
+    pub traffic: Traffic,
     pub events: Events,
     pub stop: CancellationToken,
     /// El programa tiene que cerrarse (y el sistema lo vuelve a abrir): ya se instaló una versión nueva.
@@ -91,9 +99,53 @@ pub struct Hub {
     options: (u16, Option<u16>, bool),
 }
 
+fn listen_on(port: u16, local_only: bool) -> io::Result<TcpListener> {
+    if local_only || network::is_only_here() {
+        return bind(Ipv4Addr::LOCALHOST.into(), port);
+    }
+    bind(Ipv6Addr::UNSPECIFIED.into(), port).or_else(|_| bind(Ipv4Addr::UNSPECIFIED.into(), port))
+}
+
+/// Los datos no se dejan abrir: en vez de quedar apagado sin que nadie sepa por qué, el panel lo cuenta hasta que se prueba otra vez.
+pub async fn explain(port: u16, local_only: bool, problem: &str) {
+    let telling = async {
+        match listen_on(port, local_only) {
+            Ok(listener) => web::explain(listener, problem).await,
+            Err(_) => std::future::pending().await,
+        }
+    };
+    let _ = tokio::time::timeout(TRY_AGAIN, telling).await;
+}
+
 /// Lo que queda libre en el disco de esa carpeta.
 pub fn free_bytes(path: &Path) -> Option<u64> {
     fs4::available_space(path).ok()
+}
+
+/// La identidad del servidor. Si se perdió, los equipos unidos no reconocerían la nueva y nadie sabría por qué: decide quien
+/// administra, con `altoque-servidor identidad`.
+fn identity(paths: &AppPaths, protector: &dyn SecretProtector, devices: &Devices) -> io::Result<DeviceIdentity> {
+    let (file, asked) = (paths.identity_file(), paths.config_dir.join(NEW_IDENTITY_FILE));
+    let stored = DeviceIdentity::load(paths, protector)?;
+    if let Stored::Good(identity) = stored {
+        let _ = std::fs::remove_file(asked);
+        return Ok(identity);
+    }
+    if !devices.is_empty() && !asked.exists() {
+        let text = format!(
+            "La identidad de este servidor («{}») está dañada o falta, y sin ella los equipos unidos no lo reconocerían. Recupérala \
+             de una copia de la carpeta de datos o, si no tienes, empieza con otra («altoque-servidor identidad») y vuelve a unir \
+             los equipos.",
+            secure_file::name(&file)
+        );
+        return Err(io::Error::new(io::ErrorKind::InvalidData, text));
+    }
+    secure_file::set_aside(&file);
+    let fresh = DeviceIdentity::generate();
+    fresh.save(paths, protector)?;
+    let _ = std::fs::remove_file(asked);
+    log::write("El servidor empieza con una identidad nueva.");
+    Ok(fresh)
 }
 
 impl Hub {
@@ -101,16 +153,18 @@ impl Hub {
     pub fn new(options: Options) -> io::Result<Arc<Self>> {
         let Options { paths, protector, port, discovery_port, local_only, releases, exe } = options;
         log::initialize(&paths.log_dir(), LOG_FILE);
-        let (identity, _) = DeviceIdentity::load_or_create(&paths, &*protector)?;
         let events = Events::default();
+        let devices = Arc::new(Devices::load(paths.config_dir.join("equipos.json"), events.clone())?);
+        let identity = identity(&paths, &*protector, &devices)?;
         let config: Saved<Config> = Saved::load(paths.config_dir.join("servidor.json"))?;
         let hub = Arc::new(Self {
             browser_tls: tls::browser(&identity),
-            devices: Arc::new(Devices::load(paths.config_dir.join("equipos.json"), events.clone())?),
+            devices,
             activity: ActivityLog::load(paths.config_dir.join("actividad.jsonl"), events.clone()),
             stores: Stores::new(&paths.config_dir, events.clone())?,
             auth: Auth::new(paths.config_dir.join("sesiones.json"))?,
             updates: Updates::new(&releases, paths.config_dir.join("actualizaciones"), exe),
+            traffic: Traffic::default(),
             stop: CancellationToken::new(),
             restart: Notify::new(),
             host_name: gethostname::gethostname().to_string_lossy().to_lowercase(),
@@ -139,11 +193,7 @@ impl Hub {
     /// Empieza a atender. Falla si el puerto está ocupado: los equipos y los navegadores cuentan con que sea siempre el mismo.
     pub fn start(self: &Arc<Self>) -> io::Result<()> {
         let (port, discovery_port, local_only) = self.options;
-        let listener = if local_only || network::is_only_here() {
-            bind(Ipv4Addr::LOCALHOST.into(), port)
-        } else {
-            bind(Ipv6Addr::UNSPECIFIED.into(), port).or_else(|_| bind(Ipv4Addr::UNSPECIFIED.into(), port))
-        }?;
+        let listener = listen_on(port, local_only)?;
         let port = listener.local_addr()?.port();
         let _ = self.port.set(port);
         log::write(format!("Atendiendo en el puerto {port}."));
@@ -395,4 +445,8 @@ impl DiscoveryHandler for Beacon {
     fn on_hint(&self, _: Hint) {}
 
     fn on_bye(&self, _: &str) {}
+
+    fn looks_for_others(&self) -> bool {
+        false
+    }
 }

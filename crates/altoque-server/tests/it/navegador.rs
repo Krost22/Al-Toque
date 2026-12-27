@@ -192,6 +192,14 @@ async fn subir_ordenar_y_borrar_desde_el_panel() {
     assert_eq!(modified.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(), 1_700_000_000_000);
     // Repetido: pregunta, reemplaza (guardando lo anterior) o deja los dos.
     assert_eq!(session.upload(&id, "Gu%C3%ADas/uno.txt", "", b"dos").json()["error"], "exists");
+    // Quien repite una subida porque se le cortó sabe que ya había llegado, y no se confunde con otro parecido.
+    let again = |query: &str, body: &[u8]| session.upload(&id, "Gu%C3%ADas/uno.txt", query, body).json()["detail"].clone();
+    assert_eq!(again("modified=1700000000000", b"uno"), "same");
+    assert_eq!(again("modified=1700000000000", b"tres"), Value::Null);
+    assert_eq!(again("modified=1700000009000", b"uno"), Value::Null);
+    let check = json!({ "path": "Guías/uno.txt", "size": 3, "modified": 1_700_000_000_000_u64, "conflict": "ask" });
+    let check = session.post(&format!("/api/admin/stores/{id}/check"), &check);
+    assert_eq!((check.status, &check.json()["detail"]), (StatusCode::CONFLICT, &json!("same")));
     assert_eq!(session.upload(&id, "Gu%C3%ADas/uno.txt", "conflict=rename", b"dos").json()["name"], "uno (1).txt");
     assert_eq!(session.upload(&id, "Gu%C3%ADas/uno.txt", "conflict=replace", b"tres").status, StatusCode::OK);
     assert_eq!(std::fs::read(root.join("Guías/uno.txt")).unwrap(), b"tres");
@@ -324,11 +332,38 @@ async fn zip_y_miniaturas() {
     zip.by_name("Viaje/día 2.txt").unwrap().read_to_string(&mut text).unwrap();
     assert_eq!(text, "Viaje/día 2.txt");
 
+    // Dos con el mismo nombre en carpetas distintas: antes el ZIP se quedaba ahí, sin el segundo ni los siguientes.
+    let repeated = hub.store("Planos", false, &["a/plano.dwg", "b/plano.dwg", "c/otro.dwg"]).await;
+    let body = "paths=%5B%22a%2Fplano.dwg%22%2C%22b%2Fplano.dwg%22%2C%22c%2Fotro.dwg%22%5D".as_bytes().to_vec();
+    let reply = hub.request(Method::POST, &hub.url(&format!("/api/stores/{repeated}/zip")), &form, body);
+    let zip = zip::ZipArchive::new(std::io::Cursor::new(reply.body)).unwrap();
+    let inside: Vec<_> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+    assert_eq!(inside, ["plano.dwg", "plano (2).dwg", "otro.dwg"]);
+
     let thumb = hub.get(&format!("/api/stores/{id}/thumb/foto.png"));
     assert_eq!((thumb.status, thumb.header("content-type")), (StatusCode::OK, "image/jpeg"));
     let small = image::load_from_memory(&thumb.body).unwrap();
     assert_eq!((small.width(), small.height()), (360, 240));
     assert_eq!(hub.get(&format!("/api/stores/{id}/thumb/suelto.txt")).status, StatusCode::NOT_FOUND);
+}
+
+/// El navegador sigue una descarga cortada desde donde quedó. Si mientras tanto cambiaron el archivo, tiene que empezar otra vez.
+#[tokio::test(flavor = "multi_thread")]
+async fn seguir_una_descarga_no_mezcla_dos_versiones() {
+    let hub = TestHub::new();
+    let id = hub.store("Fotos", false, &["plano.dwg"]).await;
+    let (path, url) = (hub.root(&id).join("plano.dwg"), hub.url(&format!("/api/stores/{id}/raw/plano.dwg?download=true")));
+    let first = hub.request(Method::GET, &url, &[], vec![]);
+    let since = first.header("last-modified").to_owned();
+    let resume = || hub.request(Method::GET, &url, &[("range", "bytes=4-"), ("if-range", &since)], vec![]);
+    let rest = resume();
+    assert_eq!((rest.status, rest.text().as_str()), (StatusCode::PARTIAL_CONTENT, "o.dwg"));
+    std::fs::write(&path, "OTRO.dwgg").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+    let whole = resume();
+    assert_eq!((whole.status, whole.text().as_str()), (StatusCode::OK, "OTRO.dwgg"));
+    assert_eq!(whole.header("content-length"), "9");
 }
 
 #[tokio::test(flavor = "multi_thread")]

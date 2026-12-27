@@ -7,7 +7,7 @@ use std::path::Path;
 
 use altoque_core::hub::api::{SelectedFile, SortBy, StoreItem, StorePage, StoreQuery};
 use altoque_core::info::PART_EXTENSION;
-use altoque_core::transfer::kinds;
+use altoque_core::transfer::{kinds, names};
 use altoque_core::{text, thumbs};
 use chrono::{DateTime, Utc};
 
@@ -184,27 +184,39 @@ impl Index {
 
     /// Los archivos que hay en lo elegido, con la ruta con que se guardan: parte de lo elegido, no de la raíz del almacén.
     pub fn select(&self, paths: &[String]) -> Vec<SelectedFile> {
-        let mut files = BTreeMap::new();
-        for chosen in paths {
-            let Some(entry) = self.entries.get(chosen) else { continue };
-            let skip = chosen.rfind('/').map_or(0, |i| i + 1);
-            let mut add = |path: &str, entry: &Entry| {
-                let file = SelectedFile {
-                    path: path.to_owned(),
-                    save: path[skip..].to_owned(),
-                    size: entry.size,
-                    modified: entry.modified,
-                };
-                files.entry(path.to_owned()).or_insert(file);
+        let chosen: BTreeSet<_> = paths.iter().map(String::as_str).collect();
+        let is_inside = |path: &str| path.match_indices('/').any(|(end, _)| chosen.contains(&path[..end]));
+        let (mut files, mut taken) = (Vec::new(), HashMap::new());
+        for &path in chosen.iter().filter(|path| !is_inside(path)) {
+            let Some(entry) = self.entries.get(path) else { continue };
+            let name = free_name(&mut taken, path.rsplit('/').next().unwrap_or(path), !entry.dir);
+            let mut add = |file: &str, entry: &Entry| {
+                let save = format!("{name}{}", &file[path.len()..]);
+                files.push(SelectedFile { path: file.to_owned(), save, size: entry.size, modified: entry.modified });
             };
             if entry.dir {
-                self.under(chosen).filter(|(_, e)| !e.dir).for_each(|(path, entry)| add(path, entry));
+                self.under(path).filter(|(_, e)| !e.dir).for_each(|(file, entry)| add(file, entry));
             } else {
-                add(chosen, entry);
+                add(path, entry);
             }
         }
-        files.into_values().collect()
+        files
     }
+}
+
+/// Lo que se elige al buscar puede llamarse igual en carpetas distintas: el segundo se guarda como «foto (2).jpg». `taken`: los
+/// nombres que ya se usaron y hasta qué número llegó cada uno.
+fn free_name(taken: &mut HashMap<String, usize>, name: &str, is_file: bool) -> String {
+    // Se pueden guardar en Windows, que no distingue mayúsculas.
+    let key = |name: &str| names::fold_case(name, true);
+    let mut free = name.to_owned();
+    while taken.contains_key(&key(&free)) {
+        let last = taken.entry(key(name)).or_insert(1);
+        *last += 1;
+        free = names::numbered(name, *last, is_file);
+    }
+    taken.insert(key(&free), 1);
+    free
 }
 
 fn name_key(entry: &Entry) -> &str {
@@ -285,8 +297,37 @@ mod tests {
             index(&["a/b/uno.bin", "a/dos.bin", ".oculto", "a/x.altoque-part", "Thumbs.db", ".altoque-papelera/1/borrado.txt"]);
         assert_eq!(index.entries.keys().collect::<Vec<_>>(), ["a", "a/b", "a/b/uno.bin", "a/dos.bin"]);
         assert_eq!((index.files, index.entries["a"].files, index.entries["a"].size), (2, 2, 11 + 9));
-        let chosen = index.select(&["a/b".into(), "a/b/uno.bin".into(), "no-existe".into()]);
-        assert_eq!(chosen.iter().map(|f| (f.path.as_str(), f.save.as_str())).collect::<Vec<_>>(), [("a/b/uno.bin", "b/uno.bin")]);
+        assert_eq!(select(&index, &["a/b", "a/b/uno.bin", "no-existe"]), [("a/b/uno.bin".into(), "b/uno.bin".into())]);
+    }
+
+    fn select(index: &Index, paths: &[&str]) -> Vec<(String, String)> {
+        let paths: Vec<_> = paths.iter().map(|p| (*p).to_owned()).collect();
+        index.select(&paths).into_iter().map(|f| (f.path, f.save)).collect()
+    }
+
+    /// Al buscar se eligen juntos archivos de carpetas distintas.
+    #[test]
+    fn dos_con_el_mismo_nombre_no_se_pisan() {
+        let (_dir, index) =
+            index(&["2025/fotos/1.jpg", "2026/fotos/1.jpg", "a/plano.dwg", "b/PLANO.dwg", "c/plano.dwg", "d/plano (2).dwg"]);
+        let saved = |paths: &[&str]| select(&index, paths).into_iter().map(|(_, save)| save).collect::<Vec<_>>();
+        assert_eq!(saved(&["a/plano.dwg", "b/PLANO.dwg", "c/plano.dwg"]), ["plano.dwg", "PLANO (2).dwg", "plano (3).dwg"]);
+        assert_eq!(
+            saved(&["d/plano (2).dwg", "a/plano.dwg", "c/plano.dwg"]),
+            ["plano.dwg", "plano (2).dwg", "plano (2) (2).dwg"]
+        );
+        // Dos carpetas distintas no se mezclan en una.
+        assert_eq!(saved(&["2025/fotos", "2026/fotos"]), ["fotos/1.jpg", "fotos (2)/1.jpg"]);
+        // Lo que ya va dentro de una carpeta elegida no va dos veces, se elija en el orden que sea.
+        assert_eq!(saved(&["2025/fotos/1.jpg", "2025", "2025/fotos"]), ["2025/fotos/1.jpg"]);
+    }
+
+    /// Miles que se llaman igual, como los «desktop.ini» o «Sin título.pdf» de cada carpeta.
+    #[test]
+    fn miles_con_el_mismo_nombre() {
+        let mut taken = HashMap::new();
+        let names: BTreeSet<_> = (0..50_000).map(|_| free_name(&mut taken, "Sin título.pdf", true)).collect();
+        assert!(names.len() == 50_000 && names.contains("Sin título (50000).pdf"));
     }
 
     #[test]

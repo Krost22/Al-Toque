@@ -8,6 +8,7 @@ import { Button, Field } from '/comun/widgets.js';
 import { dragWindow, tell } from './bridge.js';
 import { Hide } from './header.js';
 import { phone } from './host.js';
+import { StartedApart } from './notice.js';
 import { go } from './route.js';
 import { AvatarSheet } from './settings.js';
 
@@ -41,6 +42,7 @@ export function Welcome({ mine, named }) {
   };
   return html`<header class="top page-top slim" onMouseDown=${dragWindow}><span class="grow" /><${Hide} /></header>
     <main class="scroll welcome" data-unsaved=${name === mine.name ? undefined : ''}>
+      ${mine.settings.startedApart && html`<${StartedApart} />`}
       ${!named
         ? html`<${Chasqui} state="attentive" size="148" />
             <h1>${t('Hola, soy Chasqui', "Hi, I'm Chasqui")}</h1>

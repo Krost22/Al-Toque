@@ -81,6 +81,8 @@ struct State {
     release: Option<Release>,
     ready: Option<Box<dyn Ready>>,
     checked: Option<SystemTime>,
+    /// La última descarga no terminó: se prueba otra vez sin esperar a la próxima vuelta.
+    stumbled: bool,
     just_updated: bool,
 }
 
@@ -133,7 +135,7 @@ impl Updates {
 
     fn is_due(&self) -> bool {
         let state = self.state.lock();
-        let wait = if state.step == Step::Failed { RETRY_EVERY } else { CHECK_EVERY };
+        let wait = if state.step == Step::Failed || state.stumbled { RETRY_EVERY } else { CHECK_EVERY };
         state.ready.is_none() && state.checked.is_none_or(|at| at.elapsed().is_ok_and(|passed| passed >= wait))
     }
 
@@ -211,7 +213,10 @@ impl Updates {
         self.set(on, Step::Checking);
         let releases = self.releases.clone();
         let found = in_background(move || releases.latest()).await;
-        self.state.lock().checked = Some(SystemTime::now());
+        {
+            let mut state = self.state.lock();
+            (state.checked, state.stumbled) = (Some(SystemTime::now()), false);
+        }
         let step = match found {
             Ok(release) => {
                 let newer = release.filter(|r| r.is_newer_than(info::VERSION));
@@ -251,6 +256,7 @@ impl Updates {
             }
             Err(error) => {
                 log::write(format!("No se pudo descargar la versión {version}: {error}"));
+                self.state.lock().stumbled = true;
                 self.set(on, Step::Available);
                 Err(error)
             }

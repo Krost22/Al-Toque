@@ -1,5 +1,6 @@
 //! Tramas sobre un flujo TLS: `[u32 longitud][u8 tipo][contenido]`, con límites estrictos por tipo.
 
+use std::io;
 use std::time::Duration;
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -11,7 +12,14 @@ use crate::portraits;
 pub const HEADER_SIZE: usize = 5;
 pub const MAX_CHUNK: usize = 1 << 20;
 const MAX_CONTROL: usize = 1 << 20;
-const MAX_OFFER: usize = 16 << 20;
+/// La de un envío con todos los archivos que se admiten, con nombres largos.
+const MAX_OFFER: usize = 64 << 20;
+/// Un permiso por archivo.
+const MAX_DECISION: usize = 16 << 20;
+/// Lo que admiten las versiones sin [`MANY`](super::messages::caps::MANY), y lo que se le lee a quien no es compañero.
+pub const COMMON_OFFER: usize = 16 << 20;
+/// Una trama grande tiene, además de su plazo, lo que tarda en llegar por la red más lenta que se espera (bytes por segundo).
+const SLOWEST: usize = 128 << 10;
 
 /// Tipo de trama. Cualquier valor desconocido cierra la conexión.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +32,8 @@ pub enum FrameType {
     Chunk = 5,
     FileEnd = 7,
     FileResult = 8,
+    /// Solo hacia quien anuncia `queue`.
+    Queued = 9,
     Cancel = 11,
     Error = 12,
     Bye = 13,
@@ -41,10 +51,12 @@ pub enum FrameType {
     PortraitIs = 35,
     PortraitAsk = 36,
     Portrait = 37,
+    /// Solo hacia quien anuncia `callback`.
+    CallMe = 38,
 }
 
 impl FrameType {
-    const ALL: [Self; 22] = [
+    const ALL: [Self; 24] = [
         Self::Hello,
         Self::Offer,
         Self::Decision,
@@ -52,6 +64,7 @@ impl FrameType {
         Self::Chunk,
         Self::FileEnd,
         Self::FileResult,
+        Self::Queued,
         Self::Cancel,
         Self::Error,
         Self::Bye,
@@ -67,6 +80,7 @@ impl FrameType {
         Self::PortraitIs,
         Self::PortraitAsk,
         Self::Portrait,
+        Self::CallMe,
     ];
 
     fn from_byte(byte: u8) -> Option<Self> {
@@ -76,6 +90,7 @@ impl FrameType {
     fn max_payload(self) -> usize {
         match self {
             Self::Offer => MAX_OFFER,
+            Self::Decision => MAX_DECISION,
             Self::Chunk => MAX_CHUNK,
             Self::Portrait => portraits::MAX_BYTES,
             _ => MAX_CONTROL,
@@ -95,30 +110,48 @@ impl Frame {
     }
 }
 
-pub struct FrameReader<R>(pub R);
+pub struct FrameReader<R> {
+    from: R,
+    max_offer: usize,
+}
 
 impl<R: AsyncRead + Unpin> FrameReader<R> {
+    pub fn new(from: R) -> Self {
+        Self { from, max_offer: COMMON_OFFER }
+    }
+
+    /// De un compañero se lee una oferta de las más grandes. La de cualquier otro ocuparía demasiada memoria para nada.
+    pub fn allow_huge_offers(&mut self) {
+        self.max_offer = MAX_OFFER;
+    }
+
     /// Lee la siguiente trama en `payload` (que se reutiliza); `None` si el otro lado cerró limpiamente entre tramas.
     pub async fn read_into(&mut self, payload: &mut Vec<u8>, timeout: Duration) -> Result<Option<FrameType>> {
         payload.clear();
-        let read = async {
-            let mut header = [0u8; HEADER_SIZE];
-            let first = self.0.read(&mut header).await.map_err(|_| Error::Closed)?;
-            if first == 0 {
-                return Ok(None);
+        let mut header = [0u8; HEADER_SIZE];
+        let starting = async {
+            let first = self.from.read(&mut header).await?;
+            if first > 0 {
+                self.from.read_exact(&mut header[first..]).await?;
             }
-            self.0.read_exact(&mut header[first..]).await.map_err(|_| Error::Closed)?;
-            let kind = FrameType::from_byte(header[4])
-                .ok_or_else(|| Error::protocol(format!("tipo de trama desconocido: {}", header[4])))?;
-            let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
-            if length > kind.max_payload() {
-                return Err(Error::protocol(format!("{kind:?}: trama demasiado grande ({length} bytes)")));
-            }
-            payload.reserve(length);
-            let got = (&mut self.0).take(length as u64).read_to_end(payload).await.map_err(|_| Error::Closed)?;
-            if got < length { Err(Error::Closed) } else { Ok(Some(kind)) }
+            io::Result::Ok(first > 0)
         };
-        tokio::time::timeout(timeout, read).await.map_err(|_| Error::Timeout)?
+        if !tokio::time::timeout(timeout, starting).await.map_err(|_| Error::Timeout)?.map_err(|_| Error::Closed)? {
+            return Ok(None);
+        }
+        let kind = FrameType::from_byte(header[4])
+            .ok_or_else(|| Error::protocol(format!("tipo de trama desconocido: {}", header[4])))?;
+        let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let most = if kind == FrameType::Offer { self.max_offer } else { kind.max_payload() };
+        if length > most {
+            return Err(Error::protocol(format!("{kind:?}: trama demasiado grande ({length} bytes)")));
+        }
+        payload.reserve(length);
+        let patience = timeout.saturating_add(Duration::from_secs((length / SLOWEST) as u64));
+        let mut body = (&mut self.from).take(length as u64);
+        let got = tokio::time::timeout(patience, body.read_to_end(payload)).await.map_err(|_| Error::Timeout)?;
+        let got = got.map_err(|_| Error::Closed)?;
+        if got < length { Err(Error::Closed) } else { Ok(Some(kind)) }
     }
 
     pub async fn read_or_end(&mut self, timeout: Duration) -> Result<Option<Frame>> {

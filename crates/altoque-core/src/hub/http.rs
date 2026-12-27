@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode, header};
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::client::conn::http1::{self, SendRequest};
 use hyper_util::rt::TokioIo;
@@ -21,7 +21,8 @@ use crate::protocol::{dial, tls};
 use crate::security::{DeviceIdentity, keys};
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_JSON: usize = 8 << 20;
+/// La lista de un almacén con todos los archivos que caben en una descarga.
+const MAX_JSON: usize = 64 << 20;
 const MAX_IDLE: usize = 6;
 
 /// A qué servidor se le habla: su dirección y el deviceId que tiene que corresponder a su clave.
@@ -87,6 +88,9 @@ impl HubHttp {
             StatusCode::NOT_FOUND => Err(Error::code(codes::GONE)),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::code(codes::POLICY)),
             StatusCode::TOO_MANY_REQUESTS => Err(Error::code(codes::RATE_LIMITED)),
+            StatusCode::PAYLOAD_TOO_LARGE => Err(Error::code(codes::TOO_LARGE)),
+            // Se pidió seguir desde más allá del final: ahora es más corto.
+            StatusCode::RANGE_NOT_SATISFIABLE => Err(Error::code(codes::SOURCE_CHANGED)),
             status => Err(Error::with(codes::PROTOCOL, format!("el servidor respondió {status}"))),
         }
     }
@@ -128,10 +132,16 @@ fn request(method: Method, path: &str, json: Option<Vec<u8>>) -> Result<Request<
 }
 
 async fn read_json<T: DeserializeOwned>(response: Response<Incoming>) -> Result<T> {
-    let body =
-        timeout(RESPONSE_TIMEOUT, Limited::new(response.into_body(), MAX_JSON).collect()).await.map_err(|_| Error::Timeout)?;
-    let bytes = body.map_err(|_| Error::Closed)?.to_bytes();
-    serde_json::from_slice(&bytes).map_err(|e| Error::protocol(e.to_string()))
+    let mut body = response.into_body();
+    let mut json = Vec::new();
+    // El plazo es por trozo: una lista larga por una red lenta tarda, pero va llegando.
+    while let Some(chunk) = next_chunk(&mut body, RESPONSE_TIMEOUT).await? {
+        if json.len() + chunk.len() > MAX_JSON {
+            return Err(Error::code(codes::TOO_LARGE));
+        }
+        json.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&json).map_err(|e| Error::protocol(e.to_string()))
 }
 
 /// El siguiente trozo del cuerpo; `None` al terminar.

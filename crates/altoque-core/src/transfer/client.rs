@@ -1,13 +1,15 @@
 //! Lado emisor: oferta, espera la decisión y envía los archivos por 1 a 4 conexiones de datos.
 //!
 //! Con un compañero de confianza que sabe reanudar, un corte de red (cambio de Wi-Fi, suspensión) no termina el envío: se
-//! reconecta solo —en la dirección nueva, si cambió— y cada archivo sigue desde donde quedó.
+//! reconecta solo —en la dirección nueva, si cambió— y cada archivo sigue desde donde quedó. Tampoco lo termina que esté ocupado con
+//! otros: se espera en la fila hasta que toque.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::net::SocketAddrV4;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc as sync_mpsc;
 use std::time::{Duration, Instant};
 
@@ -17,11 +19,12 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio::task::{JoinSet, spawn_blocking};
 
+use super::names::{self, Rules};
 use super::server::OFFER_TIMEOUT;
-use super::{Manifest, OutgoingFile, TransferInfo, TransferState, lent};
+use super::{COMMON_FILES, Manifest, OutgoingFile, TransferInfo, TransferState, lent};
 use crate::discovery::code::ConnectionCode;
 use crate::error::{Code, ConnectFailure, Error, Result, codes, known_code};
-use crate::protocol::frames::{self, HEADER_SIZE, MAX_CHUNK};
+use crate::protocol::frames::{self, COMMON_OFFER, HEADER_SIZE, MAX_CHUNK};
 use crate::protocol::messages::{
     Decision, DecisionResult, ErrorMessage, Farewell, FileEnd, FileResult, Hello, Offer, StreamOpen, caps, purposes,
 };
@@ -31,6 +34,10 @@ use crate::shared::Shared;
 use crate::text;
 
 const DECISION_TIMEOUT: Duration = OFFER_TIMEOUT.saturating_add(Duration::from_secs(15));
+/// Quien está en la fila del otro equipo recibe un aviso cada 30 segundos: si faltan varios, se cortó.
+const QUEUED_TIMEOUT: Duration = Duration::from_secs(90);
+/// Cada cuánto se vuelve a llamar a quien está ocupado y no sabe hacer fila. Admite 60 llamadas por minuto.
+const CALL_AGAIN: Duration = Duration::from_millis(2500);
 /// Un disco lento puede tardar en confirmar el último archivo; si el otro equipo se cae, el corte se nota mucho antes.
 const RESULTS_TIMEOUT: Duration = Duration::from_secs(900);
 const FOREVER: Duration = Duration::from_secs(86_400);
@@ -61,6 +68,8 @@ pub type Relocate = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<Target>> 
 
 pub struct TransferClient {
     shared: Arc<Shared>,
+    /// Los envíos que esperan por un compañero ocupado se turnan para llamarlo.
+    lines: Mutex<HashMap<Vec<u8>, Arc<tokio::sync::Mutex<()>>>>,
     /// Solo para pruebas: esperas de reconexión y una pausa por bloque.
     #[doc(hidden)]
     pub reconnect_delays: Mutex<Vec<Duration>>,
@@ -88,21 +97,25 @@ const MAX_MARKS: usize = 1024;
 struct Progress {
     info: Arc<TransferInfo>,
     manifest: Arc<Manifest>,
-    /// Resultado de cada archivo ya confirmado por el receptor, para no contarlo dos veces al reanudar.
-    results: Mutex<HashMap<String, bool>>,
+    /// Los que el receptor ya confirmó, para no contarlos dos veces al reanudar.
+    results: Mutex<HashSet<String>>,
     checkpoints: Mutex<HashMap<String, Checkpoints>>,
-    last_error: Mutex<Option<Code>>,
+    /// Por qué no salió entero alguno: aquí se sabe, y el receptor solo ve que se interrumpió.
+    problems: Mutex<HashMap<String, &'static str>>,
 }
 
 impl Progress {
     fn record(&self, file_id: &str, ok: bool, error: Option<Code>) {
         self.checkpoints.lock().remove(file_id);
-        if self.results.lock().insert(file_id.to_owned(), ok).is_none() {
-            self.info.file_done(ok, None);
+        if !self.results.lock().insert(file_id.to_owned()) {
+            return;
         }
-        if !ok {
-            *self.last_error.lock() = Some(error.unwrap_or(Code::Borrowed(codes::IO)));
+        if ok {
+            return self.info.file_done(None);
         }
+        let name = self.manifest.files.get(file_id).map_or("", OutgoingFile::name);
+        let why = self.problems.lock().remove(file_id).map(Code::Borrowed).or(error);
+        self.info.file_lost(name, why.unwrap_or(Code::Borrowed(codes::IO)));
     }
 
     /// Lo que hay que enviar según la decisión. Al reanudar, lo ya terminado se cuenta (una sola vez) y lo demás sigue desde
@@ -131,6 +144,7 @@ impl TransferClient {
     pub fn new(shared: Arc<Shared>) -> Self {
         Self {
             shared,
+            lines: Mutex::default(),
             reconnect_delays: Mutex::new(RECONNECT_DELAYS.map(Duration::from_secs).to_vec()),
             chunk_delay: Mutex::new(Duration::ZERO),
         }
@@ -145,8 +159,8 @@ impl TransferClient {
         let control = control.into_inner();
         let in_sight = || info.details().peer_id.and_then(|id| self.shared.peers.resolve(&id)).is_some_and(|(_, online)| online);
         let (state, error) = match result {
-            Ok(last_error) => {
-                info.finish(last_error);
+            Ok(()) => {
+                info.finish();
                 (info.state(), None)
             }
             Err(Error::Cancelled) => {
@@ -193,9 +207,9 @@ impl TransferClient {
         info: &Arc<TransferInfo>,
         relocate: Option<Relocate>,
         control: &Mutex<Option<Arc<PeerConnection>>>,
-    ) -> Result<Option<Code>> {
+    ) -> Result<()> {
         info.advance(TransferState::Connecting);
-        let mut conn = self.connect(&target, None).await?;
+        let mut conn = self.connect(&target, None, None).await?;
         *control.lock() = Some(conn.clone());
         let trusted = self.shared.trust.is_trusted_key(&conn.remote_key);
         let hello = self.greet(&conn, &target).await?;
@@ -212,42 +226,61 @@ impl TransferClient {
         if let Err(broken) = self.shared.rules().check(&conn.remote_id, files) {
             return Err(Error::with(codes::RULES, serde_json::to_string(&broken).unwrap_or_default()));
         }
-        conn.send(FrameType::Offer, &manifest.offer).await?;
-        info.edit(|d| d.accept_deadline = Some(Utc::now() + OFFER_TIMEOUT));
-        info.advance(TransferState::WaitingForAccept);
-        let decision = read_decision(&conn, &manifest.offer).await?;
+        let can_resume = trusted && hello.has(caps::RESUME);
+        let (offered, frame) = {
+            let manifest = manifest.clone();
+            run_blocking(move || adapt(&manifest.offer, &hello, trusted)).await?
+        };
+        let session = manifest.offer.session_id.clone();
+        let mut call = Call { info, relocate: relocate.as_ref(), control, key: conn.remote_key.clone(), session, frame };
+
+        conn.send_encoded(&call.frame).await?;
+        wait_for_answer(info);
+        let mut waited = false;
+        let decision = match read_decision(&conn, &call.session, info).await {
+            // Está con otros envíos. A quien no es compañero no se le insiste.
+            Err(error) if trusted && (is_busy(&error) || (info.state() == TransferState::Queued && is_cut(&error, info))) => {
+                waited = true;
+                let decision;
+                (conn, decision, target) = self.call_again(&call, target, error).await?;
+                decision
+            }
+            answer => answer?,
+        };
 
         let progress = Arc::new(Progress {
             info: info.clone(),
             manifest,
             results: Mutex::default(),
             checkpoints: Mutex::default(),
-            last_error: Mutex::new(None),
+            problems: Mutex::default(),
         });
-        let mut jobs = progress.jobs(decision, false)?;
+        let mut jobs = progress.jobs(decision, waited)?;
         let sizes: HashMap<_, _> = jobs.iter().map(|j| (j.file.id.clone(), j.file.size)).collect();
+        let unreadable = &progress.manifest.unreadable;
         info.edit(|d| {
             d.total_bytes = sizes.values().sum();
-            d.file_count = sizes.len();
+            d.file_count = sizes.len() + unreadable.len();
         });
+        unreadable.iter().for_each(|name| info.file_lost(name, Code::Borrowed(codes::UNREADABLE)));
         info.advance(TransferState::Transferring);
 
-        let can_resume = trusted && hello.has(caps::RESUME);
+        if can_resume {
+            let offer = Offer { resume: Some(true), ..offered };
+            call.frame = run_blocking(move || encoded(&offer)).await?;
+        }
         let mut resumes = 0;
         while !jobs.is_empty() {
             match self.run_jobs(&conn, &target, jobs, &progress).await {
                 Ok(()) => break,
                 Err(error) if can_resume && resumes < MAX_RESUMES && error.is_connection_loss() => {
                     resumes += 1;
-                    info.advance(TransferState::Reconnecting);
-                    let key = conn.remote_key.clone();
                     conn.abort();
                     let decision;
-                    (conn, decision, target) = self.reconnect(target, relocate.as_ref(), key, &progress.manifest.offer).await?;
-                    *control.lock() = Some(conn.clone());
+                    (conn, decision, target) = self.call_again(&call, target, error).await?;
                     jobs = progress.jobs(decision, true)?;
                     // Lo que el receptor ya tiene (algo pudo perderse en vuelo al cortarse).
-                    let done: i64 = progress.results.lock().keys().filter_map(|id| sizes.get(id)).sum();
+                    let done: i64 = progress.results.lock().iter().filter_map(|id| sizes.get(id)).sum();
                     info.set_transferred(done + jobs.iter().map(|j| j.offset).sum::<i64>());
                     info.advance(TransferState::Transferring);
                 }
@@ -255,8 +288,7 @@ impl TransferClient {
             }
         }
         conn.try_send(FrameType::Bye, &Farewell::default()).await;
-        let last_error = progress.last_error.lock().clone();
-        Ok(last_error)
+        Ok(())
     }
 
     async fn greet(&self, conn: &PeerConnection, target: &Target) -> Result<Hello> {
@@ -271,10 +303,20 @@ impl TransferClient {
         }
         let hello: Hello = frame.parse()?;
         self.shared.peer_verified(&conn.remote_id, Some(target.addr), &hello);
+        conn.calls_back.store(hello.has(caps::CALLBACK), Ordering::Relaxed);
         Ok(hello)
     }
 
-    async fn connect(&self, target: &Target, expected_key: Option<Vec<u8>>) -> Result<Arc<PeerConnection>> {
+    /// `control`: la conexión del envío, si ya la hay.
+    async fn connect(
+        &self,
+        target: &Target,
+        expected_key: Option<Vec<u8>>,
+        control: Option<&PeerConnection>,
+    ) -> Result<Arc<PeerConnection>> {
+        let key = expected_key.as_ref().or(target.pinned_key.as_ref());
+        let peer = key.map(|key| keys::device_id(key)).or_else(|| target.expected_id.clone());
+        let peer = peer.or_else(|| self.shared.peers.caller_at(*target.addr.ip()));
         let target_check = target.clone();
         let own_id = self.shared.identity.device_id.clone();
         let accept = Arc::new(move |key: &[u8]| {
@@ -286,41 +328,62 @@ impl TransferClient {
                 && target_check.expected_id.as_ref().is_none_or(|expected| *expected == id)
                 && target_check.code.as_ref().is_none_or(|code| code.matches(&sha256(key)))
         });
-        PeerConnection::connect(target.addr.into(), &self.shared.identity, accept).await.map(Arc::new)
+        let through = control.filter(|control| control.calls_back.load(Ordering::Relaxed));
+        self.shared.reach(target.addr, peer.as_deref(), accept, through).await
     }
 
-    /// Tras un corte: espera, busca la dirección actual del compañero (pudo cambiar de red) y le ofrece retomar la misma
-    /// sesión. Reintenta unos minutos; si no vuelve, el envío falla como "no se pudo conectar".
-    async fn reconnect(
+    /// Vuelve a llamar a un compañero hasta que conteste, con la misma oferta. Si está ocupado se le espera lo que haga falta. Si se
+    /// cortó, se busca su dirección actual (pudo cambiar de red) y se insiste unos minutos: si no vuelve, el envío falla como "no se
+    /// pudo conectar".
+    async fn call_again(
         &self,
-        target: Target,
-        relocate: Option<&Relocate>,
-        key: Vec<u8>,
-        offer: &Offer,
+        call: &Call<'_>,
+        mut target: Target,
+        mut why: Error,
     ) -> Result<(Arc<PeerConnection>, Decision, Target)> {
-        let offer = Offer { resume: Some(true), ..offer.clone() };
         let delays = self.reconnect_delays.lock().clone();
-        for delay in delays {
-            tokio::time::sleep(delay).await;
-            let current = match relocate {
-                Some(relocate) => relocate().await.unwrap_or_else(|| target.clone()),
-                None => target.clone(),
-            };
+        let mut cuts = 0;
+        let mut turn = None;
+        loop {
+            // La conexión de antes ya no sirve ni para avisar que se cancela.
+            call.control.lock().take();
+            if is_busy(&why) {
+                cuts = 0;
+                call.info.edit(|d| d.accept_deadline = None);
+                call.info.advance(TransferState::Queued);
+                if turn.is_none() {
+                    // De los que esperan por él, solo llama el primero.
+                    let line = self.lines.lock().entry(call.key.clone()).or_default().clone();
+                    turn = Some(line.lock_owned().await);
+                }
+                tokio::time::sleep(CALL_AGAIN).await;
+            } else {
+                // Que los demás de la fila no esperen a que este se rinda para saberlo.
+                turn = None;
+                call.info.advance(TransferState::Reconnecting);
+                let delay = delays.get(cuts).ok_or_else(|| Error::with(codes::UNREACHABLE, "No volvió la conexión."))?;
+                cuts += 1;
+                tokio::time::sleep(*delay).await;
+                if let Some(relocate) = call.relocate
+                    && let Some(found) = relocate().await
+                {
+                    target = found;
+                }
+            }
             let attempt = async {
-                let conn = self.connect(&current, Some(key.clone())).await?;
-                self.greet(&conn, &current).await?;
-                conn.send(FrameType::Offer, &offer).await?;
-                let decision = read_decision(&conn, &offer).await?;
+                let conn = self.connect(&target, Some(call.key.clone()), None).await?;
+                *call.control.lock() = Some(conn.clone());
+                self.greet(&conn, &target).await?;
+                conn.send_encoded(&call.frame).await?;
+                let decision = read_decision(&conn, &call.session, call.info).await?;
                 Ok((conn, decision))
             };
-            match attempt.await {
-                Ok((conn, decision)) => return Ok((conn, decision, current)),
-                Err(Error::Connect(_)) => {}
-                Err(error) if error.is_connection_loss() || error.to_code() == codes::POLICY => {}
+            why = match attempt.await {
+                Ok((conn, decision)) => return Ok((conn, decision, target)),
+                Err(error) if is_busy(&error) || is_cut(&error, call.info) => error,
                 Err(error) => return Err(error),
-            }
+            };
         }
-        Err(Error::with(codes::UNREACHABLE, "No volvió la conexión."))
     }
 
     /// Envía la lista por 1 a 4 conexiones de datos. La primera falla corta las demás.
@@ -335,7 +398,7 @@ impl TransferClient {
         let queue = Arc::new(Mutex::new(jobs));
         let mut running = JoinSet::new();
         for _ in 0..workers {
-            let conn = self.connect(target, Some(control.remote_key.clone())).await?;
+            let conn = self.connect(target, Some(control.remote_key.clone()), Some(control)).await?;
             running.spawn(send_files(conn, queue.clone(), progress.clone(), *self.chunk_delay.lock()));
         }
         settle(running, watch_control(control, &progress.info)).await
@@ -343,7 +406,7 @@ impl TransferClient {
 
     /// Comprueba que el puerto responde y devuelve quién contesta (para "Conectar por IP").
     pub async fn probe(&self, target: &Target) -> Result<(String, Hello)> {
-        let conn = self.connect(target, None).await?;
+        let conn = self.connect(target, None, None).await?;
         conn.send(FrameType::Hello, &self.shared.hello(purposes::PROBE)).await?;
         let hello: Hello = conn.expect(Duration::from_secs(5), &[FrameType::Hello]).await?.parse()?;
         self.shared.peer_verified(&conn.remote_id, Some(target.addr), &hello);
@@ -362,14 +425,97 @@ fn remote_error(frame: &Frame) -> Error {
     }
 }
 
-/// La decisión del receptor; un rechazo es un error con su motivo.
-async fn read_decision(conn: &PeerConnection, offer: &Offer) -> Result<Decision> {
-    let frame = conn.expect(DECISION_TIMEOUT, &[FrameType::Decision, FrameType::Error]).await?;
+/// Lo que hace falta para volver a llamar en un mismo envío.
+struct Call<'a> {
+    info: &'a Arc<TransferInfo>,
+    relocate: Option<&'a Relocate>,
+    /// La conexión por la que se avisa si se cancela.
+    control: &'a Mutex<Option<Arc<PeerConnection>>>,
+    key: Vec<u8>,
+    session: String,
+    /// La oferta, ya codificada.
+    frame: Vec<u8>,
+}
+
+/// La oferta como la entiende el otro equipo, y ya codificada. Una versión anterior rechaza el envío entero por un nombre que su
+/// sistema no admite, así que se le manda arreglado; y no le caben tantos archivos.
+fn adapt(offer: &Offer, hello: &Hello, trusted: bool) -> Result<(Offer, Vec<u8>)> {
+    let mut offer = offer.clone();
+    let admits_many = hello.has(caps::MANY);
+    if !admits_many && offer.files.len() > COMMON_FILES {
+        return Err(Error::code(codes::OUTDATED));
+    }
+    if !hello.has(caps::NAMES) {
+        let files: Vec<_> = offer.files.iter().map(|f| f.path.as_str()).collect();
+        let dirs: Vec<_> = offer.dirs.iter().flatten().map(String::as_str).collect();
+        let (names, folders) =
+            names::repair_all(&files, &dirs, Rules::of_older(&hello.os)).map_err(|e| Error::with(codes::TOO_LARGE, e))?;
+        for (file, name) in offer.files.iter_mut().zip(names) {
+            file.path = name.components.join("/");
+        }
+        offer.dirs = offer.dirs.map(|_| folders.iter().map(|parts| parts.join("/")).collect());
+    }
+    let frame = encoded(&offer)?;
+    if frame.len() - HEADER_SIZE > COMMON_OFFER && !(admits_many && trusted) {
+        return Err(Error::code(if admits_many { codes::TOO_LARGE } else { codes::OUTDATED }));
+    }
+    Ok((offer, frame))
+}
+
+fn encoded(offer: &Offer) -> Result<Vec<u8>> {
+    let mut frame = Vec::new();
+    frames::encode(&mut frame, FrameType::Offer, offer)?;
+    Ok(frame)
+}
+
+async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    spawn_blocking(work).await.map_err(|e| Error::with(codes::IO, e.to_string()))?
+}
+
+/// No puede ahora, pero podrá.
+fn is_busy(error: &Error) -> bool {
+    matches!(error, Error::Transfer { code, .. } if matches!(code.as_ref(), codes::BUSY | codes::RATE_LIMITED))
+}
+
+/// Se cortó, o en su dirección ya no está: puede volver. Que nadie haya contestado no es un corte.
+fn is_cut(error: &Error, info: &TransferInfo) -> bool {
+    let unanswered = matches!(error, Error::Timeout) && info.state() == TransferState::WaitingForAccept;
+    !unanswered && (matches!(error, Error::Connect(_)) || error.is_connection_loss() || error.to_code() == codes::POLICY)
+}
+
+fn wait_for_answer(info: &Arc<TransferInfo>) {
+    info.edit(|d| d.accept_deadline = Some(Utc::now() + OFFER_TIMEOUT));
+    info.advance(TransferState::WaitingForAccept);
+}
+
+/// La decisión del receptor; un rechazo es un error con su motivo. En su fila se espera lo que haga falta.
+async fn read_decision(conn: &PeerConnection, session: &str, info: &Arc<TransferInfo>) -> Result<Decision> {
+    /// Al volver a llamar, casi siempre contesta enseguida que sigue ocupado: solo se dice que espera respuesta si es así.
+    const SOON: Duration = Duration::from_secs(1);
+    let mut patience = DECISION_TIMEOUT;
+    let frame = loop {
+        let answer = conn.expect(patience, &[FrameType::Decision, FrameType::Queued, FrameType::Error]);
+        tokio::pin!(answer);
+        let was_busy = info.state() == TransferState::Queued && patience == DECISION_TIMEOUT;
+        let frame = tokio::select! {
+            frame = &mut answer => frame?,
+            () = tokio::time::sleep(SOON), if was_busy => {
+                wait_for_answer(info);
+                answer.await?
+            }
+        };
+        if frame.kind != FrameType::Queued {
+            break frame;
+        }
+        info.edit(|d| d.accept_deadline = None);
+        info.advance(TransferState::Queued);
+        patience = QUEUED_TIMEOUT;
+    };
     if frame.kind == FrameType::Error {
         return Err(remote_error(&frame));
     }
     let decision: Decision = frame.parse()?;
-    if decision.session_id != offer.session_id {
+    if decision.session_id != session {
         return Err(Error::protocol("decisión de otra sesión"));
     }
     if decision.result == DecisionResult::Declined {
@@ -569,7 +715,7 @@ impl Reader {
 
         let mut sent = job.offset;
         while sent < file.size {
-            let Some((reader, hash)) = &mut source else { break };
+            let Ok((reader, hash)) = &mut source else { break };
             let want = (file.size - sent).min(MAX_CHUNK as i64) as usize;
             let due =
                 self.batch.bytes.len() + HEADER_SIZE + want > BATCH_SIZE || self.last_ship.elapsed() > Duration::from_millis(50);
@@ -578,11 +724,12 @@ impl Reader {
             }
             let start = self.batch.bytes.len();
             self.batch.bytes.extend([0; HEADER_SIZE]);
-            let got = reader.take(want as u64).read_to_end(&mut self.batch.bytes).unwrap_or(0);
+            let read = reader.take(want as u64).read_to_end(&mut self.batch.bytes);
+            let got = self.batch.bytes.len() - start - HEADER_SIZE;
             if got == 0 {
                 // Se acortó o dejó de poder leerse mientras se enviaba.
                 self.batch.bytes.truncate(start);
-                source = None;
+                source = Err(if read.is_err() { codes::UNREADABLE } else { codes::SOURCE_CHANGED });
                 break;
             }
             hash.update(&self.batch.bytes[start + HEADER_SIZE..]);
@@ -592,45 +739,54 @@ impl Reader {
             self.mark(file, sent, hash);
         }
         // Creció mientras se enviaba.
-        if let Some((reader, _)) = &mut source
+        if let Ok((reader, _)) = &mut source
             && reader.read(&mut [0]).unwrap_or(0) > 0
         {
-            source = None;
+            source = Err(codes::SOURCE_CHANGED);
         }
         self.batch.data += file.size - sent;
-        let aborted = source.is_none();
-        let sha256 = source.map(|(_, hash)| hash).unwrap_or_default().finalize();
+        let aborted = source.is_err();
+        let hash = match source {
+            Ok((_, hash)) => hash,
+            Err(why) => {
+                self.progress.problems.lock().insert(file.id.clone(), why);
+                Sha256::default()
+            }
+        };
+        let sha256 = hash.finalize();
         let end = FileEnd { file_id: file.id.clone(), size: sent, sha256: hex::encode(sha256), aborted };
         frames::encode(&mut self.batch.bytes, FrameType::FileEnd, &end)?;
         Ok(self.batch.bytes.len() < MAX_CHUNK || self.ship())
     }
 
-    /// Abre el archivo en su posición, con el hash de lo que el receptor ya tiene.
-    fn open(&self, job: &Job) -> Option<(lent::Reader, Sha256)> {
-        let mut file = lent::open(&job.file.local_path).ok()?;
+    /// Abre el archivo en su posición, con el hash de lo que el receptor ya tiene. El error es por qué no se puede mandar.
+    fn open(&self, job: &Job) -> Result<(lent::Reader, Sha256), &'static str> {
+        let unreadable = |e: io::Error| if e.kind() == ErrorKind::NotFound { codes::SOURCE_CHANGED } else { codes::UNREADABLE };
+        let mut file = lent::open(&job.file.local_path).map_err(unreadable)?;
         let modified = file.modified();
         if job.offset == 0 {
             self.progress.checkpoints.lock().insert(job.file.id.clone(), Checkpoints { modified, marks: VecDeque::new() });
-            return Some((file, Sha256::new()));
+            return Ok((file, Sha256::new()));
         }
         let checkpoints = self.progress.checkpoints.lock();
         // Si el archivo cambió entre el corte y ahora, lo que tiene el receptor ya no sirve.
-        let saved = checkpoints.get(&job.file.id).filter(|c| c.modified == modified)?;
+        let saved = checkpoints.get(&job.file.id).filter(|c| c.modified == modified).ok_or(codes::SOURCE_CHANGED)?;
         let hash = saved.marks.iter().find(|(offset, _)| *offset == job.offset).map(|(_, hash)| hash.clone());
         drop(checkpoints);
         let hash = match hash {
             Some(hash) => hash,
             None => {
                 let mut hash = Sha256::new();
-                let copied = std::io::copy(&mut (&mut file).take(job.offset as u64), &mut HashWriter(&mut hash)).ok()?;
+                let copied =
+                    io::copy(&mut (&mut file).take(job.offset as u64), &mut HashWriter(&mut hash)).map_err(unreadable)?;
                 if copied != job.offset as u64 {
-                    return None;
+                    return Err(codes::SOURCE_CHANGED);
                 }
                 hash
             }
         };
-        file.seek(SeekFrom::Start(job.offset as u64)).ok()?;
-        Some((file, hash))
+        file.seek(SeekFrom::Start(job.offset as u64)).map_err(unreadable)?;
+        Ok((file, hash))
     }
 
     fn mark(&self, file: &OutgoingFile, sent: i64, hash: &Sha256) {
@@ -645,13 +801,13 @@ impl Reader {
 
 struct HashWriter<'a>(&'a mut Sha256);
 
-impl std::io::Write for HashWriter<'_> {
-    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+impl io::Write for HashWriter<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         self.0.update(data);
         Ok(data.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }

@@ -1,5 +1,45 @@
 # Novedades
 
+## 0.4.1
+
+Una versión para que nada se pierda por el camino: ni archivos, ni chats, ni compañeros.
+
+**Enviar**
+
+- **Enviar con Al Toque** sobre muchos archivos los manda todos. Antes Windows los entregaba de a poco y solo salían los últimos.
+- A una misma persona se le puede mandar todo lo que haga falta de una vez: lo que no cabe espera en su fila y va saliendo. Antes, del
+  cuarto envío en adelante fallaban.
+- Un envío admite carpetas de hasta 100 000 archivos. Antes fallaba alrededor de los 16 000.
+- Un nombre que el otro sistema no acepta («Captura 10:30.png» en Windows) se guarda con uno parecido. Antes no llegaba nada.
+- Si algún archivo no se puede leer, llegan los demás y a los dos les sale cuáles faltan, para reintentarlos. Antes salía todo como
+  recibido.
+
+**Conectarse**
+
+- **Sin permiso de administrador.** Si el firewall de Windows no deja entrar a Al Toque en un equipo, basta con que en el otro sí:
+  se encuentran, se conectan y se envían en los dos sentidos. Hace falta que ambos tengan esta versión.
+- Si no aparece nadie, la app dice qué puede ser y ofrece permitirse en el firewall.
+
+**Tus datos**
+
+- Tus compañeros, tus chats y tus ajustes tienen ahora una copia, que vuelve sola si el archivo se daña.
+- Si al abrir no se pueden leer, no se borran: Al Toque empieza aparte, lo avisa, y vuelve a lo de siempre en cuanto se pueda.
+- Una actualización que deja de avanzar se corta y se puede repetir. Antes se quedaba en «Descargando».
+- Si la carpeta de lo recibido está en otro equipo que no responde, la ventana se abre igual de rápido.
+
+**Servidor**
+
+- Descargar varios archivos en un `.zip`: van todos, también los que se llaman igual, y si alguno no se pudo leer, dentro va una nota
+  que dice cuál.
+- Subir desde el panel aguanta los cortes: espera a que vuelva la conexión y sigue solo. Lo que no se pudo añadir queda en una lista,
+  con su motivo, para reintentarlo.
+- Si un archivo cambia mientras alguien lo descarga, la descarga empieza de nuevo en vez de mezclar los dos.
+- El servidor ya no se actualiza mientras haya algo subiendo o bajando.
+- Su identidad, sus ajustes y los equipos unidos tienen copia. Si aun así no puede abrirlos, lo explica en el panel en lugar de empezar
+  como si fuera otro.
+
+Se sigue entendiendo con las versiones anteriores, desde la 0.2.2.
+
 ## 0.4.0
 
 **Tu foto de perfil**

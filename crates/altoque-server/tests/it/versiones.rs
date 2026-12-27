@@ -100,7 +100,7 @@ async fn lo_que_no_es_lo_publicado_no_se_reparte_ni_se_instala() {
     let name = "AlToque-9.0.0-linux-x64-portable.tar.gz";
     let github = github("9.0.0", vec![(name.into(), vec![1; 5000]), (own_name(), vec![2; 5000])], true).await;
     let hub = TestHub::updating(&github.url, Some(exe.clone()));
-    hub.hub.updates.check_now(&hub.hub).await;
+    update_now(&hub).await;
     assert_eq!(std::fs::read_to_string(&exe).unwrap(), "viejo");
     assert!(hub.hub.updates.view().failed);
     let laura = TestAgent::new("Laura");
@@ -129,10 +129,84 @@ async fn se_actualiza_solo() {
     hub.hub.updates.check(&hub.hub).await;
     let view = hub.hub.updates.view();
     assert_eq!((view.available.as_deref(), view.can_install), (Some("9.0.0"), true));
-    hub.hub.updates.check_now(&hub.hub).await;
+    update_now(&hub).await;
     tokio::time::timeout(Duration::from_secs(5), hub.hub.restart.notified()).await.expect("pide reiniciarse");
     assert!(std::fs::read(&exe).unwrap() == new);
     assert_eq!(names_in(dir.path()), ["altoque-servidor.anterior.exe", "altoque-servidor.exe"]);
+}
+
+/// Lo que hace el botón del panel.
+async fn update_now(hub: &TestHub) {
+    hub.hub.updates.check(&hub.hub).await;
+    hub.hub.updates.install(&hub.hub, || true).await;
+}
+
+/// Reiniciarse corta lo que alguien sube o baja con el navegador, y él no cuenta entre los conectados.
+#[tokio::test(flavor = "multi_thread")]
+async fn la_actualizacion_espera_a_que_no_haya_nada_en_camino() {
+    use std::io::{Read, Write};
+    const CALM: Duration = Duration::from_secs(2);
+    let new = std::fs::read(env!("CARGO_BIN_EXE_altoque-servidor")).unwrap();
+    let github = github("9.0.0", vec![(own_name(), new.clone())], false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("altoque-servidor.exe");
+    std::fs::write(&exe, "viejo").unwrap();
+    let hub = TestHub::updating(&github.url, Some(exe.clone()));
+    let (cookie, store) = (hub.claim().cookie.clone(), hub.store("Videos", false, &[]).await);
+    let is_old = || std::fs::read(&exe).unwrap() == b"viejo";
+
+    // Una subida lenta desde el navegador.
+    let port = hub.hub.port();
+    let mut upload = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        upload,
+        "PUT /api/admin/stores/{store}/files/video.mp4 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\nx-altoque: 1\r\n\
+         Connection: close\r\nContent-Length: 400000\r\n\r\n"
+    )
+    .unwrap();
+    for _ in 0..4 {
+        upload.write_all(&[7; 100_000]).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.hub.updates.keep_current(&hub.hub, CALM).await;
+        assert!(is_old() && github.downloads.load(Ordering::Relaxed) == 0);
+    }
+    let mut answer = String::new();
+    upload.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+
+    // Ya se puede. Pero alguien empieza a bajar algo mientras llega la versión nueva: queda lista para la próxima.
+    tokio::time::sleep(CALM).await;
+    let hub_too = hub.hub.clone();
+    let updating = tokio::spawn(async move { hub_too.updates.keep_current(&hub_too, CALM).await });
+    until("se descarga", || github.downloads.load(Ordering::Relaxed) == 1).await;
+    hub.hub.traffic.moved();
+    updating.await.unwrap();
+    let view = hub.hub.updates.view();
+    assert_eq!((is_old(), view.can_install, view.busy, view.failed), (true, true, false, false));
+
+    // A la siguiente, con todo quieto, se instala sin descargarla otra vez.
+    tokio::time::sleep(CALM).await;
+    hub.hub.updates.keep_current(&hub.hub, CALM).await;
+    tokio::time::timeout(Duration::from_secs(5), hub.hub.restart.notified()).await.expect("pide reiniciarse");
+    assert!(std::fs::read(&exe).unwrap() == new && github.downloads.load(Ordering::Relaxed) == 1);
+}
+
+/// Quien pulsa «Instalar ahora» sin saber que hay algo en camino, se entera antes de cortarlo.
+#[tokio::test(flavor = "multi_thread")]
+async fn instalar_ahora_avisa_si_hay_algo_en_camino() {
+    let new = std::fs::read(env!("CARGO_BIN_EXE_altoque-servidor")).unwrap();
+    let github = github("9.0.0", vec![(own_name(), new.clone())], false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("altoque-servidor.exe");
+    std::fs::write(&exe, "viejo").unwrap();
+    let hub = TestHub::updating(&github.url, Some(exe.clone()));
+    let (session, store) = (hub.claim(), hub.store("Videos", false, &["video.mp4"]).await);
+    assert_eq!(hub.get(&format!("/api/stores/{store}/raw/video.mp4?download=true")).text(), "video.mp4");
+    let refused = session.post("/api/admin/update", &json!({}));
+    assert_eq!((refused.status, &refused.json()["error"]), (http::StatusCode::CONFLICT, &json!("inUse")));
+    assert!(std::fs::read(&exe).unwrap() == b"viejo");
+    assert_eq!(session.post("/api/admin/update", &json!({ "force": true })).status, http::StatusCode::OK);
+    assert!(std::fs::read(&exe).unwrap() == new);
 }
 
 /// Con el programa de verdad: se cambia por la versión nueva y abre esa, no la que acaba de apartar.

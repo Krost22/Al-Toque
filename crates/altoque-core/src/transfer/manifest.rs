@@ -2,14 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, Metadata};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Datelike, Utc};
 use tokio_util::sync::CancellationToken;
 
+use super::info::lost_most;
 use super::{MAX_FILES, kinds, names};
-use crate::error::{Error, Result, codes};
+use crate::error::{Code, Error, Result, codes};
 use crate::hub::api::MAX_NAMES;
 use crate::info::PART_EXTENSION;
 use crate::protocol::messages::{Offer, OfferFile};
@@ -35,7 +37,21 @@ impl OutgoingFile {
 pub struct Manifest {
     pub offer: Offer,
     pub files: HashMap<String, OutgoingFile>,
+    /// Lo que se eligió y no se pudo leer: sin permiso, o ya no está. No va en la oferta, y al final se dice.
+    pub unreadable: Vec<String>,
 }
+
+/// Lo que pone el sistema en los discos externos: no es de nadie, y no se deja leer.
+const SYSTEM_FOLDERS: [&str; 8] = [
+    "System Volume Information",
+    "$RECYCLE.BIN",
+    "lost+found",
+    ".Spotlight-V100",
+    ".Trashes",
+    ".fseventsd",
+    ".DocumentRevisions-V100",
+    ".TemporaryItems",
+];
 
 #[derive(Default)]
 struct Builder {
@@ -43,6 +59,7 @@ struct Builder {
     offered: Vec<OfferFile>,
     empty_dirs: Vec<String>,
     top_names: HashSet<String>,
+    unreadable: Vec<String>,
 }
 
 impl Manifest {
@@ -55,24 +72,30 @@ impl Manifest {
             if !seen.insert(names::fold_case(&full.to_string_lossy(), names::IGNORES_CASE)) {
                 continue;
             }
-            let missing = || Error::with(codes::IO, format!("No encuentro: {}", full.display()));
-            let metadata = fs::metadata(&full).map_err(|_| missing())?;
-            if metadata.is_dir() {
-                // Un disco entero ("D:\") no tiene nombre propio.
-                let name = full.file_name().map_or_else(
-                    || full.to_string_lossy().chars().filter(|c| c.is_alphanumeric()).collect(),
-                    |n| n.to_string_lossy().into_owned(),
-                );
-                let name = builder.unique_top_name(if name.is_empty() { "Carpeta" } else { &name }, false);
-                builder.walk(&full, name, cancel)?;
-            } else {
-                let name = full.file_name().ok_or_else(missing)?.to_string_lossy().into_owned();
-                let name = builder.unique_top_name(&name, true);
-                builder.add_file(full, &metadata, name)?;
+            // Un disco entero ("D:\") no tiene nombre propio.
+            let name = full.file_name().map_or_else(
+                || full.to_string_lossy().chars().filter(|c| c.is_alphanumeric()).collect(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            let name = if name.is_empty() { "Carpeta".to_owned() } else { name };
+            match fs::metadata(&full) {
+                Err(_) => builder.unreadable.push(name),
+                Ok(metadata) if metadata.is_dir() => {
+                    let name = builder.unique_top_name(&name, false);
+                    builder.walk(&full, name, cancel)?;
+                }
+                Ok(metadata) => {
+                    let name = builder.unique_top_name(&name, true);
+                    builder.add_file(full, &metadata, name)?;
+                }
             }
         }
         if builder.files.is_empty() && builder.empty_dirs.is_empty() {
-            return Err(Error::with(codes::IO, "No hay nada que enviar."));
+            let lost: Vec<_> = builder.unreadable.into_iter().map(|name| (name, Code::Borrowed(codes::UNREADABLE))).collect();
+            return Err(lost_most(&lost).map_or_else(
+                || Error::with(codes::IO, "No hay nada que enviar."),
+                |(code, detail)| Error::Transfer { code, detail: Some(detail) },
+            ));
         }
         let offer = Offer {
             session_id: base32::random_id(),
@@ -82,7 +105,8 @@ impl Manifest {
             message: message.and_then(|m| text::clean_short(m, text::MAX_MESSAGE)),
             resume: None,
         };
-        Ok(Self { offer, files: builder.files.into_iter().map(|f| (f.id.clone(), f)).collect() })
+        let files = builder.files.into_iter().map(|f| (f.id.clone(), f)).collect();
+        Ok(Self { offer, files, unreadable: builder.unreadable })
     }
 
     /// Los primeros nombres, para el registro del servidor de la red.
@@ -115,7 +139,8 @@ impl Builder {
                 format!("Son más de {MAX_FILES} archivos. Comprime la carpeta y envía el .zip."),
             ));
         }
-        if relative.to_lowercase().ends_with(PART_EXTENSION) {
+        // Lo que está a medio recibir, y lo que no es un archivo: leer una tubería se quedaría esperando para siempre.
+        if relative.to_lowercase().ends_with(PART_EXTENSION) || (cfg!(unix) && !metadata.is_file()) {
             return Ok(());
         }
         let id = (self.files.len() + 1).to_string();
@@ -142,16 +167,33 @@ impl Builder {
             if depth > names::MAX_DEPTH - 1 {
                 return Err(Error::with(codes::TOO_LARGE, "La carpeta tiene demasiados niveles."));
             }
-            // Lo que no se puede leer se omite, igual que los enlaces: evita bucles y salir de la carpeta.
-            let Ok(entries) = fs::read_dir(&dir) else { continue };
+            let Ok(entries) = fs::read_dir(&dir) else {
+                if !dir.file_name().is_some_and(|name| SYSTEM_FOLDERS.iter().any(|system| name == *system)) {
+                    self.unreadable.push(relative);
+                }
+                continue;
+            };
             let mut is_empty = true;
-            for entry in entries.flatten() {
+            for entry in entries {
                 is_empty = false;
-                let Ok(metadata) = entry.metadata() else { continue };
+                let Ok(entry) = entry else {
+                    self.unreadable.push(relative.clone());
+                    break;
+                };
+                let child = format!("{relative}/{}", entry.file_name().to_string_lossy());
+                let metadata = match entry.metadata() {
+                    Ok(metadata) => metadata,
+                    // Lo borraron mientras tanto.
+                    Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                    Err(_) => {
+                        self.unreadable.push(child);
+                        continue;
+                    }
+                };
+                // Los enlaces se omiten: evita bucles y salir de la carpeta.
                 if metadata.is_symlink() || is_reparse_link(&metadata) {
                     continue;
                 }
-                let child = format!("{relative}/{}", entry.file_name().to_string_lossy());
                 if metadata.is_dir() {
                     pending.push((entry.path(), child, depth + 1));
                 } else {

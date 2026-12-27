@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use altoque_core::discovery::network;
-use altoque_core::log;
 use altoque_core::security::{base32, random_bytes, same_bytes, sha256};
+use altoque_core::{log, secure_file};
 use axum::extract::FromRequestParts;
 use chrono::Utc;
 use http::request::Parts;
@@ -81,7 +81,7 @@ impl Auth {
         let text = base32::encode(&random_bytes::<5>()).to_uppercase();
         // Si el archivo se dañó, basta con volver a entrar.
         let sessions = Saved::load(sessions.clone()).or_else(|_| {
-            std::fs::remove_file(&sessions)?;
+            secure_file::remove(&sessions)?;
             Saved::load(sessions)
         })?;
         Ok(Self {

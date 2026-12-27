@@ -6,6 +6,7 @@
 mod activity;
 mod agent;
 pub mod bus;
+mod calls;
 pub mod chat;
 pub mod discovery;
 pub mod error;
@@ -16,6 +17,7 @@ pub mod log;
 pub mod pairing;
 pub mod paths;
 pub mod portraits;
+mod profile;
 pub mod protocol;
 pub mod releases;
 pub mod secure_file;
@@ -28,6 +30,6 @@ pub mod transfer;
 
 pub use activity::Activity;
 pub use agent::{Agent, AgentOptions, Destination, PublicNetworkCheck};
-pub use bus::{Bus, Event};
+pub use bus::{Bus, Event, Picked};
 pub use error::{Error, Result, codes};
 pub use shared::Shared;

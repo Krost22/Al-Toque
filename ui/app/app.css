@@ -127,6 +127,7 @@ blockquote {
   background: var(--accent-wash);
   font-size: 14px;
   line-height: 1.4;
+  text-align: left;
 }
 .banner > .icon {
   position: relative;
@@ -497,6 +498,17 @@ blockquote {
   display: flex;
   gap: 2px;
   align-self: start;
+}
+/* Por qué no llegó puede ser largo: va a todo lo ancho, debajo del nombre y los botones. */
+.transfer.lost .transfer-text {
+  display: contents;
+}
+.transfer.lost .transfer-status {
+  grid-column: 1 / -1;
+}
+.transfer.lost .transfer-actions {
+  grid-area: 1 / 3;
+  align-self: center;
 }
 .transfer-actions .btn.quiet:last-child {
   margin-right: -6px;
@@ -1196,6 +1208,10 @@ blockquote {
 
 .corner {
   background: var(--surface);
+}
+/* Con muchos envíos en fila las tarjetas no caben en la pantalla. */
+body:has(.corner) {
+  overflow-y: auto;
 }
 .card {
   padding: 16px;

@@ -70,7 +70,7 @@ fn run(background: bool, restart: bool, just_updated: bool) -> u8 {
             rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Error)
                 .set_title("Al Toque")
-                .set_description(format!("No se pudo abrir Al Toque.\n\n{error}"))
+                .set_description(could_not_open(&error))
                 .show();
             return 1;
         }
@@ -117,6 +117,18 @@ fn run(background: bool, restart: bool, just_updated: bool) -> u8 {
         }
     });
     0
+}
+
+fn could_not_open(error: &std::io::Error) -> String {
+    if system::language().is_none_or(|l| l.starts_with("es")) {
+        format!(
+            "No se pudo abrir Al Toque.\n\n{error}\n\nTus datos siguen ahí. Espera un momento y prueba otra vez; si sigue igual, reinicia el equipo."
+        )
+    } else {
+        format!(
+            "Al Toque couldn't open.\n\n{error}\n\nYour data is still there. Wait a moment and try again; if it keeps happening, restart the device."
+        )
+    }
 }
 
 fn open_agent() -> std::io::Result<Arc<Agent>> {

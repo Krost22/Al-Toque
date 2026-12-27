@@ -2,6 +2,7 @@
 
 use std::net::{Shutdown, SocketAddr, SocketAddrV4};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -79,6 +80,10 @@ pub struct PeerConnection {
     pub remote_id: String,
     pub remote_fingerprint: [u8; 32],
     pub remote_addr: SocketAddr,
+    /// La abrió este equipo: `remote_addr` es donde escucha el otro.
+    pub dialed: bool,
+    /// El otro lado llama si se le pide por esta conexión: lo dijo al saludar.
+    pub calls_back: AtomicBool,
     pub reader: Mutex<FrameReader<ReadHalf<TlsStream<TcpStream>>>>,
     pub writer: Mutex<FrameWriter<WriteHalf<TlsStream<TcpStream>>>>,
     /// El mismo socket, para cortarlo desde cualquier tarea.
@@ -87,7 +92,7 @@ pub struct PeerConnection {
 
 impl PeerConnection {
     pub async fn connect(addr: SocketAddr, identity: &DeviceIdentity, accept: AcceptKey) -> Result<Self> {
-        Self::new(dial(addr, identity, tls::PEER_ALPN, accept).await?)
+        Ok(Self { dialed: true, ..Self::new(dial(addr, identity, tls::PEER_ALPN, accept).await?)? })
     }
 
     pub fn new(secured: Secured) -> Result<Self> {
@@ -100,7 +105,9 @@ impl PeerConnection {
             remote_fingerprint: sha256(&secured.remote_key),
             remote_key: secured.remote_key,
             remote_addr,
-            reader: Mutex::new(FrameReader(reader)),
+            dialed: false,
+            calls_back: AtomicBool::new(false),
+            reader: Mutex::new(FrameReader::new(reader)),
             writer: Mutex::new(FrameWriter(writer)),
             socket,
         })
@@ -108,8 +115,13 @@ impl PeerConnection {
 
     /// Dónde devolverle la llamada a quien marcó. Hace falta en las redes que no dejan pasar los anuncios.
     pub fn listens_at(&self, hello: &Hello) -> Option<SocketAddrV4> {
+        self.at_port(caps::port_of(&hello.caps)?)
+    }
+
+    /// Ese puerto en el equipo del otro lado.
+    pub fn at_port(&self, port: u16) -> Option<SocketAddrV4> {
         match self.remote_addr {
-            SocketAddr::V4(addr) => Some(SocketAddrV4::new(*addr.ip(), caps::port_of(&hello.caps)?)),
+            SocketAddr::V4(addr) => Some(SocketAddrV4::new(*addr.ip(), port)),
             SocketAddr::V6(_) => None,
         }
     }
@@ -118,13 +130,18 @@ impl PeerConnection {
         self.writer.lock().await.send(kind, message).await
     }
 
+    /// Tramas ya codificadas.
+    pub async fn send_encoded(&self, frames: &[u8]) -> Result<()> {
+        let mut writer = self.writer.lock().await;
+        writer.write(frames).await?;
+        writer.flush().await
+    }
+
     /// Una trama que no lleva un mensaje, sino bytes.
     pub async fn send_bytes(&self, kind: FrameType, bytes: &[u8]) -> Result<()> {
         let mut frame = [&[0; HEADER_SIZE], bytes].concat();
         frames::seal(&mut frame, 0, kind)?;
-        let mut writer = self.writer.lock().await;
-        writer.write(&frame).await?;
-        writer.flush().await
+        self.send_encoded(&frame).await
     }
 
     /// Envía sin que importe si llega: avisos justo antes de cerrar.

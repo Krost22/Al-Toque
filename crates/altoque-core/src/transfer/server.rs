@@ -2,20 +2,22 @@
 //! y con un token válido.
 
 use std::collections::{HashMap, VecDeque};
+use std::net::SocketAddrV4;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use parking_lot::Mutex;
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio_util::sync::CancellationToken;
 
 use super::incoming::{IncomingFile, ensure_directories};
+use super::names::Rules;
 use super::offer::{Answer, IncomingOffer};
 use super::session::{ReceiveSession, ReceiveState, Turn};
-use super::{Direction, PlannedFile, ReceivePlan, TransferInfo, TransferState, missing_space, names};
+use super::{COMMON_FILES, Direction, PlannedFile, ReceivePlan, TransferInfo, TransferState, missing_space};
 use crate::activity::Activity;
 use crate::bus::Event;
 use crate::chat::LinkService;
@@ -25,12 +27,13 @@ use crate::log;
 use crate::pairing::PairingService;
 use crate::protocol::frames::MAX_CHUNK;
 use crate::protocol::messages::{
-    Decision, DecisionResult, ErrorMessage, Farewell, FileEnd, FileResult, Hello, Offer, StreamOpen, caps, purposes,
+    CallMe, Decision, DecisionResult, ErrorMessage, Farewell, FileEnd, FileResult, Hello, Offer, Queued, StreamOpen, caps,
+    purposes,
 };
-use crate::protocol::{Frame, FrameType, Listener, ListenerConfig, PeerConnection, Secured, tls};
+use crate::protocol::{FrameType, Listener, ListenerConfig, PeerConnection, Secured, tls};
 use crate::security::{base32, keys, visuals};
 use crate::shared::Shared;
-use crate::storage::ReceiveMode;
+use crate::storage::{ConflictPolicy, ReceiveMode};
 
 pub const OFFER_TIMEOUT: Duration = Duration::from_secs(120);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -38,12 +41,24 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const FOREVER: Duration = Duration::from_secs(86_400);
 /// Cuánto espera una recepción en pausa a que el emisor vuelva (cambio de red, suspensión breve).
 const PARK_TIMEOUT: Duration = Duration::from_secs(300);
-const MAX_ACTIVE_SESSIONS: usize = 3;
-/// Un desconocido no puede llenar la pantalla de solicitudes.
+/// Lo que se acepta solo se recibe de a pocos; lo demás espera su turno.
+const RECEIVING_AT_ONCE: usize = 3;
+/// Envíos de un mismo compañero que pueden estar esperando.
+const MAX_WAITING_FROM_CONTACT: usize = 20;
+/// Un desconocido no puede llenar la pantalla de solicitudes: una a la vez cada uno, y estas entre todos.
+const MAX_WAITING_FROM_STRANGERS: usize = 3;
 const MAX_OFFERS_PER_MINUTE: usize = 5;
+/// Cada cuánto se le recuerda a quien está en la fila que sigue en ella.
+const QUEUED_EVERY: Duration = Duration::from_secs(30);
+/// Las versiones que no entienden la fila se cansan de esperar a los 135 segundos: antes se les dice que se está ocupado.
+const PATIENCE_OF_OLDER: Duration = Duration::from_secs(100);
 /// Un compañero puede mandar muchas cosas seguidas; esto solo frena a un programa que se volvió loco.
 const MAX_FROM_CONTACT: usize = 60;
 const REMEMBERED_CANCELS: usize = 64;
+/// Conexiones abiertas a la vez con quienes pidieron que se les llame.
+const MAX_CALLS_BACK: usize = 64;
+/// Lo que llega en un anuncio lo pudo escribir cualquiera: por ahí no se llama a más de estos por minuto.
+const MAX_HEARD_CALLS: usize = 30;
 /// Archivos que se terminan de guardar a la vez por conexión: con miles de archivos chicos, el disco no frena a la red.
 const PARALLEL_SAVES: usize = 8;
 
@@ -63,9 +78,11 @@ pub struct TransferServer {
     activity: Arc<Activity>,
     listener: Mutex<Option<Listener>>,
     sessions: Mutex<HashMap<String, Arc<ReceiveSession>>>,
+    places: Arc<Semaphore>,
     offer_times: Mutex<HashMap<String, VecDeque<Instant>>>,
     /// Lo que se canceló aquí. Si el emisor no se enteró, creerá que fue un corte y querrá seguir.
     cancelled: Mutex<VecDeque<String>>,
+    calls_back: Arc<Semaphore>,
     park_timeout: Mutex<Duration>,
     stop: CancellationToken,
 }
@@ -79,8 +96,10 @@ impl TransferServer {
             activity,
             listener: Mutex::new(None),
             sessions: Mutex::default(),
+            places: Arc::new(Semaphore::new(RECEIVING_AT_ONCE)),
             offer_times: Mutex::default(),
             cancelled: Mutex::default(),
+            calls_back: Arc::new(Semaphore::new(MAX_CALLS_BACK)),
             park_timeout: Mutex::new(PARK_TIMEOUT),
             stop: CancellationToken::new(),
         });
@@ -168,17 +187,57 @@ impl TransferServer {
             return false;
         }
         self.shared.trust.is_trusted_key(key)
-            || self.shared.effective_mode() == ReceiveMode::Everyone
-            || self.pairing.is_window_open()
-            // Un equipo cercano puede pedir conectarse, y más si aquí también se quiere (solo sirve para emparejar: lo demás exige
-            // confianza).
-            || self.shared.accepts_request_from(&id)
-            || self.pairing.expects(&id)
+            || self.is_open_to(&id)
             || self.sessions.lock().values().any(|s| s.is_active() && s.is_sender(key))
     }
 
+    /// ¿Se atiende a ese equipo aunque no sea un compañero?
+    fn is_open_to(&self, id: &str) -> bool {
+        self.shared.effective_mode() == ReceiveMode::Everyone
+            || self.pairing.is_window_open()
+            // Un equipo cercano puede pedir conectarse, y más si aquí también se quiere (solo sirve para emparejar: lo demás exige
+            // confianza).
+            || self.shared.accepts_request_from(id)
+            || self.pairing.expects(id)
+            || self.shared.calls.expects(id)
+    }
+
+    /// Ese equipo no llega a este y pide que se le llame ahí. La conexión se atiende como si la hubiera abierto él. `heard`: lo pidió
+    /// en la respuesta a un anuncio, donde nada prueba que sea él.
+    pub fn call_back(self: &Arc<Self>, id: &str, addr: SocketAddrV4, heard: bool) {
+        // Quien no recibe, así tampoco.
+        let welcome = self.port().is_some() && !self.shared.is_blocked(id);
+        if !welcome
+            || !(self.shared.trust.contains(id) || self.is_open_to(id))
+            || heard && !self.check_rate("anuncios", MAX_HEARD_CALLS)
+        {
+            return;
+        }
+        let Ok(place) = self.calls_back.clone().try_acquire_owned() else { return };
+        let (this, id) = (self.clone(), id.to_owned());
+        self.shared.runtime.spawn(async move {
+            let _place = place;
+            let (server, expected) = (this.clone(), id.clone());
+            let accept = Arc::new(move |key: &[u8]| keys::device_id(key) == expected && server.allows_key(key));
+            let conn = match PeerConnection::connect(addr.into(), &this.shared.identity, accept).await {
+                Ok(conn) => Arc::new(conn),
+                Err(error) => {
+                    return log::write(format!("{} pidió que se le llame y no contesta: {error}.", visuals::short_code(&id)));
+                }
+            };
+            if conn.send(FrameType::Hello, &this.shared.hello(purposes::ANSWER)).await.is_ok() {
+                this.attend(conn).await;
+            }
+        });
+    }
+
     async fn handle(self: &Arc<Self>, secured: Secured) {
-        let Ok(conn) = PeerConnection::new(secured).map(Arc::new) else { return };
+        if let Ok(conn) = PeerConnection::new(secured) {
+            self.attend(Arc::new(conn)).await;
+        }
+    }
+
+    async fn attend(self: &Arc<Self>, conn: Arc<PeerConnection>) {
         let Ok(first) = conn.expect(FIRST_FRAME_TIMEOUT, &[FrameType::Hello, FrameType::StreamOpen]).await else { return };
         if first.kind == FrameType::StreamOpen {
             if let Ok(open) = first.parse::<StreamOpen>() {
@@ -203,6 +262,7 @@ impl TransferServer {
                 }
             }
             purposes::LINK if trusted => return self.links.accept(conn, &hello).await,
+            purposes::ANSWER if self.shared.calls.arrived(conn.clone()) => return,
             _ => {}
         }
         conn.close().await;
@@ -218,17 +278,25 @@ impl TransferServer {
             return refuse(codes::NETWORK_PUBLIC).await;
         }
         conn.send(FrameType::Hello, &self.shared.hello(purposes::TRANSFER)).await?;
-        let offer: Offer = conn.expect(Duration::from_secs(30), &[FrameType::Offer]).await?.parse()?;
+        if trusted {
+            conn.reader.lock().await.allow_huge_offers();
+        }
+        let frame = conn.expect(Duration::from_secs(30), &[FrameType::Offer]).await?;
+        // Puede traer cien mil archivos: se lee y se revisa fuera de los hilos que atienden la red.
+        let offer: Arc<Offer> = Arc::new(run_blocking(move || frame.parse()).await?);
         if !base32::is_valid(&offer.session_id, 26) {
             return Err(Error::protocol("identificador de sesión inválido"));
         }
         if self.cancelled.lock().contains(&offer.session_id) {
             return decline(conn, &offer, codes::CANCELLED, None).await;
         }
-        // El emisor vuelve tras un corte con la misma sesión: se sigue desde donde quedó, sin volver a preguntar.
-        if offer.resume == Some(true) && trusted {
+        // El emisor vuelve tras un corte con la misma sesión: se sigue desde donde quedó, sin volver a preguntar. (Si se cortó
+        // justo al responderle, él no sabe que ya se había aceptado).
+        if trusted {
             let existing = self.sessions.lock().get(&offer.session_id).cloned();
-            if let Some(session) = existing.filter(|s| s.is_sender(&conn.remote_key) && s.can_park && s.matches(&offer)) {
+            let is_back =
+                |s: &Arc<ReceiveSession>| s.is_sender(&conn.remote_key) && s.can_park && !s.is_waiting() && s.matches(&offer);
+            if let Some(session) = existing.filter(is_back) {
                 return self.resume(conn, &session).await;
             }
         }
@@ -242,16 +310,21 @@ impl TransferServer {
         if !allowed {
             return decline(conn, &offer, codes::RATE_LIMITED, None).await;
         }
+        if offer.files.len() > COMMON_FILES && !hello.has(caps::MANY) {
+            return decline(conn, &offer, codes::TOO_LARGE, None).await;
+        }
 
         let settings = self.shared.settings.current();
-        let plan = match ReceivePlan::build(&offer, &settings.receive_folder, settings.conflict_policy, names::WINDOWS_RULES) {
+        let plan = match plan_for(&offer, settings.receive_folder, settings.conflict_policy).await {
             Ok(plan) => plan,
             Err(error) => {
                 log::write(format!("Oferta rechazada: {error}"));
-                return decline(conn, &offer, codes::BAD_MANIFEST, None).await;
+                let code = if error.to_code() == codes::TOO_LARGE { codes::TOO_LARGE } else { codes::BAD_MANIFEST };
+                return decline(conn, &offer, code, None).await;
             }
         };
-        if let Err(broken) = self.shared.rules().check(&peer_id, offer.files.iter().map(|f| (f.path.as_str(), f.size))) {
+        // Con el nombre que van a tener aquí: al arreglarlo puede quedar una extensión que no traía.
+        if let Err(broken) = self.shared.rules().check(&peer_id, plan.files.iter().map(|f| (f.name(), f.offer.size))) {
             log::write(format!("Oferta rechazada por una regla del servidor: {broken:?}"));
             // Las versiones anteriores no conocen las reglas: para ellas es una política de este equipo.
             return decline(conn, &offer, if hello.has(caps::RULES) { codes::RULES } else { codes::POLICY }, None).await;
@@ -284,8 +357,9 @@ impl TransferServer {
             offer.session_id.clone(),
             conn.remote_key.clone(),
             info.clone(),
-            plan.clone(),
+            plan,
             settings.conflict_policy,
+            trusted,
             can_park,
         );
         if !self.add_session(&session) {
@@ -295,8 +369,9 @@ impl TransferServer {
         info.advance(TransferState::WaitingForAccept);
         tokio::spawn(self.clone().watch_cancel(session.clone()));
         // Detecta si el emisor se retira o cancela mientras esperamos la respuesta.
-        let mut gone = tokio::spawn(read_control(conn.clone(), session.clone()));
-        let result = self.negotiate(conn, &session, &offer, plan, friend.is_some_and(|t| t.auto_accept), &mut gone).await;
+        let mut gone = tokio::spawn(self.clone().read_control(conn.clone(), session.clone()));
+        let auto_accept = friend.is_some_and(|t| t.auto_accept);
+        let result = self.negotiate(conn, &session, &offer, auto_accept, hello.has(caps::QUEUE), &mut gone).await;
         let handed_off = result.unwrap_or_else(|error| {
             session.fail(error.to_code(), Some(error.to_string()));
             false
@@ -310,17 +385,61 @@ impl TransferServer {
         Ok(())
     }
 
-    /// Falso si ya hay demasiadas, o una de ese mismo emisor sin responder.
+    /// Falso si ya hay demasiadas esperando. Las que se están recibiendo no cuentan: para eso está la fila.
     fn add_session(&self, session: &Arc<ReceiveSession>) -> bool {
         let mut sessions = self.sessions.lock();
-        let waiting = |s: &Arc<ReceiveSession>| s.phase() == ReceiveState::Offered && s.is_sender(&session.sender_key);
-        let free = sessions.values().filter(|s| s.is_active()).count() < MAX_ACTIVE_SESSIONS
-            && !sessions.values().any(waiting)
-            && !sessions.contains_key(&session.id);
-        if free {
+        // Se le cortó la red mientras esperaba y vuelve a llamar: la de antes ya no espera nadie.
+        if let Some(before) = sessions.get(&session.id).filter(|s| s.is_waiting() && s.is_sender(&session.sender_key)) {
+            before.decline(codes::CANCELLED);
+            sessions.remove(&session.id);
+        }
+        let waiting = |s: &&Arc<ReceiveSession>| s.is_waiting() && s.trusted == session.trusted;
+        let from_same = sessions.values().filter(waiting).filter(|s| s.is_sender(&session.sender_key)).count();
+        let has_room = if session.trusted {
+            from_same < MAX_WAITING_FROM_CONTACT
+        } else {
+            from_same == 0 && sessions.values().filter(waiting).count() < MAX_WAITING_FROM_STRANGERS
+        };
+        let is_free = has_room && !sessions.contains_key(&session.id);
+        if is_free {
             sessions.insert(session.id.clone(), session.clone());
         }
-        free
+        is_free
+    }
+
+    /// Espera a que haya lugar para recibir un envío más. `None` si ya no hace falta: el emisor se fue, se canceló o no sabe
+    /// esperar tanto.
+    async fn wait_for_place(
+        &self,
+        conn: &PeerConnection,
+        session: &ReceiveSession,
+        offer: &Offer,
+        knows_queue: bool,
+        gone: &mut JoinHandle<Gone>,
+    ) -> Option<OwnedSemaphorePermit> {
+        let place = self.places.clone().acquire_owned();
+        tokio::pin!(place);
+        let since = Instant::now();
+        let mut reminder = tokio::time::interval(if knows_queue { QUEUED_EVERY } else { PATIENCE_OF_OLDER });
+        loop {
+            tokio::select! {
+                biased;
+                place = &mut place => return place.ok(),
+                () = session.finished.cancelled() => return None,
+                _ = &mut *gone => break,
+                _ = reminder.tick() => {}
+            }
+            if knows_queue {
+                if conn.send(FrameType::Queued, &Queued { session_id: offer.session_id.clone() }).await.is_err() {
+                    break;
+                }
+            } else if since.elapsed() >= PATIENCE_OF_OLDER {
+                let _ = decline(conn, offer, codes::BUSY, None).await;
+                break;
+            }
+        }
+        session.decline(codes::CANCELLED);
+        None
     }
 
     /// Pregunta al usuario (si hace falta), acepta y vigila la sesión. Devuelve si quedó en pausa o en manos de otra
@@ -329,14 +448,14 @@ impl TransferServer {
         self: &Arc<Self>,
         conn: &Arc<PeerConnection>,
         session: &Arc<ReceiveSession>,
-        offer: &Offer,
-        mut plan: ReceivePlan,
+        offer: &Arc<Offer>,
         auto_accept: bool,
+        knows_queue: bool,
         gone: &mut JoinHandle<Gone>,
     ) -> Result<bool> {
-        let info = &session.info;
+        let (info, mut plan) = (&session.info, session.plan());
         // De un compañero de confianza se acepta sin preguntar, salvo que traiga programas: esos siempre se confirman.
-        if !auto_accept || plan.has_dangerous() {
+        let place = if !auto_accept || plan.has_dangerous() {
             let trusted = info.details().peer_trusted;
             let deadline = info.details().accept_deadline.unwrap_or_else(Utc::now);
             let (request, answer) = IncomingOffer::new(info.clone(), plan.clone(), conn.remote_id.clone(), trusted, deadline);
@@ -376,7 +495,7 @@ impl TransferServer {
                 Some(Answer::Accept { folder, skip }) => {
                     // Otra carpeta elegida en la tarjeta: se vuelve a planificar y validar.
                     if let Some(folder) = folder.filter(|f| *f != plan.root) {
-                        plan = ReceivePlan::build(offer, &folder, session.policy, names::WINDOWS_RULES)?;
+                        plan = plan_for(offer, folder, session.policy).await?;
                     }
                     plan.skip(&skip);
                     if let Some(missing) = missing_space(&plan) {
@@ -391,7 +510,12 @@ impl TransferServer {
                     });
                 }
             }
-        }
+            // Alguien acaba de decir que sí: empieza ya, aunque haya otros.
+            self.places.clone().try_acquire_owned().ok()
+        } else {
+            let Some(place) = self.wait_for_place(conn, session, offer, knows_queue, gone).await else { return Ok(false) };
+            Some(place)
+        };
 
         // Nada se escribe en disco antes de este punto.
         let prepare = plan.clone();
@@ -402,6 +526,7 @@ impl TransferServer {
         .await?;
         let all = plan.files.len();
         let Some(files) = session.accept(plan) else { return Ok(false) };
+        session.hold(place);
         let result = if files.len() == all { DecisionResult::Accepted } else { DecisionResult::Partial };
         // El turno se toma antes de responder: los datos pueden llegar enseguida.
         let turn = session.take_turn(conn.clone());
@@ -473,9 +598,10 @@ impl TransferServer {
         }
         session.wait_for_receivers().await;
         let Some(files) = session.resume() else { return conn.send(FrameType::Decision, &busy).await };
+        session.hold(self.places.clone().try_acquire_owned().ok());
         log::write(format!("Recepción retomada: {}", self.sender_code(session)));
         let turn = session.take_turn(conn.clone());
-        let mut gone = tokio::spawn(read_control(conn.clone(), session.clone()));
+        let mut gone = tokio::spawn(self.clone().read_control(conn.clone(), session.clone()));
         let decision = Decision { result: DecisionResult::Accepted, reason: None, files: Some(files), ..busy };
         let handed_off = if conn.send(FrameType::Decision, &decision).await.is_ok() {
             session.complete_if_nothing_pending();
@@ -508,7 +634,13 @@ impl TransferServer {
             remove_empty_renamed_folders(&plan);
             session.info.settle_names(&plan.root);
         }
-        self.sessions.lock().remove(&session.id);
+        {
+            // Con ese identificador puede haber ya otra: volvió a llamar mientras esta se daba por perdida.
+            let mut sessions = self.sessions.lock();
+            if sessions.get(&session.id).is_some_and(|s| Arc::ptr_eq(s, session)) {
+                sessions.remove(&session.id);
+            }
+        }
         self.activity.finished(&session.info);
     }
 
@@ -533,6 +665,33 @@ impl TransferServer {
             }
             Err(error) => session.fail(error.to_code(), Some(error.to_string())),
         }
+    }
+
+    /// Lee el canal de control mientras dura la sesión. Solo admite CALL_ME y, para terminar, CANCEL o BYE.
+    async fn read_control(self: Arc<Self>, conn: Arc<PeerConnection>, session: Arc<ReceiveSession>) -> Gone {
+        loop {
+            let frame = match conn.read_or_end(FOREVER).await {
+                Ok(Some(frame)) => frame,
+                Err(Error::Protocol(_)) => break,
+                _ => return Gone::Closed,
+            };
+            match frame.kind {
+                FrameType::CallMe => {
+                    let Ok(CallMe { port }) = frame.parse() else { break };
+                    if let Some(addr) = conn.at_port(port) {
+                        self.call_back(&conn.remote_id, addr, false);
+                    }
+                }
+                FrameType::Cancel => {
+                    session.info.heard_cancel(&frame);
+                    return Gone::Cancel;
+                }
+                FrameType::Bye => return Gone::Bye,
+                _ => break,
+            }
+        }
+        session.fail(codes::PROTOCOL, Some("Mensaje inesperado en el canal de control.".into()));
+        Gone::Protocol
     }
 
     fn check_rate(&self, key: &str, most: usize) -> bool {
@@ -590,24 +749,13 @@ async fn decline(conn: &PeerConnection, offer: &Offer, reason: &str, missing: Op
     conn.send(FrameType::Decision, &decision).await
 }
 
-async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    spawn_blocking(work).await.map_err(|e| Error::with(codes::IO, e.to_string()))?
+async fn plan_for(offer: &Arc<Offer>, folder: PathBuf, policy: ConflictPolicy) -> Result<ReceivePlan> {
+    let offer = offer.clone();
+    run_blocking(move || ReceivePlan::build(&offer, &folder, policy, Rules::HERE)).await
 }
 
-/// Lee el canal de control mientras dura la sesión. Solo admite CANCEL o BYE.
-async fn read_control(conn: Arc<PeerConnection>, session: Arc<ReceiveSession>) -> Gone {
-    match conn.read_or_end(FOREVER).await {
-        Ok(Some(frame)) if frame.kind == FrameType::Cancel => {
-            session.info.heard_cancel(&frame);
-            Gone::Cancel
-        }
-        Ok(Some(Frame { kind: FrameType::Bye, .. })) => Gone::Bye,
-        Ok(Some(_)) | Err(Error::Protocol(_)) => {
-            session.fail(codes::PROTOCOL, Some("Mensaje inesperado en el canal de control.".into()));
-            Gone::Protocol
-        }
-        _ => Gone::Closed,
-    }
+async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    spawn_blocking(work).await.map_err(|e| Error::with(codes::IO, e.to_string()))?
 }
 
 /// Una conexión de datos: un archivo tras otro hasta que el emisor la cierra.
@@ -650,7 +798,7 @@ async fn receive_file(
     let file_id = planned.offer.file_id.clone();
     let size = planned.offer.size;
     let mut received = partial.as_ref().map_or(0, |p| p.written);
-    let root = session.plan().root;
+    let root = session.root();
     let policy = session.policy;
     let tag = session.id[..10].to_owned();
     let create = move || IncomingFile::create(planned, &root, policy, &tag);
@@ -757,10 +905,11 @@ async fn receive_file(
 
 /// Responde FILE_RESULT y anota el archivo como terminado. Un disco lleno termina toda la sesión.
 async fn report(conn: &PeerConnection, session: &ReceiveSession, file_id: String, saved: Result<PathBuf>) {
-    let error = saved.as_ref().err().map(|e| match e {
+    let why = |e: &Error| match e {
         Error::Transfer { code, .. } => code.clone(),
         _ => Code::Borrowed(codes::IO),
-    });
+    };
+    let error = saved.as_ref().err().map(why);
     if let Err(e) = &saved {
         log::write(format!("No se pudo guardar un archivo recibido: {e}"));
     }
@@ -770,7 +919,7 @@ async fn report(conn: &PeerConnection, session: &ReceiveSession, file_id: String
         session.fail(codes::DISK_FULL, saved.err().map(|e| e.to_string()));
     } else {
         // Aunque la respuesta no haya llegado: al reanudar se le dice al emisor que este ya está.
-        session.mark_done(&file_id, saved.map_err(drop));
+        session.mark_done(&file_id, saved.map_err(|e| why(&e)));
     }
 }
 

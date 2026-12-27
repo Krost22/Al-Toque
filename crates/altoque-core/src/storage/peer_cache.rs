@@ -51,7 +51,7 @@ pub struct PeerCache {
 impl PeerCache {
     pub fn load(paths: &AppPaths) -> Self {
         let list: Vec<PeerCacheEntry> =
-            secure_file::read(&paths.peer_cache_file()).and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
+            std::fs::read(paths.peer_cache_file()).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
         let entries = list.into_iter().filter(|e| is_valid_device_id(&e.device_id)).map(|e| (e.device_id.clone(), e)).collect();
         Self { path: paths.peer_cache_file(), state: Mutex::new(State { entries, dirty: false }) }
     }

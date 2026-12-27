@@ -3,6 +3,7 @@
 #[allow(dead_code)]
 #[path = "../../../altoque-core/tests/it/comun.rs"]
 mod comun;
+mod datos;
 mod equipos;
 mod navegador;
 mod servidor;

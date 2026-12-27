@@ -22,6 +22,7 @@ use crate::commands::Found;
 use crate::corner::{Card, Corner};
 use crate::host::{Host, Sound};
 use crate::people::Prompts;
+use crate::places::Places;
 use crate::sending::Sending;
 use crate::state::{self, Topic};
 use crate::updates::Updates;
@@ -57,7 +58,7 @@ pub struct Session {
     /// Hay algo en marcha cuyo progreso hay que ir mostrando.
     moving: Notify,
     percent: AtomicU16,
-    origin: Mutex<Option<(PathBuf, bool)>>,
+    pub(crate) places: Places,
 }
 
 impl Session {
@@ -79,7 +80,7 @@ impl Session {
             wake: Notify::new(),
             moving: Notify::new(),
             percent: AtomicU16::new(STILL),
-            origin: Mutex::default(),
+            places: Places::default(),
         })
     }
 
@@ -147,7 +148,7 @@ impl Session {
         self.wake.notify_one();
     }
 
-    pub fn read(&self, topic: Topic) -> Value {
+    pub fn read(self: &Arc<Self>, topic: Topic) -> Value {
         state::read(self, topic)
     }
 
@@ -232,15 +233,9 @@ impl Session {
                 self.touch(Topic::Me);
                 self.updates.hub_changed(self);
             }
-            Event::Pick(paths) => {
-                self.set_pending(paths);
-                // En su primera página, que es donde se elige a quién.
-                self.host().show_panel("/");
-            }
-            Event::PickCode(paths) => {
-                self.set_pending(paths);
-                self.host().show_panel("/conectar");
-            }
+            // En su primera página, que es donde se elige a quién.
+            Event::Pick(picked) => self.pick(picked, "/"),
+            Event::PickCode(picked) => self.pick(picked, "/conectar"),
             Event::Show => self.host().show_panel(""),
             Event::Quit => self.host().quit(),
             Event::ClipboardSend => self.host().send_copied(),
@@ -407,17 +402,6 @@ impl Session {
             self.updates.check(self);
         }
         self.touch(Topic::Me);
-    }
-
-    /// ¿El disco de esa carpeta guarda la marca de origen? FAT32 y exFAT no: Windows no avisaría al abrir un programa.
-    pub fn folder_keeps_origin(&self, folder: &Path) -> bool {
-        let mut known = self.origin.lock();
-        if let Some((_, keeps)) = known.as_ref().filter(|(path, _)| path == folder) {
-            return *keeps;
-        }
-        let keeps = altoque_core::transfer::origin::is_supported(folder);
-        *known = Some((folder.to_owned(), keeps));
-        keeps
     }
 
     /// El código de conexión de este equipo, si hay red y se puede recibir.

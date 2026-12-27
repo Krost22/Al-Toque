@@ -22,9 +22,9 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::middleware::{Next, from_fn_with_state};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
-use http::{HeaderMap, HeaderValue, header};
+use http::{HeaderMap, HeaderValue, StatusCode, header};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -72,6 +72,11 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .fallback(assets::serve)
         .layer(from_fn_with_state(hub.clone(), guard))
         .with_state(hub)
+}
+
+/// En qué idioma se le escribe a quien pregunta, con el mismo criterio que la página.
+fn reads_spanish(headers: &HeaderMap) -> bool {
+    headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).is_none_or(|l| l.trim().to_lowercase().starts_with("es"))
 }
 
 fn length_of(headers: &HeaderMap) -> Option<u64> {
@@ -138,6 +143,19 @@ pub async fn listen(hub: Arc<Hub>, listener: TcpListener) {
             let _slot = slot;
             hub.stop.clone().run_until_cancelled(answer(hub, router, tcp, from.ip())).await;
         });
+    }
+}
+
+/// Mientras el servidor no puede abrir sus datos, cualquier página dice por qué.
+pub async fn explain(listener: TcpListener, problem: &str) {
+    let page = include_str!("excusa.html").replace("{problema}", &problem.replace('&', "&amp;").replace('<', "&lt;"));
+    let router = Router::new().fallback(move || async move { (StatusCode::SERVICE_UNAVAILABLE, Html(page)) });
+    loop {
+        let Ok((tcp, from)) = listener.accept().await else { return };
+        let router = router.clone();
+        if is_local(from.ip()) {
+            tokio::spawn(timeout(HANDSHAKE, serve_http(router, tcp, Caller::Browser { ip: from.ip(), secure: false })));
+        }
     }
 }
 

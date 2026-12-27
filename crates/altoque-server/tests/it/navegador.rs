@@ -250,9 +250,10 @@ async fn decir_que_no_no_corta_la_conexion() {
     let session = hub.claim();
     let (id, port) = (hub.store("Planos", false, &["a.txt"]).await, hub.hub.port());
     let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
-    for _ in 0..3 {
+    // Porque ese archivo ya está, o porque no la manda el panel.
+    for (sender, refusal) in [("x-altoque", "409"), ("x-otra", "403"), ("x-altoque", "409")] {
         let target = format!("PUT /api/admin/stores/{id}/files/a.txt?conflict=ask HTTP/1.1\r\nhost: localhost:{port}");
-        let headers = format!("x-altoque: 1\r\ncookie: {}\r\ncontent-length: 3", session.cookie);
+        let headers = format!("{sender}: 1\r\ncookie: {}\r\ncontent-length: 3", session.cookie);
         socket.write_all(format!("{target}\r\n{headers}\r\n\r\n").as_bytes()).await.unwrap();
         tokio::time::sleep(Duration::from_millis(60)).await;
         socket.write_all(b"uno").await.unwrap();
@@ -260,7 +261,7 @@ async fn decir_que_no_no_corta_la_conexion() {
         while !reply.ends_with(b"}") {
             assert!(socket.read_buf(&mut reply).await.unwrap() > 0, "se cortó: {}", String::from_utf8_lossy(&reply));
         }
-        assert!(reply.starts_with(b"HTTP/1.1 409"), "{}", String::from_utf8_lossy(&reply));
+        assert!(reply.starts_with(format!("HTTP/1.1 {refusal}").as_bytes()), "{}", String::from_utf8_lossy(&reply));
     }
 
     // Lo grande se pregunta antes de mandarlo.

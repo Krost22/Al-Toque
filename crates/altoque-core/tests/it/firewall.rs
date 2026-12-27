@@ -110,6 +110,25 @@ async fn si_un_recado_se_pierde_nadie_se_queda_sin_su_llamada() {
     assert!(lost.await.unwrap(), "la que se llevó era de verdad");
 }
 
+/// Al empezar todavía no hay cómo pedirle que llame, pero lo hay antes de dar el envío por perdido.
+#[tokio::test(flavor = "multi_thread")]
+async fn recien_llegada_tambien_recibe() {
+    let (mut laura, andres) = beside_a_wall().await;
+    let target = andres.agent.target_for_peer(laura.id()).unwrap();
+    // Un firewall no contesta, ni para decir que no.
+    let _silence = std::net::TcpListener::bind(target.addr).unwrap();
+    laura.stop().await;
+    until("se corta el enlace", || !andres.agent.links.is_linked(laura.id())).await;
+    let note = andres.write("nota.txt", 10);
+    let info = andres.agent.begin_send(target, vec![note.clone()], None);
+    until("espera su llamada", || andres.agent.shared.calls.expects(laura.id())).await;
+    laura.restart(None).await;
+    laura.wall_off();
+    finished(&info).await;
+    assert_eq!((info.state(), info.details().error), (TransferState::Completed, None));
+    assert_same(&note, &laura.inbox().join("nota.txt"));
+}
+
 /// Se corta a la mitad: vuelve a pedirle que llame, y sigue desde donde quedó.
 #[tokio::test(flavor = "multi_thread")]
 async fn un_corte_no_lo_deja_a_medias() {

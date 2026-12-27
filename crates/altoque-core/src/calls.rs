@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddrV4;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,8 @@ const HEAD_START: Duration = Duration::from_millis(700);
 /// Cada cuánto se repite el recado mientras no llame. Si uno se pierde (se cortó la red), quien lo mandó se queda con la llamada
 /// que pidió otro. Una de más no molesta: si no la espera nadie, se cierra.
 const ASK_AGAIN: Duration = Duration::from_millis(1500);
+/// Quien acaba de volver a la red todavía no se anunció ni rehízo el enlace: cada cuánto se mira si ya hay cómo pedírselo.
+const LOOK_AGAIN: Duration = Duration::from_millis(250);
 /// Por una conexión abierta se entera en el acto.
 pub(crate) const BY_CONNECTION: Duration = Duration::from_secs(6);
 /// Si no, cuando le toque volver a preguntar quién está.
@@ -116,11 +119,12 @@ impl Shared {
     ) -> Result<Arc<PeerConnection>> {
         let direct = PeerConnection::connect(addr.into(), &self.identity, accept.clone());
         let Some(peer) = peer else { return direct.await.map(Arc::new) };
+        let trying = AtomicBool::new(true);
         let called = async {
             if !self.calls.is_walled(peer) {
                 tokio::time::sleep(HEAD_START).await;
             }
-            self.called_by(peer, through).await.filter(|conn| accept(&conn.remote_key))
+            self.called_by(peer, through, &trying).await.filter(|conn| accept(&conn.remote_key))
         };
         tokio::pin!(direct, called);
         let (mut failure, mut no_call) = (None, false);
@@ -128,7 +132,10 @@ impl Shared {
             tokio::select! {
                 biased;
                 conn = &mut direct, if failure.is_none() => match conn {
-                    Err(error @ Error::Connect(ConnectFailure::Unreachable)) => failure = Some(error),
+                    Err(error @ Error::Connect(ConnectFailure::Unreachable)) => {
+                        trying.store(false, Ordering::Relaxed);
+                        failure = Some(error);
+                    }
                     conn => {
                         self.calls.remember(peer, false);
                         return conn.map(Arc::new);
@@ -146,19 +153,24 @@ impl Shared {
         }
     }
 
-    /// Le pide a ese equipo que llame, y espera la conexión.
-    async fn called_by(&self, peer: &str, through: Option<&PeerConnection>) -> Option<Arc<PeerConnection>> {
+    /// Le pide a ese equipo que llame, y espera la conexión. `trying`: también se le está llamando a él.
+    async fn called_by(&self, peer: &str, through: Option<&PeerConnection>, trying: &AtomicBool) -> Option<Arc<PeerConnection>> {
         // Si aquí no se escucha, no tiene a dónde.
         let port = self.listening()?;
         let (mut call, since) = (self.calls.expect(peer), Instant::now());
-        let mut patience = self.ask_to_call(peer, port, through).await?;
+        let mut patience = None;
         loop {
-            let left = patience.saturating_sub(since.elapsed());
-            match tokio::time::timeout(left.min(ASK_AGAIN), &mut call).await {
+            // Si ya no hay cómo pedírselo, todavía puede llegar por el recado de antes.
+            patience = self.ask_to_call(peer, port, through).await.or(patience);
+            let (pause, left) = match patience {
+                Some(patience) => (ASK_AGAIN, patience.saturating_sub(since.elapsed())),
+                None if trying.load(Ordering::Relaxed) => (LOOK_AGAIN, Duration::MAX),
+                None => return None,
+            };
+            match tokio::time::timeout(left.min(pause), &mut call).await {
                 Ok(conn) => return conn.ok(),
-                Err(_) if left <= ASK_AGAIN => return None,
-                // Si ya no hay cómo pedírselo, todavía puede llegar por el recado de antes.
-                Err(_) => patience = self.ask_to_call(peer, port, through).await.unwrap_or(patience),
+                Err(_) if left <= pause => return None,
+                Err(_) => {}
             }
         }
     }

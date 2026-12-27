@@ -96,12 +96,12 @@ async fn settle(request: Request) -> Option<Request> {
 
 /// Revisa de dónde vienen las peticiones del navegador y pone las cabeceras de seguridad comunes.
 async fn guard(State(hub): State<Arc<Hub>>, request: Request, next: Next) -> Response {
+    let Some(request) = settle(request).await else { return Failure::bad("interrupted", "").into_response() };
     if matches!(request.extensions().get(), Some(Caller::Browser { .. }))
         && let Err(failure) = auth::check_browser(&hub, request.method(), request.headers(), request.uri().path())
     {
         return failure.into_response();
     }
-    let Some(request) = settle(request).await else { return Failure::bad("interrupted", "").into_response() };
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));

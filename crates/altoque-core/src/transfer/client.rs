@@ -292,7 +292,7 @@ impl TransferClient {
         while !jobs.is_empty() {
             match self.run_jobs(&conn, &target, jobs, &progress).await {
                 Ok(()) => break,
-                Err(error) if can_resume && resumes < MAX_RESUMES && error.is_connection_loss() => {
+                Err(error) if can_resume && resumes < MAX_RESUMES && is_cut(&error, info) => {
                     resumes += 1;
                     conn.abort();
                     let decision;

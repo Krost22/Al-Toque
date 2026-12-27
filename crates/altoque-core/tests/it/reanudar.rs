@@ -1,12 +1,15 @@
 //! Un envío entre compañeros sobrevive a un corte de red: sigue desde donde quedó, sin empezar de cero.
 
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
 
 use altoque_core::protocol::messages::{Offer, OfferFile};
 use altoque_core::security::base32;
 use altoque_core::storage::ConflictPolicy;
 use altoque_core::transfer::names::Rules;
-use altoque_core::transfer::{IncomingFile, ReceivePlan, TransferState};
+use altoque_core::transfer::{IncomingFile, ReceivePlan, Target, TransferState};
+use tokio::io::copy_bidirectional;
+use tokio::net::{TcpListener, TcpStream};
 
 use crate::comun::*;
 
@@ -38,6 +41,34 @@ async fn sigue_desde_donde_quedo_tras_un_corte() {
     assert_same(&big, &andres.inbox().join("video.mp4"));
     assert_same(&small, &andres.inbox().join("notas.txt"));
     assert_eq!((info.files_done(), info.transferred()), (2, info.details().total_bytes));
+}
+
+/// Justo después de aceptar, cuando se va a abrir la conexión de los datos.
+#[tokio::test(flavor = "multi_thread")]
+async fn aguanta_un_corte_antes_de_que_llegue_nada() {
+    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    pair(&laura, &andres).await;
+    make_quick(&laura);
+    let (addr, behind) = (SocketAddrV4::new(Ipv4Addr::LOCALHOST, own_port()), andres.addr());
+    let door = TcpListener::bind(addr).await.unwrap();
+    tokio::spawn(async move {
+        let mut turn = 0;
+        loop {
+            let (mut inside, _) = door.accept().await.unwrap();
+            turn += 1;
+            // La primera es la del acuerdo. A la segunda se le cuelga.
+            if turn != 2 {
+                let mut outside = TcpStream::connect(behind).await.unwrap();
+                tokio::spawn(async move { drop(copy_bidirectional(&mut inside, &mut outside).await) });
+            }
+        }
+    });
+    let note = laura.write("nota.txt", 3000);
+    let info = laura.agent.begin_send(Target { addr, ..trusted(&andres) }, vec![note.clone()], None);
+    finished(&info).await;
+    assert_eq!((info.state(), info.details().error), (TransferState::Completed, None));
+    assert!(laura.seen().states.contains(&TransferState::Reconnecting));
+    assert_same(&note, &andres.inbox().join("nota.txt"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

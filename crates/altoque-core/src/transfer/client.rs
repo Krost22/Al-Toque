@@ -18,6 +18,7 @@ use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio::task::{JoinSet, spawn_blocking};
+use tokio_util::sync::CancellationToken;
 
 use super::names::{self, Rules};
 use super::server::OFFER_TIMEOUT;
@@ -82,6 +83,24 @@ struct Job {
     file: OutgoingFile,
     token: String,
     offset: i64,
+}
+
+/// Lo que se reparten las conexiones de datos.
+struct Queue {
+    jobs: Mutex<VecDeque<Job>>,
+    /// Ya no queda nada por repartir.
+    empty: CancellationToken,
+}
+
+impl Queue {
+    fn next(&self) -> Option<Job> {
+        let mut jobs = self.jobs.lock();
+        let job = jobs.pop_front();
+        if jobs.is_empty() {
+            self.empty.cancel();
+        }
+        job
+    }
 }
 
 /// Estado del cálculo del hash al terminar cada bloque: tras un corte se sigue desde ahí sin volver a leer el archivo.
@@ -395,11 +414,22 @@ impl TransferClient {
         progress: &Arc<Progress>,
     ) -> Result<()> {
         let workers = jobs.len().min(MAX_DATA_CONNECTIONS);
-        let queue = Arc::new(Mutex::new(jobs));
+        let queue = Arc::new(Queue { jobs: Mutex::new(jobs), empty: CancellationToken::new() });
         let mut running = JoinSet::new();
         for _ in 0..workers {
-            let conn = self.connect(target, Some(control.remote_key.clone()), Some(control)).await?;
-            running.spawn(send_files(conn, queue.clone(), progress.clone(), *self.chunk_delay.lock()));
+            let opened = tokio::select! {
+                biased;
+                // Si son chicos, las que ya están abiertas se lo reparten todo antes. Y el receptor, que ya lo tiene, a otra ni le
+                // contesta.
+                () = queue.empty.cancelled() => break,
+                opened = self.connect(target, Some(control.remote_key.clone()), Some(control)) => opened,
+            };
+            match opened {
+                Ok(conn) => running.spawn(send_files(conn, queue.clone(), progress.clone(), *self.chunk_delay.lock())),
+                // Las demás son para ir más rápido: si una no se abre, se sigue con las que hay.
+                Err(_) if !running.is_empty() => break,
+                Err(error) => return Err(error),
+            };
         }
         settle(running, watch_control(control, &progress.info)).await
     }
@@ -592,12 +622,7 @@ struct Batch {
 
 /// Una conexión de datos: envía archivos de la cola uno tras otro sin esperar la respuesta de cada uno; un lector
 /// paralelo recoge los resultados. El disco y el hash van en su propio hilo.
-async fn send_files(
-    conn: Arc<PeerConnection>,
-    queue: Arc<Mutex<VecDeque<Job>>>,
-    progress: Arc<Progress>,
-    chunk_delay: Duration,
-) -> Result<()> {
+async fn send_files(conn: Arc<PeerConnection>, queue: Arc<Queue>, progress: Arc<Progress>, chunk_delay: Duration) -> Result<()> {
     let (batches, mut ready) = mpsc::channel::<Batch>(3);
     let (recycle, spare) = sync_mpsc::channel::<Vec<u8>>();
     let reader = {
@@ -667,7 +692,7 @@ async fn send_files(
 /// Lee los archivos de la cola y arma las tramas. Los archivos chicos se juntan en una misma escritura.
 struct Reader {
     progress: Arc<Progress>,
-    queue: Arc<Mutex<VecDeque<Job>>>,
+    queue: Arc<Queue>,
     batches: mpsc::Sender<Batch>,
     spare: sync_mpsc::Receiver<Vec<u8>>,
     batch: Batch,
@@ -678,8 +703,7 @@ const BATCH_SIZE: usize = MAX_CHUNK + (64 << 10);
 
 impl Reader {
     fn run(mut self) -> Result<()> {
-        loop {
-            let Some(job) = self.queue.lock().pop_front() else { break };
+        while let Some(job) = self.queue.next() {
             if !self.send_file(&job)? {
                 return Ok(());
             }

@@ -1,6 +1,7 @@
 //! La versión personal con un servidor en la red: unirse, ver y descargar de los almacenes, actividad y reglas.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
 use altoque_core::hub::Rules;
@@ -112,8 +113,7 @@ async fn una_descarga_cortada_sigue_desde_donde_quedo() {
     let big: Vec<u8> = (0..60_000_000u32).map(|i| (i % 249) as u8).collect();
     std::fs::write(hub.root(&store).join("video.mp4"), &big).unwrap();
     hub.until_files(&store, 1).await;
-    // En medio, alguien que corta la primera conexión de datos cuando ya pasaron 20 MB.
-    let proxy = cutting_proxy(hub.hub.port(), 20_000_000).await;
+    let (proxy, _) = cutting_proxy(hub.hub.port(), 20_000_000, false).await;
     let laura = TestAgent::new("Laura");
     laura.agent.hub.add_manual(hub.id(), std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, proxy));
     until("ve el servidor", || hub.view(&laura).is_some_and(|v| v.online)).await;
@@ -137,7 +137,7 @@ async fn lo_que_cambia_a_mitad_de_una_descarga_no_se_mezcla() {
         std::fs::write(&file, vec![b'V'; BIG]).unwrap();
         std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
         hub.until_files(&store, 2).await;
-        let proxy = cutting_proxy(hub.hub.port(), 20_000_000).await;
+        let (proxy, no_network) = cutting_proxy(hub.hub.port(), 20_000_000, true).await;
         let laura = TestAgent::new("Laura");
         laura.agent.hub.add_manual(hub.id(), std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, proxy));
         until("ve el servidor", || hub.view(&laura).is_some_and(|v| v.online)).await;
@@ -146,6 +146,7 @@ async fn lo_que_cambia_a_mitad_de_una_descarga_no_se_mezcla() {
         let temporary = file.with_extension("nuevo");
         std::fs::write(&temporary, new).unwrap();
         std::fs::rename(&temporary, &file).unwrap();
+        no_network.store(false, Relaxed);
         finished(&info).await;
         (laura, info)
     };
@@ -166,15 +167,20 @@ async fn lo_que_cambia_a_mitad_de_una_descarga_no_se_mezcla() {
     }
 }
 
-/// Reenvía conexiones al puerto dado y corta, una sola vez, la que pase de `limit` bytes de bajada.
-async fn cutting_proxy(port: u16, limit: usize) -> u16 {
+/// Una red que lleva al puerto dado y se corta, una sola vez, cuando ya pasaron `limit` bytes de bajada. Con `stays_down` no deja
+/// pasar a nadie más hasta que se diga: lo que se haga entre tanto puede tardar lo que haga falta.
+async fn cutting_proxy(port: u16, limit: usize, stays_down: bool) -> (u16, Arc<AtomicBool>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let own = listener.local_addr().unwrap().port();
-    let cut = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (cut, down) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let no_network = down.clone();
     tokio::spawn(async move {
         while let Ok((client, _)) = listener.accept().await {
-            let cut = cut.clone();
+            if down.load(Relaxed) {
+                continue;
+            }
+            let (cut, down) = (cut.clone(), down.clone());
             tokio::spawn(async move {
                 let server = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
                 let ((mut cr, mut cw), (mut sr, mut sw)) = (client.into_split(), server.into_split());
@@ -182,10 +188,12 @@ async fn cutting_proxy(port: u16, limit: usize) -> u16 {
                 let (mut buffer, mut total) = (vec![0; 1 << 16], 0);
                 while let Ok(n @ 1..) = sr.read(&mut buffer).await {
                     total += n;
-                    if total > limit && !cut.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    if total > limit && !cut.swap(true, Relaxed) {
+                        down.store(stays_down, Relaxed);
                         break;
                     }
-                    if cw.write_all(&buffer[..n]).await.is_err() {
+                    // Tampoco por las conexiones que ya estaban abiertas.
+                    if down.load(Relaxed) || cw.write_all(&buffer[..n]).await.is_err() {
                         break;
                     }
                 }
@@ -193,7 +201,7 @@ async fn cutting_proxy(port: u16, limit: usize) -> u16 {
             });
         }
     });
-    own
+    (own, no_network)
 }
 
 #[tokio::test(flavor = "multi_thread")]

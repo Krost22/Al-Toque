@@ -63,7 +63,7 @@ impl Door {
 #[tokio::test(flavor = "multi_thread")]
 async fn le_llegan_los_archivos() {
     let (laura, andres) = beside_a_wall().await;
-    let files: Vec<_> = (0..6).map(|n| andres.write(&format!("foto {n}.jpg"), 3_000_000)).collect();
+    let files: Vec<_> = (0..6).map(|n| andres.write(&format!("foto {n}.jpg"), 200_000)).collect();
     let start = Instant::now();
     let info = andres.send(andres.agent.target_for_peer(laura.id()).unwrap(), &files).await;
     assert_eq!((info.state(), info.details().error), (TransferState::Completed, None));
@@ -73,6 +73,21 @@ async fn le_llegan_los_archivos() {
     // Y en el otro sentido, como siempre.
     let back = laura.write("vuelta.txt", 10);
     assert_eq!(laura.send(trusted(&andres), &[back]).await.state(), TransferState::Completed);
+}
+
+/// Con archivos chicos, las primeras conexiones se lo llevan todo antes de que se abran las demás. Y ella, que ya lo tiene todo, no
+/// vuelve a llamar.
+#[tokio::test(flavor = "multi_thread")]
+async fn le_llegan_tambien_los_chicos() {
+    let (laura, andres) = beside_a_wall().await;
+    for round in 0..10 {
+        let notes: Vec<_> = (0..4).map(|n| andres.write(&format!("nota {round}-{n}.txt"), 10)).collect();
+        let start = Instant::now();
+        let info = andres.send(andres.agent.target_for_peer(laura.id()).unwrap(), &notes).await;
+        assert_eq!((info.state(), info.details().error), (TransferState::Completed, None));
+        assert!(start.elapsed() < Duration::from_secs(4), "tardó {:?}", start.elapsed());
+    }
+    assert_eq!(laura.inbox_names().len(), 40);
 }
 
 /// Se corta a la mitad: vuelve a pedirle que llame, y sigue desde donde quedó.

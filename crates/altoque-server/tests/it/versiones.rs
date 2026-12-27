@@ -174,12 +174,15 @@ async fn la_actualizacion_espera_a_que_no_haya_nada_en_camino() {
     upload.read_to_string(&mut answer).unwrap();
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
 
-    // Ya se puede. Pero alguien empieza a bajar algo mientras llega la versión nueva: queda lista para la próxima.
+    // Ya se puede. Pero alguien baja algo mientras llega la versión nueva, tarde lo que tarde: queda lista para la próxima.
     tokio::time::sleep(CALM).await;
     let hub_too = hub.hub.clone();
     let updating = tokio::spawn(async move { hub_too.updates.keep_current(&hub_too, CALM).await });
     until("se descarga", || github.downloads.load(Ordering::Relaxed) == 1).await;
-    hub.hub.traffic.moved();
+    while !updating.is_finished() {
+        hub.hub.traffic.moved();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     updating.await.unwrap();
     let view = hub.hub.updates.view();
     assert_eq!((is_old(), view.can_install, view.busy, view.failed), (true, true, false, false));

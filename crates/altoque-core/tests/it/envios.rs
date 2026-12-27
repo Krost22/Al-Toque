@@ -331,6 +331,37 @@ async fn muchos_archivos_chicos_y_uno_grande() {
     }
 }
 
+/// Deja pasar unas cuantas conexiones y ninguna más.
+async fn narrow_door(to: SocketAddrV4, passes: usize) -> SocketAddrV4 {
+    let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, own_port());
+    let door = tokio::net::TcpListener::bind(addr).await.unwrap();
+    tokio::spawn(async move {
+        for _ in 0..passes {
+            let (mut inside, _) = door.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut outside = tokio::net::TcpStream::connect(to).await.unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut inside, &mut outside).await;
+            });
+        }
+    });
+    addr
+}
+
+/// La del acuerdo y otra para los datos. Las demás solo son para ir más rápido.
+#[tokio::test(flavor = "multi_thread")]
+async fn con_dos_conexiones_basta() {
+    let (a, b) = (TestAgent::new("Laura"), TestAgent::new("Andrés"));
+    b.accept_everyone();
+    // Quien no recibe tampoco puede pedir que lo llamen.
+    a.agent.set_receive_mode(ReceiveMode::Nobody);
+    // Para que todavía quede qué mandar cuando se vea que la otra no se abre.
+    *a.agent.client.chunk_delay.lock() = Duration::from_millis(100);
+    let videos = [a.write("uno.mp4", 15_000_000), a.write("dos.mp4", 15_000_000)];
+    let info = a.send(Target { addr: narrow_door(b.addr(), 2).await, ..target(&b) }, &videos).await;
+    assert_eq!((info.state(), info.details().error), (TransferState::Completed, None));
+    videos.iter().for_each(|video| assert_same(video, &b.inbox().join(video.file_name().unwrap())));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn sin_nadie_del_otro_lado_se_dice_claro() {
     let a = TestAgent::new("Laura");

@@ -36,9 +36,7 @@ pub enum Action {
         start: bool,
     },
     Unintegrate,
-    Firewall {
-        public: bool,
-    },
+    Firewall,
     Print(String),
     Wrong(String),
 }
@@ -52,7 +50,7 @@ pub fn parse(arguments: &[String]) -> Action {
         Some("quit") => ask("quit", false),
         Some("clipboard") => ask("clipboard", false),
         Some("unintegrate") => Action::Unintegrate,
-        Some("firewall-setup") => Action::Firewall { public: has("public") },
+        Some("firewall-setup") => Action::Firewall,
         Some("--version") => {
             Action::Print(format!("{} {} (protocolo {})", info::NAME, info::VERSION, String::from_utf8_lossy(info::ALPN)))
         }
@@ -98,7 +96,7 @@ pub fn execute(action: Action) -> u8 {
             system::leave();
             0
         }
-        Action::Firewall { public } => u8::from(!system::firewall_setup(public)),
+        Action::Firewall => u8::from(!system::firewall_setup()),
         Action::Print(text) => {
             print(&text);
             0
@@ -179,7 +177,6 @@ mod tests {
         assert_eq!(action(""), Action::Run { background: false, restart: false });
         assert_eq!(action("--background --restart"), Action::Run { background: true, restart: true });
         assert!(matches!(action("quit"), Action::Ask { start: false, .. }) && matches!(action("--version"), Action::Print(_)));
-        assert_eq!(action("firewall-setup"), Action::Firewall { public: false });
-        assert_eq!(action("firewall-setup public"), Action::Firewall { public: true });
+        assert_eq!(action("firewall-setup"), Action::Firewall);
     }
 }

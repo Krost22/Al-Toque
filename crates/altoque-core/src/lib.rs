@@ -29,7 +29,7 @@ pub mod thumbs;
 pub mod transfer;
 
 pub use activity::Activity;
-pub use agent::{Agent, AgentOptions, Destination, PublicNetworkCheck};
+pub use agent::{Agent, AgentOptions, Destination};
 pub use bus::{Bus, Event, Picked};
 pub use error::{Error, Result, codes};
 pub use shared::Shared;

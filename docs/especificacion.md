@@ -469,7 +469,7 @@ stateDiagram-v2
 | `E_POLICY` | "Andrés solo recibe archivos de compañeros de confianza." |
 | `E_DISK_FULL` | "A Andrés le faltan 2,1 GB de espacio." |
 | `E_HASH_MISMATCH` | "Un archivo llegó dañado. Reintentando…" |
-| `E_NETWORK_PUBLIC` | "Esta red está marcada como pública, así que no estoy recibiendo archivos." |
+| `E_NETWORK_PUBLIC` | "Esta red está marcada como pública, así que no estoy recibiendo archivos." Solo lo mandan las versiones anteriores a la 0.4.1 |
 
 ### 8.9 Compatibilidad con LocalSend (decisión abierta, v2)
 
@@ -622,13 +622,13 @@ Para que "Enviar con Pásalo" aparezca en el menú principal de Windows 11, sin 
 #### 9.1.4 Bandeja y panel rápido
 
 - `TrayIcon` de Avalonia. Clic izquierdo abre el panel rápido anclado a la esquina de la barra de tareas; clic derecho abre el menú nativo: modo de recepción, historial, ajustes, salir.
-- El ícono refleja el estado: normal, recibiendo, pausado por red pública, o una insignia mientras está activo "Todos 10 min".
+- El ícono refleja el estado: normal, recibiendo, sin recibir de nadie, o una insignia mientras está activo "Todos 10 min".
 
 #### 9.1.5 Firewall y redes públicas
 
 - **MSIX (si se publica en la Store):** la regla de entrada se declara en el manifiesto con la extensión `windows.firewallRules` y `Profile="domainAndPrivate"`, para TCP y para el puerto UDP de descubrimiento. **Nunca** para redes públicas.
 - **Instalador Velopack o portable:** se crea la regla con `INetFwPolicy2` durante la instalación (requiere administrador una sola vez), o se guía al usuario para que, cuando Windows pregunte, permita solo redes privadas.
-- **Red pública detectada:** se pausa la recepción y Chasqui sugiere marcar la red como privada. Enviar sigue funcionando porque es una conexión saliente.
+- **Red pública:** se recibe igual que en cualquier otra, sin avisos (desde la 0.4.1). Windows marca así las de muchas oficinas, y pausar la recepción hacía que nadie apareciera. Protege lo mismo que en una privada: solo envían los compañeros, por TLS mutuo. La regla del firewall que crea la app («Permitir») vale para todas las redes.
 
 #### 9.1.6 Otras integraciones
 
@@ -965,7 +965,7 @@ stateDiagram-v2
 ### 12.7 Exposición en la red
 
 - Solo se escucha si el modo de recepción no es "Nadie", y solo en interfaces de la red local. Las VPN y los adaptadores virtuales quedan excluidos por defecto.
-- Windows: regla de firewall solo para redes privadas y de dominio; la recepción se pausa en redes públicas.
+- Windows: la regla de firewall vale para todas las redes, y se recibe en todas.
 - macOS: permiso de red local con una explicación previa.
 - **Nunca** se usa UPnP ni se abren puertos en el router.
 
@@ -1012,7 +1012,6 @@ stateDiagram-v2
 - [ ] Mark of the Web o cuarentena en todo archivo recibido
 - [ ] Nada se abre automáticamente
 - [ ] Cuotas, límites y plazos activos
-- [ ] Recepción pausada en redes públicas
 - [ ] IPC restringido al usuario actual
 - [ ] Actualizaciones verificadas (HTTPS + hash); binarios firmados cuando se adopte la Store o un certificado
 - [ ] SBOM y escaneo de dependencias en CI

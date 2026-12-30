@@ -98,7 +98,8 @@ En Wayland, donde ninguna app puede tener atajos globales, asigna `AlToque clipb
 - Los nombres de archivo se limpian, los programas se avisan y se guardan con la marca de «viene de otro equipo» de Windows y
   macOS, y cada archivo se comprueba con SHA-256.
 - Los chats se guardan cifrados en cada equipo.
-- En redes públicas Al Toque no recibe nada hasta que se lo permitas.
+- Solo te pueden enviar tus compañeros, salvo que elijas recibir de todos por 10 minutos. En cualquier red, los equipos
+  cercanos con Al Toque ven tu nombre y tu personaje: se apaga en *Ajustes → Red e identidad → Que me vean los equipos cercanos*.
 
 El detalle está en la [especificación](docs/especificacion.md). Para reportar un fallo, abre un *Security advisory* privado en
 este repositorio.

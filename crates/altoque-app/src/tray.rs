@@ -24,7 +24,6 @@ pub struct Tray {
 struct Look {
     spanish: bool,
     mode: ReceiveMode,
-    paused: bool,
     unread: usize,
     until: Option<String>,
     copy: bool,
@@ -32,9 +31,9 @@ struct Look {
 }
 
 fn picture(look: &Look) -> Image<'static> {
-    let bytes: &[u8] = match (look.paused, look.mode) {
-        (true, _) | (_, ReceiveMode::Nobody) => include_bytes!("../icons/tray-paused.png"),
-        (_, ReceiveMode::Everyone) => include_bytes!("../icons/tray-everyone.png"),
+    let bytes: &[u8] = match look.mode {
+        ReceiveMode::Nobody => include_bytes!("../icons/tray-paused.png"),
+        ReceiveMode::Everyone => include_bytes!("../icons/tray-everyone.png"),
         _ => include_bytes!("../icons/tray.png"),
     };
     Image::from_bytes(bytes).expect("ícono incluido en el programa")
@@ -95,7 +94,6 @@ impl Look {
         Self {
             spanish: app.is_spanish(),
             mode: shared.effective_mode(),
-            paused: shared.is_paused_by_network(),
             unread: app.agent.chats.total_unread(),
             until: shared.everyone_until().map(|until| until.with_timezone(&chrono::Local).format("%H:%M").to_string()),
             copy: shared.settings.read(|s| s.copy_send_enabled),
@@ -108,10 +106,9 @@ impl Look {
     }
 
     fn tooltip(&self) -> String {
-        let state = match (self.paused, self.mode, &self.until) {
-            (true, ..) => self.t("en pausa: red pública", "paused: public network").to_owned(),
-            (_, ReceiveMode::Nobody, _) => self.t("no recibes de nadie", "receiving from nobody").to_owned(),
-            (_, ReceiveMode::Everyone, Some(until)) => {
+        let state = match (self.mode, &self.until) {
+            (ReceiveMode::Nobody, _) => self.t("no recibes de nadie", "receiving from nobody").to_owned(),
+            (ReceiveMode::Everyone, Some(until)) => {
                 format!("{} {until}", self.t("recibes de todos hasta las", "receiving from everyone until"))
             }
             _ => self.t("listo para recibir", "ready to receive").to_owned(),

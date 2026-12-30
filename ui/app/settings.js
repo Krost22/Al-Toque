@@ -139,8 +139,6 @@ function Network({ mine }) {
       hint=${t('Ven tu nombre y tu avatar para pedirte conectar. No pueden enviarte nada sin eso.', "They see your name and avatar so they can ask to connect. They can't send you anything without that.")} />
     <${Switch} checked=${settings.excludeVirtualAdapters} onChange=${excludeVirtualAdapters => save({ excludeVirtualAdapters })} label=${t('No usar VPN ni redes virtuales', "Don't use VPNs or virtual networks")} />
     ${platform === 'windows' && html`
-      <${Switch} checked=${settings.allowPublicNetworks} onChange=${allowPublicNetworks => save({ allowPublicNetworks })} label=${t('Recibir también en redes públicas', 'Also receive on public networks')}
-        hint=${t('Solo si confías en ellas. Es mejor marcar tu red como privada en Windows.', "Only if you trust them. It's better to mark your network as private in Windows.")} />
       <${Row} label=${t('Firewall de Windows', 'Windows firewall')} hint=${t('Si los demás no te encuentran, o te ven pero no logran conectarse ni enviarte nada, dale permiso. Se pide una sola vez.', "If others can't find you, or they see you but can't connect or send you anything, allow it. You're asked only once.")}>
         <${Button} size="small" icon="shield" onClick=${openFirewall}>${t('Permitir', 'Allow')}<//><//>`}
   <//>`;

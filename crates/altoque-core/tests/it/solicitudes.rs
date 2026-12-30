@@ -16,7 +16,7 @@ use crate::comun::*;
 
 /// Como la app de escritorio: muestra las solicitudes, y responde la persona, no la prueba.
 fn person(alias: &str) -> TestAgent {
-    TestAgent::with(alias, false, true)
+    TestAgent::with(alias, true)
 }
 
 fn ask(from: &TestAgent, to: &TestAgent) -> JoinHandle<PairingOutcome> {
@@ -214,7 +214,7 @@ async fn si_se_arrepiente_no_sigue() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn un_equipo_cercano_puede_pedir_conectarse() {
-    let (a, b) = (TestAgent::new("Laura"), TestAgent::with("Andrés", false, true));
+    let (a, b) = (TestAgent::new("Laura"), TestAgent::with("Andrés", true));
     a.seen().confirm = Some(true);
     b.seen().confirm = Some(true);
     assert!(!b.agent.pairing.is_window_open());
@@ -231,11 +231,11 @@ async fn quien_no_acepta_solicitudes_no_las_ve() {
     // Sin interfaz para solicitudes, en «Nadie» u oculto: hay que abrir «Conectar».
     let plain = TestAgent::new("Teléfono");
     assert_eq!(a.agent.pairing.pair_with(plain.addr(), None).await, PairingOutcome::NotPairing);
-    let hidden = TestAgent::with("Oculto", false, true);
+    let hidden = TestAgent::with("Oculto", true);
     let addr = hidden.addr();
     hidden.agent.set_receive_mode(ReceiveMode::Nobody);
     assert_ne!(a.agent.pairing.pair_with(addr, None).await, PairingOutcome::Paired);
-    let discreet = TestAgent::with("Discreto", false, true);
+    let discreet = TestAgent::with("Discreto", true);
     discreet.agent.update_settings(|s| s.visible_nearby = false);
     assert_eq!(a.agent.pairing.pair_with(discreet.addr(), None).await, PairingOutcome::NotPairing);
     assert!([&plain, &hidden, &discreet].iter().all(|t| t.seen().prompts.is_empty()));
@@ -324,8 +324,8 @@ async fn por_su_nombre_solo_se_encuentra_a_un_companero() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn la_visibilidad_sigue_al_modo_la_red_y_el_ajuste() {
-    let a = TestAgent::with("Laura", false, true);
+async fn la_visibilidad_sigue_al_modo_y_al_ajuste() {
+    let a = TestAgent::with("Laura", true);
     let shared = &a.agent.shared;
     let state = || (shared.is_visible_nearby(), shared.accepts_requests());
     assert_eq!(state(), (true, true));
@@ -343,12 +343,6 @@ async fn la_visibilidad_sigue_al_modo_la_red_y_el_ajuste() {
     });
     assert_eq!(state(), (false, false));
 
-    // En una red pública, solo si se confía en ella.
-    let cafe = TestAgent::with("En el café", true, true);
-    until("nota la red pública", || cafe.agent.shared.is_public_network()).await;
-    assert!(!cafe.agent.shared.is_visible_nearby());
-    cafe.agent.allow_public_network();
-    assert!(cafe.agent.shared.accepts_requests());
     // Sin interfaz para avisos, se ve pero no acepta solicitudes.
     let phone = TestAgent::new("Teléfono");
     assert_eq!((phone.agent.shared.is_visible_nearby(), phone.agent.shared.accepts_requests()), (true, false));

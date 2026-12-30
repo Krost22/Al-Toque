@@ -45,13 +45,9 @@ const HOUSEKEEPING: Duration = Duration::from_secs(15);
 /// Cuánto se busca en la red a un compañero que no se ve antes de dar el envío por fallido.
 const LOCATE: Duration = Duration::from_millis(1500);
 
-pub type PublicNetworkCheck = Arc<dyn Fn() -> bool + Send + Sync>;
-
 pub struct AgentOptions {
     pub paths: AppPaths,
     pub protector: Arc<dyn SecretProtector>,
-    /// Detección de red pública del sistema (en Windows, la categoría de la red).
-    pub is_public_network: Option<PublicNetworkCheck>,
     pub ipc: bool,
     /// `None` para no usar el descubrimiento (pruebas).
     pub discovery_port: Option<u16>,
@@ -64,7 +60,6 @@ impl AgentOptions {
         Self {
             paths,
             protector: default_protector(),
-            is_public_network: None,
             ipc: true,
             discovery_port: Some(info::DISCOVERY_PORT),
             allow_pair_requests: true,
@@ -118,7 +113,6 @@ pub struct Agent {
     pub activity: Arc<Activity>,
     pub server: Arc<TransferServer>,
     pub client: TransferClient,
-    is_public_network: Option<PublicNetworkCheck>,
     discovery_port: Option<u16>,
     use_ipc: bool,
     discovery: OnceLock<DiscoveryService>,
@@ -154,7 +148,6 @@ impl Agent {
             hub,
             activity,
             server,
-            is_public_network: options.is_public_network,
             discovery_port: options.discovery_port,
             use_ipc: options.ipc,
             discovery: OnceLock::new(),
@@ -238,7 +231,6 @@ impl Agent {
             shared.tidy_portraits();
             crate::transfer::sweep(&received);
         });
-        self.check_public_network().await;
         let mut addresses = network::address_snapshot();
         let mut poll = tokio::time::interval(NETWORK_POLL);
         let mut cleaned = Instant::now();
@@ -254,7 +246,6 @@ impl Agent {
                         if let Some(discovery) = self.discovery.get() {
                             discovery.network_changed();
                         }
-                        self.check_public_network().await;
                         // Con otra dirección, los enlaces viejos quedan colgados: tienen que responder ya o se rehacen.
                         self.links.check_all();
                         self.shared.bus.emit(Event::Network);
@@ -262,7 +253,6 @@ impl Agent {
                     if cleaned.elapsed() >= HOUSEKEEPING {
                         cleaned = Instant::now();
                         self.shared.peers.sweep(|id| self.links.is_linked(id));
-                        self.check_public_network().await;
                         self.shared.peer_cache.save();
                     }
                 }
@@ -299,8 +289,7 @@ impl Agent {
             self.shared.set_everyone_until(None);
             self.shared.bus.emit(Event::ReceiveMode);
         }
-        let should_listen = !self.shared.is_paused_by_network()
-            && (self.shared.effective_mode() != ReceiveMode::Nobody || self.pairing.is_window_open());
+        let should_listen = self.shared.effective_mode() != ReceiveMode::Nobody || self.pairing.is_window_open();
         if should_listen {
             self.server.listen(self.shared.settings.read(AppSettings::port));
         }
@@ -364,26 +353,8 @@ impl Agent {
         self.refresh();
     }
 
-    /// Permite recibir en la red pública actual hasta cerrar la app.
-    pub fn allow_public_network(&self) {
-        log::write("Recepción permitida en red pública durante esta sesión.");
-        self.shared.allow_public_for_session();
-        self.refresh();
-        self.shared.bus.emit(Event::Network);
-    }
-
-    async fn check_public_network(&self) {
-        let Some(check) = self.is_public_network.clone() else { return };
-        let Ok(public) = tokio::task::spawn_blocking(move || check()).await else { return };
-        if self.shared.set_public_network(public) {
-            log::write(if public { "Red pública: recepción en pausa." } else { "Red privada: recepción activa." });
-            self.refresh();
-            self.shared.bus.emit(Event::Network);
-        }
-    }
-
     fn advert(&self) -> Option<Advert> {
-        let port = self.shared.listening().filter(|_| !self.shared.is_paused_by_network())?;
+        let port = self.shared.listening()?;
         let mode = self.shared.effective_mode();
         let pairing = self.pairing.is_window_open();
         if mode == ReceiveMode::Nobody && !pairing {

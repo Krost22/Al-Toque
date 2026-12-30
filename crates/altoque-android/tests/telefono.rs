@@ -54,7 +54,6 @@ fn quiet(dir: &Path, name: &str, port: i32) -> Arc<Agent> {
     let options = AgentOptions {
         ipc: false,
         discovery_port: None,
-        is_public_network: Some(Arc::new(|| false)),
         ..AgentOptions::new(AppPaths::create(dir.join("datos"), false).unwrap())
     };
     let agent = Agent::new(options).unwrap();

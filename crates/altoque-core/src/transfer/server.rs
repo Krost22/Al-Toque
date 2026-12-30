@@ -274,9 +274,6 @@ impl TransferServer {
             // Llegó con la ventana de emparejamiento abierta: solo sirve para emparejar.
             return refuse(codes::POLICY).await;
         }
-        if self.shared.is_paused_by_network() {
-            return refuse(codes::NETWORK_PUBLIC).await;
-        }
         conn.send(FrameType::Hello, &self.shared.hello(purposes::TRANSFER)).await?;
         if trusted {
             conn.reader.lock().await.allow_huge_offers();

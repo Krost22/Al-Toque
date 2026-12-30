@@ -14,7 +14,6 @@ pub mod codes {
     pub const POLICY: &str = "E_POLICY";
     pub const DISK_FULL: &str = "E_DISK_FULL";
     pub const HASH_MISMATCH: &str = "E_HASH_MISMATCH";
-    pub const NETWORK_PUBLIC: &str = "E_NETWORK_PUBLIC";
     pub const BAD_MANIFEST: &str = "E_BAD_MANIFEST";
     pub const BUSY: &str = "E_BUSY";
     pub const RATE_LIMITED: &str = "E_RATE_LIMIT";

@@ -407,7 +407,7 @@ impl Session {
     /// El código de conexión de este equipo, si hay red y se puede recibir.
     pub fn my_code(&self) -> Option<String> {
         let shared = &self.agent.shared;
-        let closed = shared.is_paused_by_network() || shared.effective_mode() == ReceiveMode::Nobody;
+        let closed = shared.effective_mode() == ReceiveMode::Nobody;
         if closed && !self.agent.pairing.is_window_open() { None } else { self.agent.my_code() }
     }
 

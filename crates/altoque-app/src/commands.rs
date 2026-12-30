@@ -48,9 +48,7 @@ async fn serve(app: &Arc<App>, page: &str, name: &str, given: Value) -> Result<V
         // De «¿lo envío?» a «¿a quién?».
         pick_copied() => Ok(app.show_copied("pick")),
         paste(peer: String) => paste(app, peer).await,
-        allow_firewall() => allow_firewall(app).await,
-        // Recibir en esta red pública hasta cerrar la app.
-        allow_network() => Ok(allow_network(app)),
+        allow_firewall() => apart(system::request_firewall).await,
         quit() => Ok(app.quit()),
     );
     match done {
@@ -73,16 +71,6 @@ impl App {
 async fn paste(app: &Arc<App>, peer: String) -> Result<bool> {
     let app = app.clone();
     apart(move || app.paste_into(&peer)).await
-}
-
-fn allow_network(app: &Arc<App>) {
-    app.agent.allow_public_network();
-    app.open_public_firewall();
-}
-
-async fn allow_firewall(app: &App) -> Result<bool> {
-    let public = app.settings().allow_public_networks;
-    apart(move || system::request_firewall(public)).await
 }
 
 /// Guarda una copia de una foto donde la persona elija.

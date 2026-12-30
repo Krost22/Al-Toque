@@ -18,6 +18,9 @@ Una versión para que nada se pierda por el camino: ni archivos, ni chats, ni co
 
 **Conectarse**
 
+- **Se acabó el aviso de «Confío en esta red».** Al Toque recibe y se deja ver en cualquier red desde que se abre. Antes, donde Windows
+  marca la red como pública, nadie aparecía hasta pulsarlo, y había que repetirlo cada vez que se encendía el equipo.
+- *Permitir* en el firewall vale para todas las redes, y también si antes se le había dicho que no a Windows.
 - **Sin permiso de administrador.** Si el firewall de Windows no deja entrar a Al Toque en un equipo, basta con que en el otro sí:
   se encuentran, se conectan y se envían en los dos sentidos. Hace falta que ambos tengan esta versión.
 - Si no aparece nadie, la app dice qué puede ser y ofrece permitirse en el firewall.

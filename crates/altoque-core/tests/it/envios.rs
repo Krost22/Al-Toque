@@ -1,7 +1,7 @@
 //! Dos agentes de verdad enviándose archivos por TLS.
 
 use std::collections::HashSet;
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -279,26 +279,22 @@ async fn sin_anuncios_los_dos_saben_donde_esta_el_otro() {
     assert!(online(&b, &a));
 }
 
+/// Hasta la 0.4.0 se dejaba de recibir donde Windows marca la red como pública, y había que permitirlo cada vez que se abría la app.
+/// Quien viene de ahí tiene guardado que no.
 #[tokio::test(flavor = "multi_thread")]
-async fn en_red_publica_no_se_recibe_hasta_permitirlo() {
-    let (a, b) = (TestAgent::new("Laura"), TestAgent::with("Andrés", true, false));
+async fn se_recibe_en_cualquier_red_sin_pedir_permiso() {
+    let (a, mut b) = (TestAgent::new("Laura"), TestAgent::with("Andrés", true));
     b.accept_everyone();
-    until("se pausa", || b.agent.shared.is_paused_by_network() && b.agent.server.port().is_none()).await;
-    let port = b.agent.shared.settings.current().port();
-    let closed = Target {
-        addr: SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
-        name: "Andrés".into(),
-        expected_id: None,
-        pinned_key: None,
-        code: None,
-        from_cache: false,
-    };
-    // El puerto se suelta un instante después de pausarse.
-    until("se cierra", || TcpStream::connect(closed.addr).is_err()).await;
-    assert_eq!(a.send(closed, &[a.write("x.txt", 10)]).await.details().error.as_deref(), Some(codes::UNREACHABLE));
-    // "Recibir igual en esta red".
-    b.agent.allow_public_network();
-    assert!(!b.agent.shared.is_paused_by_network());
+    b.stop().await;
+    let old = b.agent.shared.clone();
+    let mut settings = serde_json::to_value(old.settings.current()).unwrap();
+    settings["allowPublicNetworks"] = false.into();
+    settings["publicFirewallRuleAdded"] = false.into();
+    old.sealer.save(&old.paths.settings_file(), &settings).unwrap();
+    b.restart(None).await;
+    b.accept_everyone();
+    until("escucha", || b.agent.server.port().is_some()).await;
+    assert!(b.agent.shared.is_visible_nearby() && b.agent.shared.accepts_requests());
     assert_eq!(a.send(target(&b), &[a.write("y.txt", 10)]).await.state(), TransferState::Completed);
 }
 

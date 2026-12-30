@@ -34,16 +34,11 @@ pub fn ensure_webview() -> bool {
     true
 }
 
-/// Estos sistemas no marcan las redes como públicas o privadas.
-pub fn is_public_network() -> bool {
+pub fn request_firewall() -> bool {
     false
 }
 
-pub fn request_firewall(_public: bool) -> bool {
-    false
-}
-
-pub fn firewall_setup(_public: bool) -> bool {
+pub fn firewall_setup() -> bool {
     false
 }
 

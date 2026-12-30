@@ -33,7 +33,7 @@ administrador, y se abre.
 **Portable.** Descomprime `AlToque-…-win-x64-portable.zip` en una carpeta propia o en una memoria USB y abre `AlToque.exe`.
 Todo lo suyo se guarda ahí mismo, en `AlToque.data`.
 
-La primera vez que haga falta, Windows pregunta por el **firewall**: marca **Redes privadas** y acepta. Si no preguntó o
+La primera vez que haga falta, Windows pregunta por el **firewall**: acepta (si deja elegir, marca **todas las redes**). Si no preguntó o
 elegiste mal, está en *Ajustes → Red e identidad → Firewall de Windows → Permitir*.
 
 ## Linux
@@ -103,9 +103,8 @@ Lo recibido queda en *Descargas › Al Toque*.
 
 1. **¿Los dos tienen Al Toque abierto y están en la misma red?** Un teléfono con datos móviles no está en tu Wi-Fi, y con la
    app cerrada no recibe, salvo que tenga encendido *Mantener conectado*.
-2. **¿La red es pública?** Es lo más común en Windows. En redes públicas Al Toque no recibe nada, y el panel lo avisa. Si es
-   tu casa u oficina, márcala como privada: *Configuración → Red e Internet → tu red → Red privada*. Si solo confías en ella
-   por ahora, pulsa **Confío en esta red** en el aviso.
+2. **¿Alguno tiene una versión anterior a la 0.4.1?** Donde Windows marca la red como pública, esas no recibían ni aparecían hasta
+   pulsar **Confío en esta red**, y había que hacerlo cada vez que se abría la app. Actualízala.
 3. **¿El firewall?** *Ajustes → Red e identidad → Firewall de Windows → Permitir*. Pide un administrador, pero basta con hacerlo en
    **uno de los dos** equipos si ambos tienen la 0.4.1 o una posterior. Con otro antivirus, permite `AlToque.exe` en él.
 4. **Conéctense con un código.** Pulsa **Con un código** (o **Conectar**, si ya tienes compañeros) y escribe el código corto que

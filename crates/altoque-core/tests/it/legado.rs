@@ -149,7 +149,7 @@ async fn legado_se_empareja_en_los_dos_sentidos() {
 #[ignore = "necesita el agente en C#"]
 async fn legado_si_las_dos_lo_piden_a_la_vez_quedan_conectadas() {
     for lead in [0, 0, 5, 20, 300] {
-        let (rust, dir) = (TestAgent::with("Rust", false, true), home());
+        let (rust, dir) = (TestAgent::with("Rust", true), home());
         let mut legacy = Legacy::start(dir.path(), Some("Laura (C#)")).await;
         legacy.order(&["hold"]).await;
         let (agent, target) = (rust.agent.clone(), legacy.target());

@@ -20,12 +20,9 @@ use webview2_com::ProcessFailedEventHandler;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, PROPERTYKEY, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
-use windows::Win32::Networking::NetworkListManager::{
-    INetworkListManager, NLM_ENUM_NETWORK_CONNECTED, NLM_NETWORK_CATEGORY_PUBLIC, NetworkListManager,
-};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile,
 };
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::System::DataExchange::{GetClipboardSequenceNumber, IsClipboardFormatAvailable, RegisterClipboardFormatW};
@@ -183,32 +180,11 @@ pub fn uninstalled() {
 
 // ── Red ─────────────────────────────────────────────────────────────────────────
 
-/// ¿Todas las redes conectadas están marcadas como públicas?
-pub fn is_public_network() -> bool {
-    let query = || -> windows::core::Result<bool> {
-        // SAFETY: interfaces COM usadas en el hilo que inició COM y liberadas al soltarse.
-        unsafe {
-            let manager: INetworkListManager = CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL)?;
-            let networks = manager.GetNetworks(NLM_ENUM_NETWORK_CONNECTED)?;
-            let (mut total, mut public) = (0, 0);
-            while total < 64 {
-                let mut next = [None];
-                networks.Next(&mut next, None)?;
-                let [Some(network)] = next else { break };
-                total += 1;
-                public += i32::from(network.GetCategory()? == NLM_NETWORK_CATEGORY_PUBLIC);
-            }
-            Ok(total > 0 && public == total)
-        }
-    };
-    with_com(|| query().unwrap_or(false))
-}
-
 /// Pide permiso de administrador una vez y agrega las reglas del firewall. Falso si la persona no lo autorizó.
-pub fn request_firewall(public: bool) -> bool {
+pub fn request_firewall() -> bool {
     let Some(exe) = super::exe() else { return false };
     let (verb, file) = (wide("runas"), wide(exe));
-    let arguments = wide(if public { "firewall-setup public" } else { "firewall-setup" });
+    let arguments = wide("firewall-setup");
     let mut request = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS,
@@ -231,10 +207,9 @@ pub fn request_firewall(public: bool) -> bool {
     }
 }
 
-/// Se ejecuta ya como administrador. Redes privadas y de dominio; las públicas solo si se pidió.
-pub fn firewall_setup(public: bool) -> bool {
+/// Se ejecuta ya como administrador. En cualquier red: Windows marca como públicas las de muchas oficinas.
+pub fn firewall_setup() -> bool {
     let Some(exe) = super::exe() else { return false };
-    let profiles = if public { "private,domain,public" } else { "private,domain" };
     let netsh = |arguments: String| {
         Command::new(paths::windows_program("netsh.exe"))
             .raw_arg(arguments)
@@ -242,12 +217,15 @@ pub fn firewall_setup(public: bool) -> bool {
             .status()
             .is_ok_and(|status| status.success())
     };
+    // A quien cierra el aviso de Windows, o no es administrador, le deja reglas que bloquean este programa, y pueden más que
+    // cualquier permiso.
+    netsh(format!("advfirewall firewall delete rule name=all dir=in program=\"{}\"", exe.display()));
     // El de TCP puede ser cualquiera: si el suyo está ocupado, la app escucha en otro. La regla solo vale para este programa.
     [("TCP", "any".into()), ("UDP", info::DISCOVERY_PORT.to_string())].into_iter().fold(true, |ok, (protocol, port)| {
         let name = format!("name=\"{} ({protocol})\"", info::NAME);
         netsh(format!("advfirewall firewall delete rule {name}"));
         netsh(format!(
-            "advfirewall firewall add rule {name} dir=in action=allow program=\"{}\" enable=yes profile={profiles} \
+            "advfirewall firewall add rule {name} dir=in action=allow program=\"{}\" enable=yes profile=any \
              protocol={protocol} localport={port}",
             exe.display()
         )) && ok

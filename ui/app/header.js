@@ -11,7 +11,6 @@ import { go } from './route.js';
 
 /** Quién puede enviarme, en una línea. */
 export function receiving(mine) {
-  if (mine.paused) return ['alert', t('En pausa: la red es pública', 'Paused: this network is public')];
   if (mine.mode === 'nobody') return ['off', t('No recibes de nadie', 'Nobody can send to you')];
   if (mine.mode === 'contacts') return ['on', t('Recibes de tus compañeros', 'Your contacts can send to you')];
   const left = (new Date(mine.everyoneUntil) - Date.now()) / 1000;

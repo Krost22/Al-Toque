@@ -143,8 +143,5 @@ fn open_agent() -> std::io::Result<Arc<Agent>> {
     if let Some(port) = rehearsal::port() {
         options.discovery_port = Some(port);
     }
-    if !network::is_only_here() {
-        options.is_public_network = Some(Arc::new(system::is_public_network));
-    }
     tauri::async_runtime::block_on(async { Agent::new(options) })
 }

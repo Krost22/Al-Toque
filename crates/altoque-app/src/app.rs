@@ -83,22 +83,6 @@ impl App {
             let _ = panel.set_always_on_top(after.keep_on_top);
         }
         self.copying.settings_changed(self);
-        if after.allow_public_networks && !before.allow_public_networks {
-            self.open_public_firewall();
-        }
-    }
-
-    /// Windows bloquea por su cuenta lo que llega en redes públicas: se le pide permiso una sola vez.
-    pub fn open_public_firewall(self: &Arc<Self>) {
-        if !cfg!(windows) || system::is_isolated() || self.settings().public_firewall_rule_added {
-            return;
-        }
-        let app = self.clone();
-        self.agent.shared.runtime.spawn_blocking(move || {
-            if system::request_firewall(true) {
-                app.agent.shared.update_settings(|s| s.public_firewall_rule_added = true);
-            }
-        });
     }
 
     /// El menú del clic derecho lista a los compañeros: se reescribe cuando cambian.

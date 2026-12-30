@@ -29,9 +29,6 @@ pub const EVERYONE_DURATION: Duration = Duration::from_secs(600);
 #[derive(Default)]
 struct State {
     everyone_until: Option<DateTime<Utc>>,
-    public_network: bool,
-    /// Permitido recibir en la red pública actual hasta cerrar la app.
-    public_allowed: bool,
     /// Bloqueados en esta ejecución ("rechazar y bloquear").
     blocked: HashSet<String>,
     rules: Rules,
@@ -132,32 +129,10 @@ impl Shared {
         self.state.lock().everyone_until = until;
     }
 
-    pub fn is_public_network(&self) -> bool {
-        self.state.lock().public_network
-    }
-
-    /// Devuelve si cambió.
-    pub fn set_public_network(&self, public: bool) -> bool {
-        std::mem::replace(&mut self.state.lock().public_network, public) != public
-    }
-
-    pub fn allow_public_for_session(&self) {
-        self.state.lock().public_allowed = true;
-    }
-
-    /// La recepción está en pausa porque la red es pública y no se permitió.
-    pub fn is_paused_by_network(&self) -> bool {
-        let state = self.state.lock();
-        state.public_network && !state.public_allowed && !self.settings.read(|s| s.allow_public_networks)
-    }
-
-    /// Recibiendo, los equipos cercanos ven el nombre y el avatar (para pedir conectarse), salvo que se apague en Ajustes. En una
-    /// red pública, solo si se permitió recibir en ella. Antes de elegir el nombre en la bienvenida nadie lo ve: sería el de la
-    /// máquina.
+    /// Recibiendo, los equipos cercanos ven el nombre y el avatar (para pedir conectarse), salvo que se apague en Ajustes. Da
+    /// igual cómo tenga marcada la red el sistema. Antes de elegir el nombre en la bienvenida nadie lo ve: sería el de la máquina.
     pub fn is_visible_nearby(&self) -> bool {
-        self.settings.read(|s| s.visible_nearby && s.welcome_done)
-            && self.effective_mode() != ReceiveMode::Nobody
-            && !self.is_paused_by_network()
+        self.settings.read(|s| s.visible_nearby && s.welcome_done) && self.effective_mode() != ReceiveMode::Nobody
     }
 
     /// ¿Se le puede mostrar a este usuario una solicitud de conexión de ese equipo sin que haya abierto «Conectar»? La de un

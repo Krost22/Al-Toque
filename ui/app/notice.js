@@ -28,10 +28,6 @@ export const StartedApart = () => html`<${Banner} warn icon="shieldAlert" text=$
 
 export function Notice({ mine }) {
   const { merge } = people.use(), { state, version, justUpdated } = update.use(), [later, setLater] = useState('');
-  if (mine.paused) {
-    return html`<${Banner} warn icon="shieldAlert" text=${t('Tu PC marca esta red como pública, así que no recibes nada.', "Your PC marks this network as public, so you're not receiving anything.")}>
-      <${Button} size="small" onClick=${() => tell('allow_network')}>${t('Confío en esta red', 'I trust this network')}<//><//>`;
-  }
   if (merge) {
     const answer = accept => () => call('answer_merge', { accept });
     return html`<${Banner} icon="users" text=${t(`Ya tenías a alguien llamado ${merge.name}. ¿Es la misma persona, con el equipo reinstalado?`, `You already had someone called ${merge.name}. Is it the same person after a reinstall?`)}>

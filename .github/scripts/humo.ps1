@@ -1,6 +1,7 @@
 # Prueba de humo en Windows: abre la app de verdad, comprueba que atiende, que dibuja su panel y que se integra con el
 # Explorador; le saca una foto, la esconde para ver que deja libres la barra de tareas y la memoria, la vuelve a abrir y la
-# cierra desde la línea de comandos. Usa los datos y el registro de quien la corre.
+# cierra desde la línea de comandos. Al final se permite en el firewall, para lo que hace falta un administrador. Usa los datos y
+# el registro de quien la corre.
 #
 #   humo.ps1 <programa> <foto.png>
 param([Parameter(Mandatory)] [string] $Program, [Parameter(Mandatory)] [string] $Shot)
@@ -94,5 +95,17 @@ Start-Process $exe -ArgumentList "quit" -Wait
 if (-not $app.WaitForExit(20000)) { Stop-Process $app; throw "La app no se cerró" }
 Start-Process $exe -ArgumentList "unintegrate" -Wait
 if ((Test-Path -LiteralPath $menu) -or (Test-Path -LiteralPath $sendTo)) { throw "«unintegrate» no quitó el menú" }
+
+# Cerrar el aviso del firewall deja a Windows bloqueando el programa, y eso puede más que un permiso: «Permitir» tiene que poder con
+# ello, también en las redes públicas.
+New-NetFirewallRule -DisplayName "altoque.exe" -Direction Inbound -Action Block -Program $exe.ToLower() -Profile Public -Protocol TCP | Out-Null
+$allow = Start-Process $exe -ArgumentList "firewall-setup" -Wait -PassThru
+$rules = @(Get-NetFirewallApplicationFilter | Where-Object Program -eq $exe | Get-NetFirewallRule)
+$rules | Format-Table DisplayName, Action, Profile, Enabled | Out-String | Write-Host
+$rules | Remove-NetFirewallRule
+if ($allow.ExitCode -ne 0 -or $rules.Count -ne 2 -or ($rules | Where-Object { $_.Action -ne "Allow" -or $_.Profile -ne "Any" })) {
+    throw "«Permitir» no dejó pasar a la app"
+}
+
 Get-Content $log -Encoding utf8 | Write-Host
 if ((Test-Log "Fallo interno") -or (Test-Log "Se cayó")) { throw "Algo falló por dentro" }

@@ -33,12 +33,8 @@ pub async fn check(dir: &Path) -> String {
 }
 
 fn agent(dir: &Path, name: &str, port: i32) -> Outcome<Arc<Agent>> {
-    let options = AgentOptions {
-        ipc: false,
-        discovery_port: None,
-        is_public_network: Some(Arc::new(|| false)),
-        ..AgentOptions::new(AppPaths::create(dir.join(name), false)?)
-    };
+    let options =
+        AgentOptions { ipc: false, discovery_port: None, ..AgentOptions::new(AppPaths::create(dir.join(name), false)?) };
     let agent = Agent::new(options)?;
     agent.update_settings(|s| {
         s.alias = name.to_owned();

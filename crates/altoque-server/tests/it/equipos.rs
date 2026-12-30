@@ -351,7 +351,7 @@ async fn se_encuentran_solos_en_la_red() {
 #[tokio::test(flavor = "multi_thread")]
 async fn por_la_direccion_se_llega_a_una_persona_o_a_un_servidor() {
     let hub = TestHub::new();
-    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::with("Andrés", false, true));
+    let (laura, andres) = (TestAgent::new("Laura"), TestAgent::with("Andrés", true));
     let look = async |person: u16, server: u16| {
         let target = Agent::target_for_address(&format!("127.0.0.1:{person}")).await.unwrap();
         let found = laura.agent.probe_both(target, server).await;

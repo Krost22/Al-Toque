@@ -76,10 +76,6 @@ pub struct AppSettings {
     /// Puerto TCP preferido; si está ocupado se usa otro libre y se anuncia.
     pub tcp_port: i32,
     pub exclude_virtual_adapters: bool,
-    /// Recibir también en redes marcadas como públicas.
-    pub allow_public_networks: bool,
-    /// Ya se pidió al firewall de Windows que permita Al Toque en redes públicas.
-    pub public_firewall_rule_added: bool,
     pub welcome_done: bool,
     pub tutorial_done: bool,
     /// Ya se activó "recibir sin preguntar" para los compañeros emparejados antes de que fuera lo normal.
@@ -89,7 +85,7 @@ pub struct AppSettings {
     pub hide_explained: bool,
     /// El historial de envíos ya se copió a los chats de cada compañero.
     pub chats_imported: bool,
-    /// En redes privadas, los equipos cercanos ven el nombre y el avatar para poder pedir conectarse en un clic.
+    /// Los equipos cercanos ven el nombre y el avatar para poder pedir conectarse en un clic.
     pub visible_nearby: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned_chats: Option<Vec<PinnedChat>>,
@@ -135,8 +131,6 @@ impl Default for AppSettings {
             shell_integration: true,
             tcp_port: info::DEFAULT_TCP_PORT.into(),
             exclude_virtual_adapters: true,
-            allow_public_networks: false,
-            public_firewall_rule_added: false,
             welcome_done: false,
             tutorial_done: false,
             auto_accept_migrated: false,

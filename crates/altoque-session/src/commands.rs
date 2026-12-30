@@ -145,7 +145,6 @@ pub async fn invoke(on: &Arc<Session>, page: &str, name: &str, given: Value) -> 
         set_portrait(square: Option<Square>) => set_portrait(on, square).await,
         // Falso si una regla del servidor de la red no deja abrirse a todos.
         set_mode(mode: String) => Ok(parse_mode(&mode).is_some_and(|mode| on.agent.set_receive_mode(mode))),
-        allow_network() => Ok(on.agent.allow_public_network()),
         choose_receive_folder() => Ok(choose_receive_folder(on, page).await),
         open_receive_folder() => open_receive_folder(on).await,
         reset_identity() => reset_identity(on),
@@ -520,7 +519,6 @@ struct SettingsChange {
     start_with_system: Option<bool>,
     shell_integration: Option<bool>,
     exclude_virtual_adapters: Option<bool>,
-    allow_public_networks: Option<bool>,
     visible_nearby: Option<bool>,
     keep_on_top: Option<bool>,
     keep_connected: Option<bool>,
@@ -556,7 +554,6 @@ fn change_settings(on: &Arc<Session>, c: SettingsChange) {
             start_with_system,
             shell_integration,
             exclude_virtual_adapters,
-            allow_public_networks,
             visible_nearby,
             keep_on_top,
             keep_connected,

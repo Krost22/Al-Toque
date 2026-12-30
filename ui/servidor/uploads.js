@@ -269,7 +269,7 @@ export function UploadBar() {
       <${Cord} progress=${now.bytes ? now.sent / now.bytes : now.done / now.total} files=${now.total} state=${now.waiting ? 'pause' : 'run'} label=${t('Avance', 'Progress')} />
       ${lost.length > 0 && html`<button type="button" class="upload-lost" onClick=${showFailed}>${notAdded(lost.length)}</button>`}
     </div>
-    <${Button} icon="close" kind="quiet" aria-label=${t('Dejar de añadir', 'Stop adding')} onClick=${stop} />
+    <${Button} icon="close" kind="quiet" aria-label=${t('Detener', 'Stop adding')} onClick=${stop} />
   </div>`;
 }
 

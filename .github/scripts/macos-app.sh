@@ -18,7 +18,7 @@ iconutil -c icns "$icons" -o "$out/altoque.icns"
 cp "$program" "$app/MacOS/AlToque"
 cp "$out/altoque.icns" "$app/Resources/"
 # Lo que dice macOS al pedir permiso para usar la red local.
-echo 'NSLocalNetworkUsageDescription = "Para encontrar a tus compañeros y pasarles archivos directamente.";' > "$app/Resources/es.lproj/InfoPlist.strings"
+echo 'NSLocalNetworkUsageDescription = "Para encontrar a tus contactos y pasarles archivos directamente.";' > "$app/Resources/es.lproj/InfoPlist.strings"
 echo 'NSLocalNetworkUsageDescription = "To find your contacts and send them files directly.";' > "$app/Resources/en.lproj/InfoPlist.strings"
 cat > "$app/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -30,7 +30,7 @@ const Close = ({ id }) => html`<${Button} icon="close" kind="quiet" size="small"
 function OfferFile({ file, checked, onChange }) {
   const { name, size, kind, dangerous, misleading, exists } = file;
   const note = misleading
-    ? t('El nombre engaña: fíjate en cómo termina.', 'The name is misleading: check how it ends.')
+    ? t('El nombre puede ser engañoso: revisa la extensión.', 'The name is misleading: check how it ends.')
     : dangerous ? t('Es un programa. Márcalo solo si lo esperabas.', "It's a program. Check it only if you were expecting it.")
     : exists ? t('Ya lo tienes: se omite.', 'You already have it: it will be skipped.') : '';
   return html`<li class=${cls('offer-file', (dangerous || misleading) && 'risky')}><label>
@@ -60,7 +60,7 @@ function Offer({ id }) {
     <header class="card-head"><${Face} person=${offer} size="44" mood="happy" />
       <div class="grow"><h2>${plain ? t(`${name} te quiere enviar ${offer.files[0].name}`, `${name} wants to send you ${offer.files[0].name}`) : t(`${name} te quiere enviar ${files(fileCount)}`, `${name} wants to send you ${files(fileCount)}`)}</h2>
         <p class="hint">${bytes(totalBytes)}${left < 60 ? t(`, quedan ${duration(left)} para responder`, `, ${duration(left)} left to answer`) : ''}</p></div></header>
-    ${!trusted && html`<p class="unknown"><${Icon} name="shieldAlert" size="17" /><span>${t(`No es tu compañero: comprueba que de verdad es quien dice. Su código corto es ${offer.shortCode}.`, `Not one of your contacts: check it's really them. Their short code is ${offer.shortCode}.`)}</span></p>`}
+    ${!trusted && html`<p class="unknown"><${Icon} name="shieldAlert" size="17" /><span>${t(`No es tu contacto: comprueba que de verdad es quien dice. Su código corto es ${offer.shortCode}.`, `Not one of your contacts: check it's really them. Their short code is ${offer.shortCode}.`)}</span></p>`}
     ${message && html`<blockquote>${message}</blockquote>`}
     ${!plain && html`<ul class="offer-files">${offer.files.map(file => html`<${OfferFile} key=${file.id} file=${file} checked=${!skip.has(file.id)} onChange=${toggle(file)} />`)}
       ${hidden > 0 && html`<li class="hint">${t(`y ${count(hidden)} más`, `and ${count(hidden)} more`)}</li>`}</ul>`}
@@ -177,11 +177,11 @@ function Hidden({ card, hovering }) {
   const { platform } = me.use();
   useLeave(card.key, 12_000, hovering);
   const where = {
-    windows: t('Para abrirlo, toca su ícono en la flechita, junto al reloj.', 'To open it, click its icon in the little arrow next to the clock.'),
+    windows: t('Para abrirlo, toca su ícono en la flecha junto al reloj.', 'To open it, click its icon in the little arrow next to the clock.'),
     macos: t('Para abrirlo, toca su ícono en la barra de menús o en el Dock.', 'To open it, click its icon in the menu bar or the Dock.'),
   }[platform] ?? t('Para abrirlo, toca su ícono junto al reloj.', 'To open it, click its icon next to the clock.');
   return html`<article class="card"><header class="card-head"><img src="/comun/logo.svg" width="44" height="44" alt="" />
-    <div class="grow"><h2>${t('Al Toque sigue encendido', 'Al Toque is still on')}</h2><p class="hint">${where}</p></div><${Close} id=${card.key} /></header></article>`;
+    <div class="grow"><h2>${t('Al Toque sigue abierto', 'Al Toque is still on')}</h2><p class="hint">${where}</p></div><${Close} id=${card.key} /></header></article>`;
 }
 
 const CARDS = { offer: Offer, pairing: Pair, message: Message, transfer: Transfer, copy: Copy, hidden: Hidden };

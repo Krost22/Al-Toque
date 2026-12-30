@@ -43,8 +43,8 @@ function PasswordSheet({ close }) {
     }
   };
   return html`<${Sheet} title=${t('Cambiar la contraseña', 'Change the password')} onClose=${close}><form onSubmit=${submit}>
-    <${Field} label=${t('La de ahora', 'Current one')}><input type="password" data-focus value=${current} onInput=${e => setCurrent(e.currentTarget.value)} autocomplete="current-password" /><//>
-    <${Field} label=${t('La nueva', 'New one')} hint=${t('Al menos 8 caracteres.', 'At least 8 characters.')} error=${error}><input type="password" value=${next} onInput=${e => setNext(e.currentTarget.value)} autocomplete="new-password" /><//>
+    <${Field} label=${t('Contraseña actual', 'Current one')}><input type="password" data-focus value=${current} onInput=${e => setCurrent(e.currentTarget.value)} autocomplete="current-password" /><//>
+    <${Field} label=${t('Contraseña nueva', 'New one')} hint=${t('Al menos 8 caracteres.', 'At least 8 characters.')} error=${error}><input type="password" value=${next} onInput=${e => setNext(e.currentTarget.value)} autocomplete="new-password" /><//>
     <footer class="sheet-actions"><${Button} onClick=${() => void close()}>${t('Cancelar', 'Cancel')}<//>
       <${Button} kind="primary" type="submit" busy=${busy} disabled=${!current || next.length < 8}>${t('Cambiar', 'Change')}<//></footer>
   </form><//>`;
@@ -103,8 +103,8 @@ function Updates({ hub }) {
       : checked ? t(`Estás al día con la ${hub.version}`, `You're up to date with ${hub.version}`)
       : t(`Versión ${hub.version}`, `Version ${hub.version}`)}</span>
       <${Button} size="small" busy=${update.busy} onClick=${check}>${update.canInstall ? t('Instalar ahora', 'Install now') : t('Buscar', 'Check')}<//></p>
-    <${Switch} label=${t('Actualizar el servidor solo', 'Update the server automatically')} hint=${t('De madrugada o cuando no haya nadie conectado, sin cortar nada a medias.', 'At night or when nobody is connected, without cutting anything off.')} checked=${settings.autoUpdate} onChange=${autoUpdate => save({ autoUpdate })} />
-    <${Switch} label=${t('Repartir las actualizaciones de Al Toque', 'Hand out Al Toque updates')} hint=${t('Se descargan una sola vez de internet y los equipos unidos las toman del servidor.', 'They are downloaded once from the internet and joined devices get them from the server.')}
+    <${Switch} label=${t('Actualizar el servidor automáticamente', 'Update the server automatically')} hint=${t('De madrugada o cuando no haya nadie conectado, sin cortar nada a medias.', 'At night or when nobody is connected, without cutting anything off.')} checked=${settings.autoUpdate} onChange=${autoUpdate => save({ autoUpdate })} />
+    <${Switch} label=${t('Distribuir las actualizaciones de Al Toque', 'Hand out Al Toque updates')} hint=${t('Se descargan una sola vez de internet y los equipos unidos las toman del servidor.', 'They are downloaded once from the internet and joined devices get them from the server.')}
       checked=${settings.shareUpdates} onChange=${shareUpdates => save({ shareUpdates })} />
   <//>`;
 }
@@ -136,7 +136,7 @@ export function Settings({ hub, onSignOut }) {
     <//>
     <${Section} title=${t('Este panel', 'This panel')}>
       <div class="field"><span class="field-label">${t('Colores', 'Colors')}</span>
-        <${Choice} label=${t('Colores', 'Colors')} value=${theme} onChange=${v => (window.appTheme.set(v), setTheme(v))} options=${[['auto', t('Los del sistema', 'System')], ['light', t('Claro', 'Light')], ['dark', t('Oscuro', 'Dark')]]} /></div>
+        <${Choice} label=${t('Colores', 'Colors')} value=${theme} onChange=${v => (window.appTheme.set(v), setTheme(v))} options=${[['auto', t('Como el sistema', 'System')], ['light', t('Claro', 'Light')], ['dark', t('Oscuro', 'Dark')]]} /></div>
       <div class="setting-buttons">
         <${Button} icon="key" onClick=${() => void ask(close => html`<${PasswordSheet} close=${() => close()} />`)}>${t('Cambiar la contraseña', 'Change the password')}<//>
         <a class="btn" href="/api/admin/log" target="_blank"><${Icon} name="fileText" />${t('Ver el registro', 'See the log')}</a>

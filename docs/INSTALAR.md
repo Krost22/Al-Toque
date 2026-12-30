@@ -15,7 +15,7 @@ Todo se descarga de [*Releases*](https://github.com/Krost22/Al-Toque/releases/la
 
 ## ¿Ya lo tenías?
 
-En **Windows, Linux y macOS** no tienes que hacer nada: la 0.2 se actualiza sola, y tus compañeros, chats y ajustes se
+En **Windows, Linux y macOS** no tienes que hacer nada: la 0.2 se actualiza sola, y tus contactos, chats y ajustes se
 quedan como están. En Linux puede faltar un componente del sistema; si es así, Al Toque lo dice al abrirse y ofrece
 instalarlo.
 
@@ -83,7 +83,7 @@ Para recibir con la app cerrada, enciende *Ajustes → Mantener conectado*.
 
 ## Conectarse (una sola vez con cada persona)
 
-1. Abre Al Toque en los dos equipos. En el panel, la otra persona aparece en **Cerca de ti**: toca **Conectar**.
+1. Abre Al Toque en los dos equipos. En el panel, la otra persona aparece en **Equipos cercanos**: toca **Conectar**.
 2. A los dos les sale el mismo número. Si coincide, cada uno pulsa **Sí, es el mismo**.
 
 Desde entonces se envían archivos y mensajes sin pedir permiso cada vez.
@@ -107,7 +107,7 @@ Lo recibido queda en *Descargas › Al Toque*.
    pulsar **Confío en esta red**, y había que hacerlo cada vez que se abría la app. Actualízala.
 3. **¿El firewall?** *Ajustes → Red e identidad → Firewall de Windows → Permitir*. Pide un administrador, pero basta con hacerlo en
    **uno de los dos** equipos si ambos tienen la 0.4.1 o una posterior. Con otro antivirus, permite `AlToque.exe` en él.
-4. **Conéctense con un código.** Pulsa **Con un código** (o **Conectar**, si ya tienes compañeros) y escribe el código corto que
+4. **Conéctense con un código.** Pulsa **Con un código** (o **Conectar**, si ya tienes contactos) y escribe el código corto que
    ve la otra persona en esa misma pantalla, o su dirección IP.
 5. **Wi-Fi de cafés, hoteles o invitados.** Muchos aíslan los equipos entre sí y ahí ninguna app de red local funciona. Usen
    el punto de acceso de un teléfono u otra red.
@@ -119,7 +119,7 @@ Lo recibido queda en *Descargas › Al Toque*.
 2. **Que lo pida la otra persona.** Un firewall puede dejar pasar en un solo sentido: que toque **Conectar** junto a tu nombre.
    Desde la 0.4.1 eso se resuelve solo si uno de los dos deja entrar a Al Toque; con una versión anterior, en el equipo al que no se
    llegaba hay que pulsar *Ajustes → Red e identidad → Firewall de Windows → Permitir*, o no le llegarán los archivos.
-3. **¿Ya eran compañeros?** Si alguien reinstaló su equipo o quitó al otro, clic derecho en la persona → **Volver a conectar**.
+3. **¿Ya eran contactos?** Si alguien reinstaló su equipo o quitó al otro, clic derecho en la persona → **Volver a conectar**.
 4. **¿Sigue igual?** El archivo `altoque.log` del equipo que no responde dice qué pasó. Está en `AlToque.data\logs` junto al
    programa en la versión portable, y en `%APPDATA%\AlToque\logs` en la instalada.
 
@@ -129,13 +129,13 @@ Windows guarda las claves de Al Toque para tu cuenta en ese equipo. Si llevas la
 administrador te restablece la contraseña, no las deja abrir. Al Toque no borra nada: empieza aparte y lo avisa.
 
 - **Es tu equipo de siempre:** reinícialo y abre Al Toque otra vez. Si vuelve a dejarse abrir, todo está como antes.
-- **Es otro equipo:** conéctate de nuevo con tu gente. Lo anterior sigue en su sitio, por si vuelves al primero.
+- **Es otro equipo:** conéctate de nuevo con tus contactos. Lo anterior sigue en su sitio, por si vuelves al primero.
 
 ## Actualizaciones
 
 Al Toque busca versiones nuevas al poco de abrirse y luego cada 6 horas, las descarga sin molestar y avisa en el panel. Se
 instalan al pulsar **Reiniciar** o, si no, la próxima vez que lo cierres. Vale para las copias instaladas y las portables. Se
-apaga en *Ajustes → Actualizar solo*.
+apaga en *Ajustes → Actualizar automáticamente*.
 
 En Android, desde la 0.3.0, también se descarga sola; al pulsar **Instalar**, el teléfono pide confirmarlo.
 

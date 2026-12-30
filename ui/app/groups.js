@@ -11,7 +11,7 @@ export const memberCount = amount => plural(amount, t('persona', 'person'), t('p
 
 export const makeGroup = members =>
   prompt({
-    title: t('Hacer un grupo', 'Make a group'),
+    title: t('Crear un grupo', 'Make a group'),
     label: t(`Con ${memberCount(members.length)}. Luego podrás enviarles todo de una vez.`, `With ${memberCount(members.length)}. Then you can send to all of them at once.`),
     placeholder: t('Taller, Contabilidad…', 'Workshop, Accounting…'),
     action: t('Crear', 'Create'),
@@ -25,7 +25,7 @@ export function GroupSheet({ group, onSend, close }) {
   const changed = name.trim() !== group.name || members.join() !== group.members.join();
   const save = async () => (!changed || !!(await tell('save_group', { id: group.id, name, members })));
   const remove = async () => {
-    const sure = await confirm({ title: t(`¿Borrar el grupo ${group.name}?`, `Delete the group ${group.name}?`), text: t('Las personas siguen siendo tus compañeros.', 'The people stay in your contacts.'), action: t('Borrar', 'Delete') });
+    const sure = await confirm({ title: t(`¿Borrar el grupo ${group.name}?`, `Delete the group ${group.name}?`), text: t('Las personas siguen siendo tus contactos.', 'The people stay in your contacts.'), action: t('Borrar', 'Delete') });
     if (sure && (await tell('remove_group', { id: group.id }))) close();
   };
   return html`<${Sheet} title=${group.name} onClose=${async () => (await save()) && close()}>

@@ -32,8 +32,8 @@ const Person = memo(({ person, picked, picking, moving, cheer, target, onOpen, o
         : { icon: 'folder', text: t('Enviar una carpeta', 'Send a folder'), run: () => choose('folders', [id]) },
       { icon: 'check', text: t('Elegir varios', 'Select several'), run: () => onPick(id) },
       !phone && { icon: 'pin', text: t('Fijar el chat en la pantalla', 'Pin the chat to the screen'), run: () => pinChat(id) },
-      { icon: 'star', text: person.favorite ? t('Que deje de ir primero', 'Stop keeping first') : t('Poner siempre primero', 'Always keep first'), run: () => change(person, { favorite: !person.favorite }) },
-      { icon: 'pencil', text: t('Cambiar cómo le llamas', 'Change what you call them'), run: () => rename(person) },
+      { icon: 'star', text: person.favorite ? t('Quitar de favoritos', 'Stop keeping first') : t('Añadir a favoritos', 'Always keep first'), run: () => change(person, { favorite: !person.favorite }) },
+      { icon: 'pencil', text: t('Cambiar nombre', 'Change what you call them'), run: () => rename(person) },
       { icon: 'link', text: t('Volver a conectar', 'Connect again'), run: () => connectWith(person) },
       { icon: 'trash', text: t('Quitar', 'Remove'), danger: true, run: () => forget(person) },
     ]);
@@ -65,7 +65,7 @@ function Group({ group, members, target, onOpen }) {
 function Near({ list, sending, onCode }) {
   if (!list.length) return null;
   return html`<section class="block">
-    <div class="block-head"><h2>${t('Cerca de ti', 'Nearby')}</h2>
+    <div class="block-head"><h2>${t('Equipos cercanos', 'Nearby')}</h2>
       ${onCode && html`<${Button} icon="hash" kind="quiet" size="small" onClick=${onCode}>${t('Con un código', 'With a code')}<//>`}</div>
     <ul>${list.map(
       person => html`<li key=${person.deviceId} class="near">
@@ -157,7 +157,7 @@ export function RecentRow({ entry }) {
       <span class="hint">${mine ? t(`Para ${peerName}`, `To ${peerName}`) : t(`De ${peerName}`, `From ${peerName}`)}, ${oneFolder && `${files(fileCount)}, `}${wrong ? html`<em>${wrong}</em>` : bytes(totalBytes)}, ${ago(time)}</span>
       ${why && html`<span class="hint">${capital(why)}</span>`}
     </div>
-    ${canOpen && html`<${Button} icon="folder" kind="quiet" size="small" aria-label=${t('Ver en la carpeta', 'Show in folder')} title=${t('Ver en la carpeta', 'Show in folder')}
+    ${canOpen && html`<${Button} icon="folder" kind="quiet" size="small" aria-label=${t('Mostrar en la carpeta', 'Show in folder')} title=${t('Mostrar en la carpeta', 'Show in folder')}
       onClick=${() => tell('reveal_recent', { id })} />`}
     ${canRetry && (wrong
       ? html`<${Button} icon="retry" size="small" onClick=${() => tell('retry_recent', { id })}>${t('Reintentar', 'Try again')}<//>`
@@ -169,7 +169,7 @@ function Latest() {
   const list = recent.use();
   if (!list.length) return null;
   return html`<section class="block">
-    <div class="block-head"><h2>${t('Lo último', 'Latest')}</h2>
+    <div class="block-head"><h2>${t('Recientes', 'Latest')}</h2>
       ${list.length > 3 && html`<${Button} kind="quiet" size="small" onClick=${() => go('historial')}>${t('Ver todo', 'See all')}<//>`}</div>
     <ul>${list.slice(0, 3).map(entry => html`<${RecentRow} key=${entry.id} entry=${entry} />`)}</ul>
   </section>`;
@@ -206,7 +206,7 @@ function Bottom({ waiting, picked, setPicked, ...rest }) {
   if (waiting) return html`<${PendingBar} waiting=${waiting} picked=${picked} ...${rest} />`;
   if (picked.length) {
     return html`<footer class="bottom">
-      ${picked.length > 1 && html`<${Button} icon="users" onClick=${async () => (await makeGroup(picked)) && setPicked([])}>${t('Hacer grupo', 'Make group')}<//>`}
+      ${picked.length > 1 && html`<${Button} icon="users" onClick=${async () => (await makeGroup(picked)) && setPicked([])}>${t('Crear grupo', 'Make group')}<//>`}
       <${Button} class="grow" kind="primary" icon="send" onClick=${async () => (await choose('files', picked)) && setPicked([])}>${t(`Enviar a ${some(names(picked), 1)}`, `Send to ${some(names(picked), 1)}`)}<//>
     </footer>`;
   }

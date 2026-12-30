@@ -44,7 +44,7 @@ function Page() {
   return html`<div class="public">
     <header class="bar">
       <a class="brand" href="#/"><img src="/servidor/logo.svg" width="32" height="32" alt="" /><span>${hub.name}</span></a>
-      <a class="btn small" href=${APP} target="_blank" rel="noreferrer"><${Icon} name="download" size="16" />${t('Bajar la app', 'Get the app')}</a>
+      <a class="btn small" href=${APP} target="_blank" rel="noreferrer"><${Icon} name="download" size="16" />${t('Descargar la app', 'Get the app')}</a>
     </header>
     <main class="page">
       ${store
@@ -55,7 +55,7 @@ function Page() {
               <ul class="stores">${hub.stores.map(s => html`<${StoreTile} key=${s.id} store=${s} onOpen=${() => go('ver', s.id)} />`)}</ul>`
           : html`<div class="empty tall"><${Chasqui} size="130" />
               <h2>${t('Todavía no hay nada para compartir', 'Nothing shared yet')}</h2>
-              <p>${t('Cuando quien administra este servidor cree un almacén, aparecerá aquí.', 'When this server’s admin creates a library, it will show up here.')}</p></div>`}
+              <p>${t('Cuando el administrador de este servidor cree un almacén, aparecerá aquí.', 'When this server’s admin creates a library, it will show up here.')}</p></div>`}
     </main>
   </div>`;
 }

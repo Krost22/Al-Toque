@@ -23,7 +23,7 @@ export function History() {
     <main class="scroll">
       ${list?.length > 8 && html`<label class="search"><${Icon} name="search" /><input type="search" value=${text} placeholder=${t('Buscar por archivo o persona', 'Search by file or person')}
         aria-label=${t('Buscar', 'Search')} onInput=${e => setText(e.currentTarget.value)} /></label>`}
-      ${list && !shown.length && html`<div class="empty tall"><p>${list.length ? t('Nada coincide con lo que buscas.', 'Nothing matches your search.') : t('Aquí quedará lo que envíes y recibas.', 'What you send and receive will show up here.')}</p></div>`}
+      ${list && !shown.length && html`<div class="empty tall"><p>${list.length ? t('Nada coincide con lo que buscas.', 'Nothing matches your search.') : t('Aquí aparecerá lo que envíes y recibas.', 'What you send and receive will show up here.')}</p></div>`}
       <ul class="block">${shown.map(entry => html`<${RecentRow} key=${entry.id} entry=${entry} />`)}</ul>
     </main>`;
 }

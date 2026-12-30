@@ -36,7 +36,7 @@ function Form({ title, text, action, onSubmit, children, ready, after, mood = 'i
 export function Setup({ needsCode, onDone }) {
   const [name, setName] = useState(t('Servidor', 'Server')), [password, setPassword] = useState(''), [code, setCode] = useState('');
   const bind = set => e => set(e.currentTarget.value);
-  return html`<${Form} mood="attentive" title=${t('Pon en marcha tu servidor', 'Set up your server')}
+  return html`<${Form} mood="attentive" title=${t('Configura tu servidor', 'Set up your server')}
     text=${t('Quienes tengan Al Toque en esta red lo verán con el nombre que elijas.', 'Everyone with Al Toque on this network will see it with the name you choose.')}
     action=${t('Empezar', 'Start')} ready=${name.trim() && password.length >= MIN && (!needsCode || code.trim())}
     onSubmit=${async () => (await post('/api/admin/setup', { name, password, code }), onDone())}>

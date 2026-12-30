@@ -29,7 +29,7 @@ const actions = device => [
   },
   {
     icon: device.admin ? 'close' : 'key',
-    text: device.admin ? t('Que ya no administre', 'Stop letting it manage') : t('Dejar que administre', 'Let it manage'),
+    text: device.admin ? t('Quitar permiso de administrador', 'Stop letting it manage') : t('Hacer administrador', 'Let it manage'),
     run: async () => {
       const sure =
         device.admin ||
@@ -65,7 +65,7 @@ function Row({ device, focus }) {
   return html`<li ref=${ref} class=${cls('row', focus && 'focus')} onContextMenu=${e => (e.preventDefault(), openMenu(e, actions(device)))}>
     <${Avatar} id=${device.avatar} color=${device.color} name=${device.name} size="48" asleep=${!device.online} />
     <span class="grow">
-      <span class="row-title"><b class="ellipsis">${nameOf(device)}</b>${device.admin && html`<span class="badge"><${Icon} name="key" size="13" />${t('Administra', 'Manages')}</span>`}</span>
+      <span class="row-title"><b class="ellipsis">${nameOf(device)}</b>${device.admin && html`<span class="badge"><${Icon} name="key" size="13" />${t('Administrador', 'Manages')}</span>`}</span>
       <span class="soft ellipsis row-sub">${device.label ? t(`Se presenta como ${device.name}`, `Calls itself ${device.name}`) : t(`Unido desde ${dayName(device.since)}`, `Joined ${dayName(device.since)}`)}</span>
     </span>
     <span class="row-extra soft"><${Icon} name=${osIcon(device.os)} size="16" />${osName(device.os)}, ${device.version}</span>

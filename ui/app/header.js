@@ -12,7 +12,7 @@ import { go } from './route.js';
 /** Quién puede enviarme, en una línea. */
 export function receiving(mine) {
   if (mine.mode === 'nobody') return ['off', t('No recibes de nadie', 'Nobody can send to you')];
-  if (mine.mode === 'contacts') return ['on', t('Recibes de tus compañeros', 'Your contacts can send to you')];
+  if (mine.mode === 'contacts') return ['on', t('Recibes de tus contactos', 'Your contacts can send to you')];
   const left = (new Date(mine.everyoneUntil) - Date.now()) / 1000;
   return ['open', mine.everyoneUntil && left > 0 ? t(`Recibes de todos por ${duration(left)}`, `Anyone can send for ${duration(left)}`) : t('Recibes de todos', 'Anyone can send to you')];
 }
@@ -23,7 +23,7 @@ export function chooseMode(anchor, mine) {
   };
   const option = (mode, icon, text, hint, disabled) => ({ icon, text, hint, disabled, checked: mine.mode === mode, run: set(mode) });
   openMenu(anchor, [
-    option('contacts', 'users', t('Tus compañeros', 'Your contacts'), t('Quienes ya conectaste', 'People you already connected with')),
+    option('contacts', 'users', t('Tus contactos', 'Your contacts'), t('Las personas con las que te conectaste', 'People you already connected with')),
     option(
       'everyone', 'globe', t('Cualquiera, por 10 minutos', 'Anyone, for 10 minutes'),
       mine.noEveryone ? t('El servidor de tu red no lo permite', "Your network's server doesn't allow it") : t('Tú aceptas cada envío', 'You accept each transfer'), mine.noEveryone,
@@ -51,7 +51,7 @@ export function Header() {
 export const Hide = () =>
   phone || document.documentElement.classList.contains('is-mac')
     ? null
-    : html`<${Button} icon="minus" kind="quiet" aria-label=${t('Esconder', 'Hide')} title=${t('Esconder (sigues recibiendo)', 'Hide (you keep receiving)')} onClick=${() => call('close_window')} />`;
+    : html`<${Button} icon="minus" kind="quiet" aria-label=${t('Ocultar', 'Hide')} title=${t('Ocultar (sigues recibiendo)', 'Hide (you keep receiving)')} onClick=${() => call('close_window')} />`;
 
 /** La cabecera de las páginas a las que se entra desde el inicio. */
 export const PageHead = ({ title, onBack = () => go(''), children }) => html`<header class="top page-top" onMouseDown=${dragWindow}>

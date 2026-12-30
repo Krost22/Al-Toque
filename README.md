@@ -41,7 +41,7 @@ Hay dos versiones:
 - **Envía lo que copias** con `Ctrl+Alt+C`: un texto, una captura o archivos, desde cualquier programa.
 - **Envía a varios a la vez**, o a un grupo entero.
 - **Ponte tu foto**, o elige uno de los 24 personajes de cómic.
-- **Tú decides quién puede enviarte**: tus compañeros, cualquiera durante 10 minutos o nadie.
+- **Tú decides quién puede enviarte**: tus contactos, cualquiera durante 10 minutos o nadie.
 - **Se actualiza sola**, también si es portable.
 
 <p align="center"><img src="docs/img/telefono.webp" alt="Al Toque en un teléfono: el inicio, una conversación y los almacenes" width="720" /></p>
@@ -98,7 +98,7 @@ En Wayland, donde ninguna app puede tener atajos globales, asigna `AlToque clipb
 - Los nombres de archivo se limpian, los programas se avisan y se guardan con la marca de «viene de otro equipo» de Windows y
   macOS, y cada archivo se comprueba con SHA-256.
 - Los chats se guardan cifrados en cada equipo.
-- Solo te pueden enviar tus compañeros, salvo que elijas recibir de todos por 10 minutos. En cualquier red, los equipos
+- Solo te pueden enviar tus contactos, salvo que elijas recibir de todos por 10 minutos. En cualquier red, los equipos
   cercanos con Al Toque ven tu nombre y tu personaje: se apaga en *Ajustes → Red e identidad → Que me vean los equipos cercanos*.
 
 El detalle está en la [especificación](docs/especificacion.md). Para reportar un fallo, abre un *Security advisory* privado en

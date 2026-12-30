@@ -22,8 +22,8 @@ const NEWS = 'https://github.com/Krost22/Al-Toque/releases/latest';
 
 /** Los datos de siempre no se dejaron abrir y se empezó aparte: la persona tiene que saber que no se perdieron. */
 export const StartedApart = () => html`<${Banner} warn icon="shieldAlert" text=${t(
-  'No se pudo abrir lo que tenías (tu gente, tus chats y tus ajustes), pero sigue guardado. Si este es tu equipo de siempre, reinícialo y abre Al Toque otra vez antes de volver a conectarte con nadie.',
-  "What you had (your people, chats and settings) couldn't be opened, but it's still saved. If this is your usual device, restart it and open Al Toque again before connecting with anyone.",
+  'No se pudo abrir lo que tenías (tus contactos, tus chats y tus ajustes), pero sigue guardado. Si este es tu equipo habitual, reinícialo y abre Al Toque otra vez antes de volver a conectarte con nadie.',
+  "What you had (your contacts, chats and settings) couldn't be opened, but it's still saved. If this is your usual device, restart it and open Al Toque again before connecting with anyone.",
 )}><${Button} size="small" onClick=${() => tell('change_settings', { change: { startedApart: false } })}>${t('Entendido', 'Got it')}<//><//>`;
 
 export function Notice({ mine }) {
@@ -31,18 +31,18 @@ export function Notice({ mine }) {
   if (merge) {
     const answer = accept => () => call('answer_merge', { accept });
     return html`<${Banner} icon="users" text=${t(`Ya tenías a alguien llamado ${merge.name}. ¿Es la misma persona, con el equipo reinstalado?`, `You already had someone called ${merge.name}. Is it the same person after a reinstall?`)}>
-      <${Button} size="small" onClick=${answer(false)}>${t('Es otra', "It's not")}<//>
-      <${Button} size="small" kind="primary" onClick=${answer(true)}>${t('Sí, unir', 'Yes, merge')}<//><//>`;
+      <${Button} size="small" onClick=${answer(false)}>${t('Es otra persona', "It's not")}<//>
+      <${Button} size="small" kind="primary" onClick=${answer(true)}>${t('Unir contactos', 'Yes, merge')}<//><//>`;
   }
   if (mine.settings.startedApart) return html`<${StartedApart} />`;
   if (mine.tampered) {
     return html`<${Banner} warn icon="shieldAlert" text=${t(
-      'Algo cambió la lista de compañeros por fuera de Al Toque. Por seguridad se descartó: hay que volver a conectarse.',
+      'Algo cambió la lista de contactos por fuera de Al Toque. Por seguridad se descartó: hay que volver a conectarse.',
       'Something changed your contact list from outside Al Toque. It was discarded for safety: you need to connect again.',
     )} />`;
   }
   if (justUpdated) {
-    return html`<${Banner} icon="sparkles" text=${t(`Al Toque se actualizó a la ${mine.version}. Tu gente, tus chats y tus ajustes siguen aquí.`, `Al Toque was updated to ${mine.version}. Your people, chats and settings are still here.`)}>
+    return html`<${Banner} icon="sparkles" text=${t(`Al Toque se actualizó a la ${mine.version}. Tus contactos, tus chats y tus ajustes siguen aquí.`, `Al Toque was updated to ${mine.version}. Your contacts, chats and settings are still here.`)}>
       <${Button} size="small" kind="quiet" onClick=${() => tell('open_link', { url: NEWS })}>${t('Ver novedades', "What's new")}<//>
       <${Button} size="small" kind="primary" onClick=${() => tell('update_seen')}>${t('Entendido', 'Got it')}<//><//>`;
   }

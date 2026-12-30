@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="under_way">Envíos en marcha</string>
+  <string name="under_way">Envíos en curso</string>
   <string name="finished">Envíos terminados</string>
   <string name="messages">Mensajes</string>
   <string name="requests">Solicitudes</string>

@@ -1,8 +1,13 @@
 # Novedades
 
+## 0.4.2
+
+- Los textos de la app usan los términos habituales. **Compañeros** ahora se llama **Contactos**, y también cambian, entre otros,
+  *Recientes*, *Equipos cercanos*, *Ocultar*, *Minimizar*, *Favoritos* y *Mostrar en la carpeta*. Todo funciona igual que antes.
+
 ## 0.4.1
 
-Una versión para que nada se pierda por el camino: ni archivos, ni chats, ni compañeros.
+Una versión para que nada se pierda por el camino: ni archivos, ni chats, ni contactos.
 
 **Enviar**
 
@@ -28,7 +33,7 @@ Una versión para que nada se pierda por el camino: ni archivos, ni chats, ni co
 
 **Tus datos**
 
-- Tus compañeros, tus chats y tus ajustes tienen ahora una copia, que vuelve sola si el archivo se daña.
+- Tus contactos, tus chats y tus ajustes tienen ahora una copia, que vuelve sola si el archivo se daña.
 - Si al abrir no se pueden leer, no se borran: Al Toque empieza aparte, lo avisa, y vuelve a lo de siempre en cuanto se pueda.
 - Una actualización que deja de avanzar se corta y se puede repetir. Antes se quedaba en «Descargando».
 - Si la carpeta de lo recibido está en otro equipo que no responde, la ventana se abre igual de rápido.
@@ -52,9 +57,9 @@ Se sigue entendiendo con las versiones anteriores, desde la 0.2.2.
 
 **Tu foto de perfil**
 
-- Toca tu avatar en **Ajustes** y elige **Subir una foto**. La mueves y la acercas hasta que quede como quieres, y tus compañeros
+- Toca tu avatar en **Ajustes** y elige **Subir una foto**. La mueves y la acercas hasta que quede como quieres, y tus contactos
   la ven en unos segundos. Para volver a tu personaje, **Quitar**.
-- Solo la ven tus compañeros. Quien está cerca y no lo es, quien tenga una versión anterior y el servidor de la red ven tu personaje.
+- Solo la ven tus contactos. Quien está cerca y no lo es, quien tenga una versión anterior y el servidor de la red ven tu personaje.
 - Solo viaja el recorte: ni el resto de la imagen, ni dónde ni con qué cámara se tomó.
 - Sirven JPG, PNG, WebP, GIF y BMP.
 
@@ -76,12 +81,12 @@ Se sigue entendiendo con las versiones anteriores, desde la 0.2.2.
 - Cerrar la ventana y volver a pedirlo ya no le borra el aviso a la otra persona.
 - Varias personas pueden pedirte conectar al mismo tiempo.
 - Cuando no se puede, la app dice por qué y qué hacer.
-- **Volver a conectar**, en el menú de cada compañero, por si a uno de los dos se le borró el otro. La conversación se conserva.
+- **Volver a conectar**, en el menú de cada contacto, por si a uno de los dos se le borró el otro. La conversación se conserva.
 - En Windows, tras un corte de la red o después de pausar la recepción, la app podía quedar en un puerto que el firewall no deja
   pasar: los demás la veían, pero no conseguían conectarse ni enviarle nada.
 - Ya no aparece quien solo se ve por una VPN, con quien no habría forma de conectarse. Y si tu PC comparte su Wi-Fi, quien se une a
   ella ya puede conectarse contigo.
-- **Con un código**, junto a «Cerca de ti», para llegar a quien no sale en esa lista. Ahí también puedes escribir la dirección de un
+- **Con un código**, junto a los equipos cercanos, para llegar a quien no sale en esa lista. Ahí también puedes escribir la dirección de un
   servidor de Al Toque: antes no lo encontraba.
 
 Para notarlo todo conviene que los dos equipos tengan esta versión, aunque se sigue entendiendo con la 0.3.0 y con la 0.2.2.
@@ -89,11 +94,11 @@ Para notarlo todo conviene que los dos equipos tengan esta versión, aunque se s
 ## 0.3.0
 
 Al Toque está hecho de nuevo por dentro y por fuera. Si ya lo tenías en Windows, Linux o macOS se actualiza solo, y tus
-compañeros, chats y ajustes se quedan como están.
+contactos, chats y ajustes se quedan como están.
 
 **Lo nuevo en la app**
 
-- Un solo panel, con menos botones: tu gente arriba, lo que está pasando debajo. Suelta un archivo sobre alguien y listo.
+- Un solo panel, con menos botones: tus contactos arriba, lo que está pasando debajo. Suelta un archivo sobre alguien y listo.
 - La conversación se puede fijar en una esquina de la pantalla, y ahí mismo ves las fotos y respondes.
 - Claro u oscuro según tu sistema, o como prefieras.
 - Al esconderla deja libre la barra de tareas: queda en su ícono, junto al reloj, y sigue recibiendo.

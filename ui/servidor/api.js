@@ -19,7 +19,7 @@ const explain = (code, detail) =>
     configured: t('Alguien ya configuró este servidor. Entra con su contraseña.', 'Someone already set up this server. Sign in with its password.'),
     setup: t('Este servidor todavía no está configurado. Vuelve a cargar la página.', "This server isn't set up yet. Reload the page."),
     shortPassword: t(`La contraseña necesita al menos ${detail} caracteres.`, `The password needs at least ${detail} characters.`),
-    name: t('Ese nombre no sirve. Prueba con otro, sin símbolos raros.', "That name won't work. Try another one without unusual symbols."),
+    name: t('Ese nombre no sirve. Prueba con otro, sin símbolos especiales.', "That name won't work. Try another one without unusual symbols."),
     kind: t(`Este almacén no acepta «${detail}».`, `This library doesn't accept “${detail}”.`),
     folder: t('Esa carpeta no existe en el servidor.', "That folder doesn't exist on the server."),
     folderUnsafe: t('Esa carpeta es del sistema o de Al Toque. Elige otra.', 'That folder belongs to the system or to Al Toque. Choose another one.'),

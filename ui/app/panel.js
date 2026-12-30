@@ -1,4 +1,4 @@
-// El panel: la gente, lo que se está enviando y poco más.
+// El panel: los contactos, lo que se está enviando y poco más.
 
 import { html, mount, t, useEffect, useEvent, useState } from '/comun/core.js';
 import { MenuHost, Safe, Toasts, toast } from '/comun/widgets.js';

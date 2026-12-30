@@ -137,12 +137,12 @@ impl Look {
             self.t("Me pueden enviar", "Who can send to me"),
             true,
             &[
-                &mode("mode:contacts", self.t("Mis compañeros", "My contacts"), ReceiveMode::TrustedOnly)?,
+                &mode("mode:contacts", self.t("Mis contactos", "My contacts"), ReceiveMode::TrustedOnly)?,
                 &mode("mode:everyone", self.t("Todos, por 10 minutos", "Everyone, for 10 minutes"), ReceiveMode::Everyone)?,
                 &mode("mode:nobody", self.t("Nadie", "Nobody"), ReceiveMode::Nobody)?,
             ],
         )?)?;
-        let copy = self.t("Enviar lo que copio con un atajo", "Send what I copy with a shortcut");
+        let copy = self.t("Enviar lo copiado con un atajo", "Send what I copy with a shortcut");
         menu.append(&CheckMenuItem::with_id(handle, "copy", copy, true, self.copy, None::<&str>)?)?;
         menu.append(&PredefinedMenuItem::separator(handle)?)?;
         menu.append(&item("quit", self.t("Salir", "Quit"))?)?;

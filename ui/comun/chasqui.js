@@ -429,7 +429,7 @@ class Actor {
 
 const describe = state =>
   ({
-    searching: t('Chasqui busca compañeros', 'Chasqui is looking for teammates'),
+    searching: t('Chasqui busca contactos', 'Chasqui is looking for teammates'),
     waiting: t('Chasqui espera la respuesta', 'Chasqui is waiting for an answer'),
     sending: t('Chasqui está enviando', 'Chasqui is sending'),
     receiving: t('Chasqui está recibiendo', 'Chasqui is receiving'),

@@ -54,9 +54,9 @@ export function Welcome({ mine, named }) {
                 <${Field} label=${t('¿Cómo te llamas?', "What's your name?")} hint=${t('Así te verán los demás en la red.', "It's how others on the network will see you.")}>
                   <input value=${name} maxlength="32" data-focus onInput=${e => setName(e.currentTarget.value)} /><//>
               </div>
-              <${Button} kind="primary" type="submit" disabled=${!name.trim()}>${t('Seguir', 'Continue')}<//>
+              <${Button} kind="primary" type="submit" disabled=${!name.trim()}>${t('Continuar', 'Continue')}<//>
             </form>`
-        : html`<h1>${t('Así se usa', 'How it works')}</h1><${Tips} />
+        : html`<h1>${t('Cómo se usa', 'How it works')}</h1><${Tips} />
             <${Button} kind="primary" onClick=${finish}>${t('Empezar', 'Get started')}<//>`}
     </main>
     ${picking && html`<${AvatarSheet} onClose=${() => setPicking(false)} />`}`;

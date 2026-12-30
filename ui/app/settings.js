@@ -39,7 +39,7 @@ export function AvatarSheet({ onClose }) {
       <${Button} icon="image" onClick=${upload}>${mine.portrait ? t('Cambiar foto', 'Change photo') : t('Subir una foto', 'Upload a photo')}<//>
       ${mine.portrait && html`<${Button} kind="quiet" onClick=${removePhoto}>${t('Quitar', 'Remove')}<//>`}
       ${problem ? html`<p class="field-error" role="alert">${problem}</p>`
-        : html`<p class="hint">${t('Tu foto la ven tus compañeros. Los demás ven tu personaje.', 'Your contacts see your photo. Everyone else sees your character.')}</p>`}
+        : html`<p class="hint">${t('Tu foto la ven tus contactos. Los demás ven tu personaje.', 'Your contacts see your photo. Everyone else sees your character.')}</p>`}
     </div>
     <ul class="avatars">${AVATARS.map(
       id => html`<li key=${id}><button type="button" aria-pressed=${!mine.portrait && id === mine.avatar} aria-label=${CHARACTERS[id]?.name ?? id} onClick=${() => choose(id)}>
@@ -111,7 +111,7 @@ function Look({ mine }) {
     <${Row} label=${t('Idioma', 'Language')}><${Select} label=${t('Idioma', 'Language')} value=${settings.language} onChange=${language => save({ language })}
       options=${[['auto', t('Como el sistema', 'Like the system')], ['es', 'Español'], ['en', 'English']]} /><//>
     <${Row} label=${t('Animaciones', 'Animations')}><${Select} label=${t('Animaciones', 'Animations')} value=${settings.animationMode} onChange=${animationMode => save({ animationMode })}
-      options=${[['system', t('Como el sistema', 'Like the system')], ['full', t('Todas', 'All')], ['reduced', t('Las justas', 'Fewer')]]} /><//>
+      options=${[['system', t('Como el sistema', 'Like the system')], ['full', t('Completas', 'All')], ['reduced', t('Reducidas', 'Fewer')]]} /><//>
     ${!phone && html`<${Switch} checked=${settings.sounds} onChange=${sounds => save({ sounds })} label=${t('Sonidos', 'Sounds')} />`}
   <//>`;
 }
@@ -149,10 +149,10 @@ function Server() {
   if (!list.length) return null;
   return html`<${Group} title=${t('Servidor de tu red', "Your network's server")}>${list.map(hub => {
     const state = hub.membership === 'member'
-      ? hub.online ? t('Estás unido. Quien lo administra ve qué envías, a quién y cuánto pesa, nunca el contenido.', 'You joined. Its admin sees what you send, to whom and how big it is, never the content.') : t('Estás unido, pero ahora no se ve en esta red.', "You joined, but it can't be seen on this network right now.")
+      ? hub.online ? t('Estás unido. El administrador ve qué envías, a quién y cuánto pesa, nunca el contenido.', 'You joined. Its admin sees what you send, to whom and how big it is, never the content.') : t('Estás unido, pero ahora no se ve en esta red.', "You joined, but it can't be seen on this network right now.")
       : hub.membership === 'pending' ? t(`Falta que te acepten. Tu número es ${hub.code}.`, `Waiting to be accepted. Your number is ${hub.code}.`) : t('No estás unido.', "You haven't joined.");
     const leave = async () => {
-      const sure = await confirm({ title: t(`¿Salir de ${hub.name}?`, `Leave ${hub.name}?`), text: t('Dejarás de ver los almacenes para miembros y quien lo administra dejará de ver tus envíos.', "You'll stop seeing the members' libraries and its admin will stop seeing your transfers."), action: t('Salir', 'Leave') });
+      const sure = await confirm({ title: t(`¿Salir de ${hub.name}?`, `Leave ${hub.name}?`), text: t('Dejarás de ver los almacenes para miembros y el administrador dejará de ver tus envíos.', "You'll stop seeing the members' libraries and its admin will stop seeing your transfers."), action: t('Salir', 'Leave') });
       if (sure) tell('hub_leave');
     };
     return html`<${Row} key=${hub.id} label=${hub.name} hint=${state}>
@@ -165,8 +165,8 @@ function Version({ mine }) {
   const text = {
     checking: t('Buscando versiones nuevas…', 'Looking for new versions…'),
     current: t('Es la última versión.', "It's the latest version."),
-    available: byHand ? t(`Ya salió la ${version}. Esta copia se cambia a mano: descárgala e instálala encima.`, `${version} is out. This copy is updated by hand: download it and install it over this one.`)
-      : t(`Ya salió la ${version}.`, `${version} is out.`),
+    available: byHand ? t(`La versión ${version} está disponible. Esta copia se cambia a mano: descárgala e instálala encima.`, `${version} is out. This copy is updated by hand: download it and install it over this one.`)
+      : t(`La versión ${version} está disponible.`, `${version} is out.`),
     downloading: percent ? t(`Descargando la ${version}: ${percent} %`, `Downloading ${version}: ${percent}%`) : t(`Descargando la ${version}…`, `Downloading ${version}…`),
     ready: phone ? t(`La ${version} está lista para instalarse.`, `${version} is ready to install.`) : t(`La ${version} está lista: se instala al reiniciar o al salir.`, `${version} is ready: it installs on restart or on quit.`),
     failed: t('No se pudo comprobar. Revisa la conexión a internet.', "Couldn't check. Check your internet connection."),
@@ -176,7 +176,7 @@ function Version({ mine }) {
       ${state === 'ready' ? html`<${Button} size="small" kind="primary" onClick=${installUpdate}>${phone ? t('Instalar', 'Install') : t('Reiniciar', 'Restart')}<//>`
         : state === 'available' ? html`<${Button} size="small" kind="primary" onClick=${installUpdate}>${byHand ? t('Descargar', 'Download') : t('Actualizar', 'Update')}<//>`
         : html`<${Button} size="small" busy=${state === 'checking' || state === 'downloading'} onClick=${() => void call('check_update')}>${t('Buscar', 'Check')}<//>`}<//>
-    <${Switch} checked=${mine.settings.autoUpdate} onChange=${autoUpdate => save({ autoUpdate })} label=${t('Actualizar solo', 'Update by itself')}
+    <${Switch} checked=${mine.settings.autoUpdate} onChange=${autoUpdate => save({ autoUpdate })} label=${t('Actualizar automáticamente', 'Update by itself')}
       hint=${phone ? t('Descarga las versiones nuevas y te avisa para instalarlas.', 'Downloads new versions and tells you when to install them.') : t('Descarga las versiones nuevas y las instala al salir.', 'Downloads new versions and installs them on quit.')} />
   <//>`;
 }
@@ -184,7 +184,7 @@ function Version({ mine }) {
 async function reset() {
   const sure = await confirm({
     title: t('¿Crear una identidad nueva?', 'Create a new identity?'),
-    text: t('Este equipo dejará de ser reconocido por tus compañeros: tendrás que conectarte otra vez con cada uno. Al Toque se reiniciará.', "Your contacts will stop recognizing this device: you'll have to connect with each one again. Al Toque will restart."),
+    text: t('Este equipo dejará de ser reconocido por tus contactos: tendrás que conectarte otra vez con cada uno. Al Toque se reiniciará.', "Your contacts will stop recognizing this device: you'll have to connect with each one again. Al Toque will restart."),
     action: t('Crear y reiniciar', 'Create and restart'),
   });
   if (sure) tell('reset_identity');
@@ -197,7 +197,7 @@ async function quit() {
 
 export function Settings() {
   const mine = me.use();
-  const tips = () => ask(close => html`<${Sheet} title=${t('Así se usa', 'How it works')} onClose=${close}><${Tips} /><//>`);
+  const tips = () => ask(close => html`<${Sheet} title=${t('Cómo se usa', 'How it works')} onClose=${close}><${Tips} /><//>`);
   return html`<${PageHead} title=${t('Ajustes', 'Settings')} />
     <main class="scroll settings">
       <${You} mine=${mine} />
@@ -209,8 +209,8 @@ export function Settings() {
       <details class="more-settings"><summary>${t('Red e identidad', 'Network and identity')}<${Icon} name="chevronDown" size="16" /></summary>
         <${Network} mine=${mine} />
         <${Group} title=${t('Identidad de este equipo', "This device's identity")}>
-          <${Row} label=${mine.shortCode} hint=${t('Con esto te reconocen tus compañeros. Una nueva solo hace falta si crees que alguien copió la tuya.', 'This is how your contacts recognize you. You only need a new one if you think someone copied yours.')}>
-            <${Button} size="small" kind="danger" onClick=${() => void reset()}>${t('Crear otra', 'Create another')}<//><//>
+          <${Row} label=${mine.shortCode} hint=${t('Con esto te reconocen tus contactos. Una nueva solo hace falta si crees que alguien copió la tuya.', 'This is how your contacts recognize you. You only need a new one if you think someone copied yours.')}>
+            <${Button} size="small" kind="danger" onClick=${() => void reset()}>${t('Crear nueva', 'Create another')}<//><//>
         <//>
       </details>
       <${Version} mine=${mine} />

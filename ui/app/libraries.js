@@ -20,7 +20,7 @@ const source = hub => {
     raw: (store, item) => url('raw', store, item),
     thumb: (store, item) => url('thumb', store, item),
     download: async (store, items) => {
-      if (await tell('store_download', { hub, store: store.id, paths: items.map(item => item.path) })) toast(t('Descargando en tu carpeta de siempre', 'Downloading to your usual folder'));
+      if (await tell('store_download', { hub, store: store.id, paths: items.map(item => item.path) })) toast(t('Descargando en tu carpeta de recibidos', 'Downloading to your received files folder'));
     },
   };
 };
@@ -31,7 +31,7 @@ function JoinSheet({ hub, close }) {
   return html`<${Sheet} title=${t(`Unirte a ${hub.name}`, `Join ${hub.name}`)} onClose=${() => close(false)}>
     <ul class="sees">
       ${sees('store', t('Verás todos sus almacenes, también los que son solo para miembros.', "You'll see all its libraries, including the members-only ones."))}
-      ${sees('eye', t('Quien lo administra verá qué archivos envías, a quién, cuándo y cuánto pesan, y podrá detener un envío.', "Its admin will see which files you send, to whom, when and how big they are, and can stop a transfer."))}
+      ${sees('eye', t('El administrador verá qué archivos envías, a quién, cuándo y cuánto pesan, y podrá detener un envío.', "Its admin will see which files you send, to whom, when and how big they are, and can stop a transfer."))}
       ${sees('lock', t('Nadie más puede abrir tus archivos ni leer tus mensajes: siguen yendo cifrados de tu equipo al otro.', 'Nobody else can open your files or read your messages: they still travel encrypted from your device to the other.'))}
     </ul>
     <footer class="sheet-actions"><${Button} onClick=${() => void close(false)}>${t('Ahora no', 'Not now')}<//>
@@ -44,11 +44,11 @@ export const join = hub => ask(close => html`<${JoinSheet} hub=${hub} close=${cl
 function Membership({ hub }) {
   if (hub.membership === 'pending') {
     return html`<div class="banner"><${Icon} name="clock" />
-      <p class="grow">${t('Falta que te acepten. Quien administra debe ver este número:', "Waiting to be accepted. The admin should see this number:")} <b class="num">${hub.code}</b></p>
+      <p class="grow">${t('Falta que te acepten. El administrador debe ver este número:', "Waiting to be accepted. The admin should see this number:")} <b class="num">${hub.code}</b></p>
       <div class="banner-actions"><${Button} size="small" kind="quiet" onClick=${() => tell('hub_leave')}>${t('Cancelar', 'Cancel')}<//></div></div>`;
   }
   if (hub.membership === 'member' || !hub.online) return null;
-  return html`<div class="banner"><${Icon} name="server" /><p class="grow">${t('Estás mirando como invitado.', "You're browsing as a guest.")}</p>
+  return html`<div class="banner"><${Icon} name="server" /><p class="grow">${t('Estás viendo como invitado.', "You're browsing as a guest.")}</p>
     <div class="banner-actions"><${Button} size="small" kind="primary" onClick=${() => join(hub)}>${t('Unirme', 'Join')}<//></div></div>`;
 }
 

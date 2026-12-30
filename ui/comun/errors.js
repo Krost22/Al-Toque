@@ -38,7 +38,7 @@ export const reason = (code, detail, os) => {
     E_IO: t('no se pudo leer o guardar el archivo', "the file couldn't be read or saved"),
     E_NETWORK_PUBLIC: t('la red está marcada como pública', 'the network is set as public'),
     E_OUTDATED: t('su Al Toque es de una versión anterior y no admite tantos archivos: que lo actualice, o comprime la carpeta', "their Al Toque is an older version and can't take that many files: ask them to update, or zip the folder"),
-    E_POLICY: t('el otro equipo no tiene a este entre sus compañeros: vuelvan a conectarse', "this device isn't among the other one's contacts: connect again"),
+    E_POLICY: t('el otro equipo no tiene a este entre sus contactos: vuelvan a conectarse', "this device isn't among the other one's contacts: connect again"),
     E_PROTOCOL: t('los dos equipos no se entendieron: actualicen Al Toque', "the devices didn't understand each other: update Al Toque on both"),
     E_RATE_LIMIT: t('demasiadas solicitudes seguidas', 'too many requests in a row'),
     E_RULES: broken(more),
@@ -46,7 +46,7 @@ export const reason = (code, detail, os) => {
     E_SOURCE_CHANGED: lost
       ? t(`${lost} ${one ? 'cambió' : 'cambiaron'} mientras se enviaba${one ? '' : 'n'}`, `${lost} changed while being sent`)
       : t('el archivo cambió mientras se enviaba', 'the file changed while it was being sent'),
-    E_STOPPED: t('lo detuvo quien administra el servidor', "the server's admin stopped it"),
+    E_STOPPED: t('lo detuvo el administrador del servidor', "the server's admin stopped it"),
     E_TIMEOUT: t('se perdió la conexión', 'the connection was lost'),
     E_TOO_LARGE: t('son demasiados archivos para un solo envío: comprime la carpeta', 'too many files for one transfer: zip the folder'),
     E_UNREACHABLE: asleep || t('el otro equipo no responde', "the other device isn't answering"),

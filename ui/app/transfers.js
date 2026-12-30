@@ -22,7 +22,7 @@ const cordState = ({ state, finished }) =>
 export function status(transfer) {
   const { state, peerName: who, error, errorDetail, filesDone, fileCount, fromStore } = transfer;
   const mine = transfer.direction === 'send', one = fileCount === 1, why = reason(error, errorDetail, find(transfer.peerId)?.os);
-  if (transfer.stoppedByHub) return t('Lo detuvo quien administra el servidor', "The server's admin stopped it");
+  if (transfer.stoppedByHub) return t('Lo detuvo el administrador del servidor', "The server's admin stopped it");
   switch (state) {
     case 'preparing':
       return mine ? t(`Preparando para ${who}`, `Getting ready for ${who}`) : t('Preparando', 'Getting ready');
@@ -80,7 +80,7 @@ function Actions({ transfer, onHide }) {
   return html`
     ${canRetry && !isGood(state) && html`<${Button} icon="retry" size="small" onClick=${act(() => tell('retry', { id: transfer.id }))}>${t('Reintentar', 'Try again')}<//>`}
     ${canOpen && fileCount === 1 && html`<${Button} size="small" onClick=${act(() => open(transfer, false))}>${t('Abrir', 'Open')}<//>`}
-    ${canOpen && html`<${Button} icon="folder" kind=${fileCount === 1 && 'quiet'} size="small" aria-label=${t('Ver en la carpeta', 'Show in folder')} title=${t('Ver en la carpeta', 'Show in folder')}
+    ${canOpen && html`<${Button} icon="folder" kind=${fileCount === 1 && 'quiet'} size="small" aria-label=${t('Mostrar en la carpeta', 'Show in folder')} title=${t('Mostrar en la carpeta', 'Show in folder')}
       onClick=${act(() => open(transfer, true))}>${fileCount > 1 && t('Ver', 'Show')}<//>`}
     ${onHide && html`<${HideCard} onHide=${onHide} />`}`;
 }

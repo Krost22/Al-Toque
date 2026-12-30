@@ -13,7 +13,7 @@ use crate::system;
 const USAGE: &str = "Al Toque: envía archivos a otra PC de tu red con un clic derecho.
 
 Uso:
-  AlToque send --to <compañero> [--message \"texto\"] <rutas…>
+  AlToque send --to <contacto> [--message \"texto\"] <rutas…>
   AlToque send --pick <rutas…>      Elegir destino en el panel
   AlToque send --code <rutas…>      Conectar por código o IP
   AlToque show                      Abrir el panel
@@ -21,7 +21,7 @@ Uso:
   AlToque quit                      Cerrar el agente
   AlToque unintegrate               Quitar el menú contextual y el inicio automático
 
-<compañero> es el nombre que ves en el panel o su identificador.";
+<contacto> es el nombre que ves en el panel o su identificador.";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {

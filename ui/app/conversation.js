@@ -76,7 +76,7 @@ function Files({ peer, message, running }) {
           <span class="hint grow num">${pace(running).join(', ') || status(running)}</span>
           <${Button} icon="close" kind="quiet" size="small" aria-label=${t('Cancelar', 'Cancel')} onClick=${() => cancel(running)} /></div>`
       : html`<p class="attached-foot hint"><span class=${cls('grow', wrong && 'wrong')}>${wrong ?? (folders ? `${files(fileCount)}, ${bytes(totalBytes)}` : bytes(totalBytes))}</span>
-          ${first >= 0 && html`<${Button} icon="folder" kind="quiet" size="small" aria-label=${t('Ver en la carpeta', 'Show in folder')} title=${t('Ver en la carpeta', 'Show in folder')}
+          ${first >= 0 && html`<${Button} icon="folder" kind="quiet" size="small" aria-label=${t('Mostrar en la carpeta', 'Show in folder')} title=${t('Mostrar en la carpeta', 'Show in folder')}
             onClick=${() => open(first, true)} />`}</p>`}`;
 }
 
@@ -142,14 +142,14 @@ function menu(event, person, { pinned, onGone }) {
       ? { icon: 'image', text: t('Enviar fotos', 'Send photos'), run: () => choose('photos', [peer]) }
       : { icon: 'folder', text: t('Enviar una carpeta', 'Send a folder'), run: () => choose('folders', [peer]) },
     !pinned && !phone && { icon: 'pin', text: t('Fijar en la pantalla', 'Pin to the screen'), run: () => pinChat(peer).then(onGone) },
-    { icon: 'star', text: favorite ? t('Que deje de ir primero', 'Stop keeping first') : t('Poner siempre primero', 'Always keep first'), run: () => change(person, { favorite: !favorite }) },
+    { icon: 'star', text: favorite ? t('Quitar de favoritos', 'Stop keeping first') : t('Añadir a favoritos', 'Always keep first'), run: () => change(person, { favorite: !favorite }) },
     { icon: 'shieldCheck', text: t('Recibir sin preguntar', 'Receive without asking'), checked: autoAccept, run: () => change(person, { autoAccept: !autoAccept }) },
-    { icon: 'pencil', text: t('Cambiar cómo le llamas', 'Change what you call them'), run: () => rename(person) },
+    { icon: 'pencil', text: t('Cambiar nombre', 'Change what you call them'), run: () => rename(person) },
     !pinned && { icon: 'link', text: t('Volver a conectar', 'Connect again'), run: () => connectWith(person) },
     {
       icon: 'trash', text: t('Borrar la conversación', 'Delete the conversation'), danger: true,
       run: async () => {
-        const sure = await confirm({ title: t(`¿Borrar lo hablado con ${name}?`, `Delete the conversation with ${name}?`), text: t('Se borra solo en este equipo. Los archivos recibidos se quedan en su carpeta.', 'It is deleted only on this device. Received files stay in their folder.'), action: t('Borrar', 'Delete') });
+        const sure = await confirm({ title: t(`¿Borrar la conversación con ${name}?`, `Delete the conversation with ${name}?`), text: t('Se borra solo en este equipo. Los archivos recibidos se quedan en su carpeta.', 'It is deleted only on this device. Received files stay in their folder.'), action: t('Borrar', 'Delete') });
         if (sure) tell('clear_chat', { peer });
       },
     },
@@ -208,7 +208,7 @@ export function Conversation({ peer, onBack, pinned, collapsed, onCollapse }) {
       ${pinned && person.unread > 0 && html`<b class="count inline num">${person.unread}</b>`}
       ${!collapsed && html`<${Button} icon="more" kind="quiet" aria-label=${t('Más opciones', 'More options')} onClick=${e => menu(e, person, { pinned, onGone: onBack })} />`}
       ${pinned
-        ? html`<${Button} icon=${collapsed ? 'chevronDown' : 'minus'} kind="quiet" aria-label=${collapsed ? t('Abrir', 'Open') : t('Encoger', 'Collapse')} onClick=${() => void onCollapse()} />
+        ? html`<${Button} icon=${collapsed ? 'chevronDown' : 'minus'} kind="quiet" aria-label=${collapsed ? t('Abrir', 'Open') : t('Minimizar', 'Collapse')} onClick=${() => void onCollapse()} />
             <${Button} icon="close" kind="quiet" aria-label=${t('Quitar de la pantalla', 'Remove from the screen')} onClick=${() => void onBack()} />`
         : html`<${Hide} />`}
     </header>

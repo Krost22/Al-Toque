@@ -1,4 +1,4 @@
-/* La app personal: una ventana pequeña donde lo grande son las caras de la gente. */
+/* La app personal: una ventana pequeña donde lo grande son las caras de los contactos. */
 
 html,
 body {
@@ -185,7 +185,7 @@ blockquote {
   background: var(--sunken-hover);
 }
 
-/* ── La gente ────────────────────────────────────────────────────────────── */
+/* ── Contactos ────────────────────────────────────────────────────────────── */
 
 .to-whom {
   margin: 6px 0 8px;

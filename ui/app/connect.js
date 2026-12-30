@@ -39,7 +39,7 @@ export function Compare({ prompt }) {
   if (answered) return html`<p class="soft wait-line"><span class="spinner" />${t(`Esperando a que ${name} confirme`, `Waiting for ${name} to confirm`)}</p>`;
   const answer = matches => () => call('answer_pairing', { peer, matches });
   return html`
-    <p>${t(`¿A ${name} le sale este mismo número?`, `Does ${name} see this same number?`)}</p>
+    <p>${t(`¿A ${name} le aparece este mismo número?`, `Does ${name} see this same number?`)}</p>
     <p class="pair-code num">${code}</p>
     <div class="pair-answer">
       <${Button} onClick=${answer(false)}>${t('No', 'No')}<//>
@@ -86,7 +86,7 @@ function Pairing({ person, onAgain, onClose }) {
         ? html`<h2>${t(`Tú y ${name} ya están conectados`, `You and ${name} are connected`)}</h2>
             <p class="soft">${t('Desde ahora se envían archivos y mensajes sin pedir permiso cada vez.', 'From now on you can send files and messages without asking each time.')}</p>
             <div class="pair-answer"><${Button} onClick=${() => void onClose()}>${t('Listo', 'Done')}<//>
-              <${Button} kind="primary" data-focus icon="message" onClick=${() => void (onClose(), go('chat', peer))}>${t('Escribirle', 'Say hi')}<//></div>`
+              <${Button} kind="primary" data-focus icon="message" onClick=${() => void (onClose(), go('chat', peer))}>${t('Enviar mensaje', 'Say hi')}<//></div>`
         : wrong
           ? html`<h2>${t('No se conectaron', "You didn't connect")}</h2><p class="soft">${WHY(name, myCode)[outcome]}</p>
               <div class="pair-answer"><${Button} onClick=${() => void onAgain()}>${t('Volver', 'Back')}<//><${Button} kind="primary" icon="retry" onClick=${() => void begin()}>${t('Reintentar', 'Try again')}<//></div>`
@@ -126,7 +126,7 @@ function Found({ found, onPair, onClose }) {
   return html`<div class="found">
     <${Face} person=${found} size="44" />
     <p class="grow"><b>${found.name}</b><br /><span class="soft">${found.trusted
-      ? t('Ya es tu compañero.', "You're already connected.")
+      ? t('Ya es tu contacto.', "You're already connected.")
       : found.verified
         ? t('El código coincide con su equipo.', 'The code matches their device.')
         : t(`Por dirección no se puede comprobar quién es. Su código corto es ${found.shortCode}.`, `An address can't prove who it is. Their short code is ${found.shortCode}.`)}</span></p>

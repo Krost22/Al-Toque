@@ -129,7 +129,7 @@ quien quiera saltárselas puede salir del servidor. Si alguien sale, deja de apa
 
 - **El servidor** se actualiza solo, de madrugada o cuando no hay nadie conectado, y nunca con algo subiendo o bajando. Se puede
   apagar en *Ajustes*.
-- **Los equipos**: con *Repartir las actualizaciones de Al Toque*, cada versión se descarga una sola vez de internet y los
+- **Los equipos**: con *Distribuir las actualizaciones de Al Toque*, cada versión se descarga una sola vez de internet y los
   equipos unidos la toman del servidor. Cada uno comprueba por su cuenta en GitHub que sea la auténtica, así que siguen
   necesitando internet para eso, aunque la descarga no salga de la red.
 

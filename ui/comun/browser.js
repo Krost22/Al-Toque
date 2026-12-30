@@ -186,7 +186,7 @@ export function Browser({ source, store, path = '', onPath, edit, version = 0, o
       edit && { icon: 'folder', text: t('Mover a…', 'Move to…'), run: () => edit.move(store, group, path) },
       edit && {
         icon: item.pinned ? 'pinOff' : 'pin',
-        text: item.pinned ? t('Quitar de arriba', 'Unpin') : t('Fijar arriba', 'Pin to top'),
+        text: item.pinned ? t('Dejar de fijar arriba', 'Unpin') : t('Fijar arriba', 'Pin to top'),
         run: () => edit.pin(store, group, !item.pinned),
       },
       edit && { icon: 'trash', text: t('Eliminar', 'Delete'), danger: true, run: () => edit.remove(store, group) },
